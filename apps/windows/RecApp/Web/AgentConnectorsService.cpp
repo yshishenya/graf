@@ -1,6 +1,7 @@
 #include "AgentConnectorsService.h"
 
 #include "../Contracts/JsonReader.h"
+#include "../Support/AppStrings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -907,29 +908,30 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
         return agentConnectorsActionReply(
             opened ? "opened" : "error",
             opened
-                ? "Открыли каталог " + descriptor.displayName + " в браузере."
-                : "Не удалось открыть ссылку в браузере.");
+                ? AppStrings::FormatUtf8(StringId::AgentCatalogOpened, {descriptor.displayName})
+                : std::string(AppStrings::TextUtf8(StringId::AgentBrowserOpenFailed)));
     }
     case AgentConnectorKind::ideDeeplink: {
         const bool opened = isAllowedExternalScheme(descriptor.targetUrl) && hooks_.openUrl(descriptor.targetUrl);
         return agentConnectorsActionReply(
             opened ? "opened" : "error",
             opened
-                ? "Открыли " + descriptor.displayName + ". Подтвердите добавление GRAF в открывшемся окне."
-                : "Не удалось открыть " + descriptor.displayName + ". Проверьте, установлено ли приложение.");
+                ? AppStrings::FormatUtf8(StringId::AgentIdeOpened, {descriptor.displayName})
+                : AppStrings::FormatUtf8(StringId::AgentIdeOpenFailed, {descriptor.displayName}));
     }
     case AgentConnectorKind::cliAddAndLogin: {
         const auto binary = hooks_.findCliBinary(descriptor.binaryName);
         if (!binary) {
             return agentConnectorsActionReply(
                 "not_installed",
-                descriptor.displayName + " не найден на этом компьютере.");
+                AppStrings::FormatUtf8(StringId::AgentAppNotFoundComputer, {descriptor.displayName}));
         }
         std::uint64_t opGen = 0;
         {
             std::lock_guard<std::mutex> lock(stateMutex_);
             if (!busyProviderId_.empty()) {
-                return agentConnectorsActionReply("error", "Уже выполняется другое подключение.");
+                return agentConnectorsActionReply(
+                    "error", AppStrings::TextUtf8(StringId::AgentAnotherConnectionBusy));
             }
             busyProviderId_ = descriptor.id;
             opGen = cancelGeneration_->load();
@@ -946,73 +948,82 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
 
         auto addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
         if (addResult.cancelled || cancelGeneration_->load() != opGen) {
-            return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+            return agentConnectorsActionReply(
+                "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
         }
         if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty()) {
             (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
             if (cancelGeneration_->load() != opGen) {
-                return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+                return agentConnectorsActionReply(
+                    "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
             }
             addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
             if (addResult.cancelled || cancelGeneration_->load() != opGen) {
-                return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+                return agentConnectorsActionReply(
+                    "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
             }
         }
         if (addResult.timedOut || addResult.exitCode != 0) {
             return agentConnectorsActionReply(
                 "error",
-                "Не удалось добавить GRAF в " + descriptor.displayName + ". Попробуйте ручную настройку.");
+                AppStrings::FormatUtf8(StringId::AgentCliAddFailed, {descriptor.displayName}));
         }
         const auto loginResult = hooks_.runProcess(*binary, descriptor.loginArguments, 180, opGen);
         if (loginResult.cancelled || cancelGeneration_->load() != opGen) {
-            return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+            return agentConnectorsActionReply(
+                "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
         }
         if (loginResult.timedOut) {
             return agentConnectorsActionReply(
                 "timeout",
-                "Время ожидания подтверждения истекло. Попробуйте ещё раз.");
+                AppStrings::TextUtf8(StringId::AgentLoginTimedOut));
         }
         if (loginResult.exitCode != 0) {
             return agentConnectorsActionReply(
                 "error",
-                "Вход в " + descriptor.displayName + " не завершился. Попробуйте снова или используйте ручную настройку.");
+                AppStrings::FormatUtf8(StringId::AgentLoginFailed, {descriptor.displayName}));
         }
         if (cancelGeneration_->load() == opGen) {
             hooks_.bringAppToFront();
         }
-        return agentConnectorsActionReply("connected", descriptor.displayName + " подключён.");
+        return agentConnectorsActionReply(
+            "connected", AppStrings::FormatUtf8(StringId::AgentCliConnected, {descriptor.displayName}));
     }
     case AgentConnectorKind::cliAddOnly: {
         const auto binary = hooks_.findCliBinary(descriptor.binaryName);
         if (!binary) {
             return agentConnectorsActionReply(
                 "not_installed",
-                descriptor.displayName + " не найден на этом компьютере.");
+                AppStrings::FormatUtf8(StringId::AgentAppNotFoundComputer, {descriptor.displayName}));
         }
         const std::uint64_t opGen = cancelGeneration_->load();
         auto addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
         if (addResult.cancelled || cancelGeneration_->load() != opGen) {
-            return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+            return agentConnectorsActionReply(
+                "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
         }
         if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty()) {
             (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
             if (cancelGeneration_->load() != opGen) {
-                return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+                return agentConnectorsActionReply(
+                    "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
             }
             addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
             if (addResult.cancelled || cancelGeneration_->load() != opGen) {
-                return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+                return agentConnectorsActionReply(
+                    "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
             }
         }
         if (addResult.timedOut || addResult.exitCode != 0) {
             return agentConnectorsActionReply(
                 "error",
-                "Не удалось добавить GRAF в " + descriptor.displayName + ". Попробуйте ручную настройку.");
+                AppStrings::FormatUtf8(StringId::AgentCliAddFailed, {descriptor.displayName}));
         }
         return agentConnectorsActionReply(
             "configured",
-            "GRAF добавлен в " + descriptor.displayName + ". Откройте " + descriptor.displayName +
-                " и выполните " + descriptor.manualFollowupCommand + ".",
+            AppStrings::FormatUtf8(
+                StringId::AgentCliConfiguredFollowup,
+                {descriptor.displayName, descriptor.manualFollowupCommand}),
             descriptor.manualFollowupCommand);
     }
     case AgentConnectorKind::jsonConfigFile: {
@@ -1020,15 +1031,14 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
         if (configPath.empty() || !upsertAntigravityConfigFile(configPath, mcpEndpointUrl_)) {
             return agentConnectorsActionReply(
                 "error",
-                "Не удалось обновить файл настроек " + descriptor.displayName + ". Скопируйте фрагмент JSON вручную.");
+                AppStrings::FormatUtf8(StringId::AgentJsonUpdateFailed, {descriptor.displayName}));
         }
         return agentConnectorsActionReply(
             "configured",
-            "Настройки " + descriptor.displayName + " обновлены (резервная копия сохранена). Перезапустите " +
-                descriptor.displayName + " и нажмите «Войти» у GRAF.");
+            AppStrings::FormatUtf8(StringId::AgentJsonUpdatedRestart, {descriptor.displayName}));
     }
     }
-    return agentConnectorsActionReply("error", "Неизвестная программа.");
+    return agentConnectorsActionReply("error", AppStrings::TextUtf8(StringId::AgentUnknownApp));
 }
 
 std::string AgentConnectorsService::disconnectLocalProvider(const AgentConnectorDescriptor& descriptor) {
@@ -1038,7 +1048,8 @@ std::string AgentConnectorsService::disconnectLocalProvider(const AgentConnector
     case AgentConnectorKind::cliAddOnly: {
         const auto binary = hooks_.findCliBinary(descriptor.binaryName);
         if (!binary) {
-            return agentConnectorsActionReply("not_installed", descriptor.displayName + " не найден.");
+            return agentConnectorsActionReply(
+                "not_installed", AppStrings::FormatUtf8(StringId::AgentAppNotFoundShort, {descriptor.displayName}));
         }
         if (!descriptor.logoutArguments.empty()) {
             (void)hooks_.runProcess(*binary, descriptor.logoutArguments, 15, std::nullopt);
@@ -1047,8 +1058,8 @@ std::string AgentConnectorsService::disconnectLocalProvider(const AgentConnector
         return agentConnectorsActionReply(
             (!result.timedOut && result.exitCode == 0) ? "disconnected" : "error",
             (!result.timedOut && result.exitCode == 0)
-                ? "Локальная настройка " + descriptor.displayName + " удалена."
-                : "Не удалось удалить локальную настройку " + descriptor.displayName + ".");
+                ? AppStrings::FormatUtf8(StringId::AgentLocalConfigRemoved, {descriptor.displayName})
+                : AppStrings::FormatUtf8(StringId::AgentLocalConfigRemoveFailed, {descriptor.displayName}));
     }
     case AgentConnectorKind::jsonConfigFile: {
         const auto configPath = hooks_.antigravityConfigPath();
@@ -1056,14 +1067,14 @@ std::string AgentConnectorsService::disconnectLocalProvider(const AgentConnector
         return agentConnectorsActionReply(
             removed ? "disconnected" : "error",
             removed
-                ? "Запись GRAF удалена из настроек " + descriptor.displayName + "."
-                : "Не удалось удалить запись из настроек " + descriptor.displayName + ".");
+                ? AppStrings::FormatUtf8(StringId::AgentJsonRemoved, {descriptor.displayName})
+                : AppStrings::FormatUtf8(StringId::AgentJsonRemoveFailed, {descriptor.displayName}));
     }
     case AgentConnectorKind::catalogLink:
     case AgentConnectorKind::ideDeeplink:
-        return agentConnectorsActionReply("error", "Локальная очистка для этой программы не требуется.");
+        return agentConnectorsActionReply("error", AppStrings::TextUtf8(StringId::AgentLocalCleanupNotNeeded));
     }
-    return agentConnectorsActionReply("error", "Неизвестная программа.");
+    return agentConnectorsActionReply("error", AppStrings::TextUtf8(StringId::AgentUnknownApp));
 }
 
 std::string AgentConnectorsService::handle(const NativeSettingsBridge::AgentConnectorRequest& request) {
@@ -1073,12 +1084,14 @@ std::string AgentConnectorsService::handle(const NativeSettingsBridge::AgentConn
     }
     if (request.action == AgentConnectorAction::cancel) {
         cancelActive();
-        return NativeSettingsBridge::agentConnectorsActionReply("cancelled", "Подключение отменено.");
+        return NativeSettingsBridge::agentConnectorsActionReply(
+            "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
     }
     const auto it = std::find_if(descriptors_.begin(), descriptors_.end(),
         [&](const AgentConnectorDescriptor& item) { return item.id == request.provider; });
     if (it == descriptors_.end()) {
-        return NativeSettingsBridge::agentConnectorsActionReply("error", "Неизвестная программа.");
+        return NativeSettingsBridge::agentConnectorsActionReply(
+            "error", AppStrings::TextUtf8(StringId::AgentUnknownApp));
     }
     if (request.action == AgentConnectorAction::connect) {
         return connectProvider(*it);

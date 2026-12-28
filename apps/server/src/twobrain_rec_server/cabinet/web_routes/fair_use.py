@@ -25,6 +25,7 @@ from twobrain_rec_server.cabinet.web_routes.support import (
     _csrf_token_for_principal,
 )
 from twobrain_rec_server.db.models import FairUseReviewRecord, Workspace
+from twobrain_rec_server.i18n import current_ui_lang, t
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
 )
@@ -38,10 +39,21 @@ _REASON_LABELS = {
     "limit_circumvention": "обход технических ограничений",
     "security_abuse": "подозрение на злоупотребление безопасностью",
 }
+_REASON_LABELS_EN = {
+    "automated_bulk": "automated bulk processing",
+    "resale": "reselling or providing the service to third parties",
+    "limit_circumvention": "circumventing technical limits",
+    "security_abuse": "suspected security abuse",
+}
 _CAPABILITY_LABELS = {
     "server_processing": "обработка встреч",
     "storage": "хранилище",
     "exports": "экспорт данных",
+}
+_CAPABILITY_LABELS_EN = {
+    "server_processing": "meeting processing",
+    "storage": "storage",
+    "exports": "data exports",
 }
 _STATE_LABELS = {
     "notice": "Проверка принята",
@@ -49,6 +61,13 @@ _STATE_LABELS = {
     "appealed": "Апелляция принята",
     "cleared": "Проверка завершена",
     "confirmed": "Основание подтверждено",
+}
+_STATE_LABELS_EN = {
+    "notice": "Review opened",
+    "restricted": "Restriction under review",
+    "appealed": "Appeal received",
+    "cleared": "Review completed",
+    "confirmed": "Basis confirmed",
 }
 
 
@@ -59,11 +78,24 @@ def _date_label(value: datetime) -> str:
 def _review_view(row: FairUseReviewRecord, *, now: datetime, can_appeal: bool) -> dict[str, object]:
     review_by = row.review_by.astimezone(UTC)
     completed = row.state in {"cleared", "confirmed"}
+    is_en = current_ui_lang() == "en"
+    capability_labels = _CAPABILITY_LABELS_EN if is_en else _CAPABILITY_LABELS
+    reason_labels = _REASON_LABELS_EN if is_en else _REASON_LABELS
+    state_labels = _STATE_LABELS_EN if is_en else _STATE_LABELS
     return {
         "id": str(row.id),
-        "capability": _CAPABILITY_LABELS.get(row.capability, "одна из функций продукта"),
-        "reason_label": _REASON_LABELS.get(row.reason_code, "доказуемая неперсональная эксплуатация"),
-        "state_label": _STATE_LABELS.get(row.state, "Статус уточняется"),
+        "capability": capability_labels.get(
+            row.capability,
+            t("одна из функций продукта", "one of the product features"),
+        ),
+        "reason_label": reason_labels.get(
+            row.reason_code,
+            t("доказуемая неперсональная эксплуатация", "verifiable non-personal usage"),
+        ),
+        "state_label": state_labels.get(
+            row.state,
+            t("Статус уточняется", "Checking status"),
+        ),
         "review_by_label": _date_label(review_by),
         "review_completed": completed,
         "review_overdue": not completed and review_by <= now,
@@ -111,7 +143,7 @@ async def _render_fair_use_page(
         ]
         await db.commit()
     html = _page_shell(
-        "Проверка добросовестного использования",
+        t("Проверка добросовестного использования", "Fair use review"),
         embedded=embedded,
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         csrf_token=_csrf_token_for_principal(request, principal, tenant_scope=tenant_scope),
@@ -128,9 +160,18 @@ async def _render_fair_use_page(
         reviews=reviews,
         unavailable=unavailable,
         fair_use_result={
-            "appealed": "Апелляция принята. Она сохранена вместе с исходным сроком проверки.",
-            "already_appealed": "Апелляция уже принята и находится на проверке.",
-            "unavailable": "Проверка сейчас недоступна. Попробуйте позже.",
+            "appealed": t(
+                "Апелляция принята. Она сохранена вместе с исходным сроком проверки.",
+                "Appeal received. It has been recorded alongside the original review deadline.",
+            ),
+            "already_appealed": t(
+                "Апелляция уже принята и находится на проверке.",
+                "Your appeal has already been received and is under review.",
+            ),
+            "unavailable": t(
+                "Проверка сейчас недоступна. Попробуйте позже.",
+                "This review is currently unavailable. Please try again later.",
+            ),
         }.get(result),
         support_email=normalize_support_email(request.app.state.settings.billing_support_email),
         support_mailto=build_support_mailto(request.app.state.settings.billing_support_email),

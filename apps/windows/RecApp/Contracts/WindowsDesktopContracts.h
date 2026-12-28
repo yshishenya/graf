@@ -42,8 +42,6 @@ inline constexpr std::uint64_t kMaxRecordingDurationSeconds = 4ULL * 60 * 60;
 inline constexpr std::uint64_t kMaxRecordingCanonicalFrames =
     kCanonicalFramesPerSecond * kMaxRecordingDurationSeconds;
 inline constexpr std::string_view kShortRecordingDiscardedField = "short_recording_discarded";
-inline constexpr std::wstring_view kShortRecordingDiscardedMessage =
-    L"Запись короче 30 секунд не сохранена";
 
 // Why capture ended. Only an operator- or meeting-driven stop is "normal"; an
 // interruption must always keep the recoverable fragment.

@@ -25,6 +25,7 @@ from twobrain_rec_server.db.models import (
     WorkspaceMembership,
 )
 from twobrain_rec_server.db.models.notifications import ServerNotification
+from twobrain_rec_server.i18n import t
 
 EMOJI_OPTIONS = ["👍", "👎", "❤️", "🎉", "😄", "😕", "👀", "✅", "🙏", "🚀"]
 
@@ -34,11 +35,11 @@ def problem(status, code):
         status=status,
         code=code,
         title={
-            403: "Недостаточно прав",
-            404: "Обсуждение недоступно",
-            409: "Данные изменились. Обновите обсуждение",
-            422: "Проверьте введенные данные",
-        }.get(status, "Обсуждение недоступно"),
+            403: t("Недостаточно прав", "Insufficient permissions"),
+            404: t("Обсуждение недоступно", "Discussion unavailable"),
+            409: t("Данные изменились. Обновите обсуждение", "Data changed. Refresh the discussion"),
+            422: t("Проверьте введенные данные", "Check the entered data"),
+        }.get(status, t("Обсуждение недоступно", "Discussion unavailable")),
     )
 
 
@@ -475,7 +476,7 @@ def _comment_view(row, decision, user_id, labels, mentions, reactions):
         id=str(row.id),
         parent_id=str(row.parent_id) if row.parent_id else None,
         author_user_id=str(row.author_user_id),
-        author_label=labels.get(row.author_user_id) or "Участник",
+        author_label=labels.get(row.author_user_id) or t("Участник", "Participant"),
         media_revision_id=str(row.media_revision_id),
         processing_result_id=str(row.processing_result_id) if row.processing_result_id else None,
         source_segment_id=str(row.source_segment_id) if row.source_segment_id else None,
@@ -713,7 +714,7 @@ async def mention_candidates(db, meeting, q):
     items = []
     for user in users:
         if await eligible_user(db, meeting, user.id):
-            items.append(dict(user_id=str(user.id), display_label=user.display_name or "Участник"))
+            items.append(dict(user_id=str(user.id), display_label=user.display_name or t("Участник", "Participant")))
         if len(items) == 20:
             break
     # Explicit external grantees may be hidden by organization RLS; only the
@@ -747,7 +748,7 @@ async def mention_candidates(db, meeting, q):
             if str(user_id) in existing:
                 continue
             identity = await external_recipient_identity(db, meeting, user_id)
-            label = (identity or {}).get("display_label") or "Участник"
+            label = (identity or {}).get("display_label") or t("Участник", "Participant")
             if (
                 identity
                 and q.casefold() in label.casefold()

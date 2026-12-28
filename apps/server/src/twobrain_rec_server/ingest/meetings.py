@@ -95,6 +95,7 @@ async def create_or_get_meeting(
     calendar_match_attempt_id: UUID | None = None,
     consume_calendar_context: bool = False,
     require_explicit_calendar_match: bool = False,
+    requested_language: str | None = None,
 ) -> MeetingRecord:
     if require_explicit_calendar_match:
         if db is None:
@@ -144,6 +145,7 @@ async def create_or_get_meeting(
             else None
         ),
         calendar_match_attempt_id=calendar_match_attempt_id,
+        requested_language=requested_language,
     )
     if db is not None:
         await lock_recording_origin(db, tenant_scope, local_recording_id)
@@ -256,6 +258,7 @@ async def create_or_get_meeting(
     meeting.started_at = started_at
     meeting.ended_at = ended_at
     meeting.recording_display_timezone_offset_minutes = recording_display_timezone_offset_minutes
+    meeting.requested_language = requested_language
     if (
         meeting.create_request_fingerprint_sha256 is not None
         and meeting.create_request_fingerprint_sha256 != create_request_fingerprint
@@ -302,6 +305,7 @@ def meeting_create_request_fingerprint(
     media_revision_source_kind: MediaRevisionSourceKind,
     media_scribe_source_mode: str | None = None,
     calendar_match_attempt_id: UUID | None = None,
+    requested_language: str | None = None,
 ) -> str:
     payload = {
         "calendar_match_attempt_id": (
@@ -323,6 +327,8 @@ def meeting_create_request_fingerprint(
     }
     if media_scribe_source_mode is not None:
         payload["media_scribe_source_mode"] = media_scribe_source_mode
+    if requested_language is not None:
+        payload["requested_language"] = requested_language
     if file_stem is not None:
         payload["file_stem"] = file_stem
     canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True)

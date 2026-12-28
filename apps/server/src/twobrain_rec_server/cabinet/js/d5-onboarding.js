@@ -28,7 +28,11 @@
     if (!card || card.dataset.onboardingEmbedded !== "true") return;
     const soundBtn = card.querySelector("[data-onboarding-open-permissions]");
     const ready = Boolean(onboardingBridgeState.permissionsReady);
-    if (soundBtn) soundBtn.textContent = ready ? "Проверить звук" : "Настроить звук";
+    if (soundBtn) {
+      soundBtn.textContent = ready
+        ? tr("onboarding.check_audio", "Проверить звук")
+        : tr("onboarding.setup_audio", "Настроить звук");
+    }
   };
 
   window.GRAFOnboarding = {
@@ -71,8 +75,8 @@
       if (!panel) return;
       if (status) {
         status.textContent = providerLabel
-          ? `Мы открыли вход через ${providerLabel} в вашем браузере. После подтверждения GRAF откроется сам.`
-          : "Мы открыли страницу входа в вашем браузере. После подтверждения GRAF откроется сам.";
+          ? tr("onboarding.auth_opened_provider", "Мы открыли вход через {provider} в вашем браузере. После подтверждения GRAF откроется сам.", { provider: providerLabel })
+          : tr("onboarding.auth_opened", "Мы открыли страницу входа в вашем браузере. После подтверждения GRAF откроется сам.");
       }
       panel.hidden = false;
     },
@@ -81,7 +85,7 @@
       const status = document.querySelector("[data-desktop-browser-auth-status]");
       if (!panel || !status) return;
       panel.hidden = false;
-      status.textContent = message || "Не удалось подтвердить код. Попробуйте еще раз.";
+      status.textContent = message || tr("onboarding.auth_code_failed", "Не удалось подтвердить код. Попробуйте еще раз.");
     },
     hideWaiting() {
       const panel = document.querySelector("[data-desktop-browser-auth-panel]");
@@ -123,7 +127,7 @@
         const input = manualForm.querySelector("[data-desktop-browser-auth-code-input]");
         const code = (input?.value || "").replace(/[\s-]+/g, "");
         if (!code || code.length !== 6) {
-          window.GRAFDesktopAuth.showError("Введите 6 цифр кода из браузера.");
+          window.GRAFDesktopAuth.showError(tr("onboarding.auth_code_six_digits", "Введите 6 цифр кода из браузера."));
           return;
         }
         if (handler && typeof handler.postMessage === "function" && desktopBrowserAuthNonce) {
@@ -304,10 +308,10 @@
           navigator.clipboard.writeText(text).catch(() => {});
         }
         if (copyLabel) {
-          copyLabel.textContent = "Скопировано";
+          copyLabel.textContent = tr("common.copied", "Скопировано");
           if (copyResetTimer) window.clearTimeout(copyResetTimer);
           copyResetTimer = window.setTimeout(() => {
-            copyLabel.textContent = "Копировать";
+            copyLabel.textContent = tr("common.copy", "Копировать");
             copyResetTimer = null;
           }, 1800);
         }
@@ -322,8 +326,8 @@
           audio.pause();
         }
       });
-      audio.addEventListener("play", () => { playBtn.textContent = "Пауза"; });
-      audio.addEventListener("pause", () => { playBtn.textContent = "Воспроизвести"; });
+      audio.addEventListener("play", () => { playBtn.textContent = tr("player.pause", "Пауза"); });
+      audio.addEventListener("pause", () => { playBtn.textContent = tr("player.play", "Воспроизвести"); });
       audio.addEventListener("timeupdate", () => {
         if (range) range.value = String(Math.floor(audio.currentTime));
         if (timeLabel) timeLabel.textContent = `${fmtTime(audio.currentTime)} / 00:36`;

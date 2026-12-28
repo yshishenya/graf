@@ -89,7 +89,7 @@ public enum BrowserKind: String, CaseIterable, Equatable, Sendable {
     public var displayName: String {
         switch self {
         case .chrome: "Google Chrome"
-        case .yandex: "Яндекс Браузер"
+        case .yandex: GrafL10n.tr("browser.yandex")
         case .edge: "Microsoft Edge"
         case .brave: "Brave"
         case .vivaldi: "Vivaldi"
@@ -197,12 +197,15 @@ public struct BrowserExtensionBridgeStatus: Equatable, Sendable {
             return error
         }
         if detectedBrowsers.isEmpty {
-            return "Поддерживаемые браузеры не найдены."
+            return GrafL10n.tr("browserBridge.noBrowsers")
         }
         if registeredBrowsers.isEmpty && waitingForStoreIDs {
-            return "Найдено браузеров: \(detectedBrowsers.count). Автоподключение Chromium включится сразу после публикации ID в магазинах."
+            return GrafL10n.format("browserBridge.waitingStoreIDs", ["count": "\(detectedBrowsers.count)"])
         }
-        return "Мост настроен для \(registeredBrowsers.count) из \(detectedBrowsers.count) браузеров."
+        return GrafL10n.format(
+            "browserBridge.configuredCount",
+            ["registered": "\(registeredBrowsers.count)", "detected": "\(detectedBrowsers.count)"]
+        )
     }
 }
 
@@ -323,7 +326,7 @@ public final class BrowserExtensionBridgeInstaller: @unchecked Sendable {
                 waitingForStoreIDs: chromiumIDs.isEmpty,
                 helperPath: nil,
                 appVersion: appVersion,
-                error: "В этой сборке приложения отсутствует помощник graf-browser-bridge-host."
+                error: GrafL10n.tr("browserBridge.missingHelper")
             )
             storeStatus(status)
             return status
@@ -384,7 +387,10 @@ public final class BrowserExtensionBridgeInstaller: @unchecked Sendable {
                 }
             } catch {
                 if firstError == nil {
-                    firstError = "Не удалось обновить мост для \(browser.kind.displayName): \(error.localizedDescription)"
+                    firstError = GrafL10n.format(
+                        "browserBridge.updateFailed",
+                        ["browser": browser.kind.displayName, "error": error.localizedDescription]
+                    )
                 }
             }
         }

@@ -33,6 +33,7 @@ from twobrain_rec_server.db.tenant_context import (
     WorkspaceAuthContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.i18n import apply_user_locale_preference
 
 AUTH_SESSION_COOKIE_NAME = "__Host-twobrain_rec_owner_session"
 DEV_AUTH_SESSION_COOKIE_NAME = "graf_dev_owner_session"
@@ -375,6 +376,7 @@ async def _principal_from_session_token(request: Request, token: str) -> Authent
                 device_id=device.id if device is not None else None,
             ))
         apply_user_time_preference(user_id=user.id, session_id=session.id, timezone=user.timezone)
+        apply_user_locale_preference(locale=user.locale, locale_mode=user.locale_mode)
         return AuthenticatedPrincipal(
             user_id=user.id,
             organization_id=user.organization_id,
@@ -807,6 +809,7 @@ async def _validate_tenant_scope(
         )
 
     apply_user_time_preference(user_id=user.id, session_id=principal.session_id, timezone=user.timezone, workspace_id=workspace_id)
+    apply_user_locale_preference(locale=user.locale, locale_mode=user.locale_mode)
     return TenantScope(
         organization_id=principal.organization_id,
         workspace_id=workspace_id,

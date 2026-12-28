@@ -22,24 +22,24 @@ public enum DesktopOnboardingAutoRecordPreset: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .ask: return "Спрашивать перед звонком"
-        case .always: return "Записывать автоматически"
-        case .never: return "Только вручную"
+        case .ask: return GrafL10n.tr("onboarding.wizard.preset.ask.title")
+        case .always: return GrafL10n.tr("onboarding.wizard.preset.always.title")
+        case .never: return GrafL10n.tr("onboarding.wizard.preset.never.title")
         }
     }
 
     public var badge: String? {
-        self == .ask ? "По умолчанию" : nil
+        self == .ask ? GrafL10n.tr("onboarding.wizard.preset.ask.badge") : nil
     }
 
     public var detail: String {
         switch self {
         case .ask:
-            return "Уведомление в начале встречи"
+            return GrafL10n.tr("onboarding.wizard.preset.ask.detail")
         case .always:
-            return "Старт сам, стоп в один клик"
+            return GrafL10n.tr("onboarding.wizard.preset.always.detail")
         case .never:
-            return "Запись по нажатию кнопки"
+            return GrafL10n.tr("onboarding.wizard.preset.never.detail")
         }
     }
 
@@ -97,6 +97,7 @@ public struct DesktopFirstRunOnboardingView: View {
     @State private var previewSystemSoundSimulated = false
     @State private var previewSelectedMicId: String?
     @State private var showExtraPermissionHelp = false
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     private static let modalWidth: CGFloat = 460
 
@@ -175,6 +176,7 @@ public struct DesktopFirstRunOnboardingView: View {
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         VStack(alignment: .leading, spacing: 0) {
             wizardTopBar
                 .padding(.bottom, 18)
@@ -221,7 +223,11 @@ public struct DesktopFirstRunOnboardingView: View {
             }
             .accessibilityHidden(true)
 
-            Text(previewAllSteps ? "Предпросмотр · Шаг \(step.stepNumber) из \(DesktopOnboardingWizardStep.totalCount)" : "Шаг \(step.stepNumber) из \(DesktopOnboardingWizardStep.totalCount)")
+            Text(
+                previewAllSteps
+                    ? GrafL10n.format("onboarding.wizard.previewStepOf", ["step": "\(step.stepNumber)", "total": "\(DesktopOnboardingWizardStep.totalCount)"])
+                    : GrafL10n.format("onboarding.wizard.stepOf", ["step": "\(step.stepNumber)", "total": "\(DesktopOnboardingWizardStep.totalCount)"])
+            )
                 .font(.system(size: DesktopDesignTokens.FontSize.helper))
                 .foregroundStyle(DesktopDesignTokens.muted)
 
@@ -235,8 +241,8 @@ public struct DesktopFirstRunOnboardingView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Настроить позже")
-            .accessibilityLabel("Настроить позже")
+            .help(GrafL10n.tr("onboarding.laterButton"))
+            .accessibilityLabel(GrafL10n.tr("onboarding.laterButton"))
             .accessibilityIdentifier(DesktopPermissionOnboardingAccessibilityIdentifier.laterButton)
         }
     }
@@ -284,15 +290,15 @@ public struct DesktopFirstRunOnboardingView: View {
                             .foregroundStyle(DesktopDesignTokens.accent)
                             .frame(width: 28, height: 28)
                             .background(DesktopDesignTokens.accentSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        Text("Доступ выдан")
+                        Text(GrafL10n.tr("onboarding.wizard.accessGranted"))
                             .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
                     }
-                    Text("Перезапустите \(applicationName), чтобы macOS применила разрешение. Откроемся сразу на проверке звука.")
+                    Text(GrafL10n.format("onboarding.wizard.restartToApply", ["app": applicationName]))
                         .font(.system(size: DesktopDesignTokens.FontSize.helper))
                         .foregroundStyle(DesktopDesignTokens.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if !restartAvailable && !previewAllSteps {
-                        Text("Сначала дождитесь окончания записи и сохранения файла.")
+                        Text(GrafL10n.tr("onboarding.waitForRecordingFinish"))
                             .font(.system(size: DesktopDesignTokens.FontSize.helper))
                             .foregroundStyle(DesktopDesignTokens.amber)
                     }
@@ -300,12 +306,12 @@ public struct DesktopFirstRunOnboardingView: View {
 
                 HStack(spacing: 10) {
                     if previewAllSteps {
-                        Button("Назад") {
+                        Button(GrafL10n.tr("onboarding.wizard.back")) {
                             previewStatus.systemAudio = .denied
                         }
                         .buttonStyle(DesktopWebButtonStyle(.secondary))
                     }
-                    Button("Перезапустить \(applicationName)") {
+                    Button(GrafL10n.format("onboarding.restart", ["app": applicationName])) {
                         if previewAllSteps {
                             previewStatus.systemAudio = .granted
                         } else {
@@ -320,7 +326,7 @@ public struct DesktopFirstRunOnboardingView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(permStep == .microphone ? "Доступ к микрофону" : "Доступ к звуку встреч")
+                    Text(permStep == .microphone ? GrafL10n.tr("onboarding.wizard.micAccessTitle") : GrafL10n.tr("onboarding.wizard.systemAudioAccessTitle"))
                         .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
                     Text(permissionSubtitle(for: permStep, needsSettings: needsSettings))
                         .font(.system(size: DesktopDesignTokens.FontSize.helper))
@@ -337,7 +343,7 @@ public struct DesktopFirstRunOnboardingView: View {
                 } else if isRequestingPermission && !previewAllSteps {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
-                        Text(isCheckingPermission ? "Проверяем доступ…" : "Нажмите «Разрешить» в окне macOS…")
+                        Text(isCheckingPermission ? GrafL10n.tr("onboarding.wizard.checkingAccess") : GrafL10n.tr("onboarding.wizard.clickAllowPrompt"))
                             .font(.system(size: DesktopDesignTokens.FontSize.helper))
                             .foregroundStyle(DesktopDesignTokens.muted)
                     }
@@ -348,15 +354,15 @@ public struct DesktopFirstRunOnboardingView: View {
                     DesktopPermissionVisualGuideView(
                         step: permStep,
                         applicationName: applicationName,
-                        sourceLabel: "Из подсказки"
+                        sourceLabel: GrafL10n.tr("onboarding.visualGuide.fromHint")
                     )
                 } else {
                     flatInfoRow(
                         icon: permStep == .microphone ? "mic" : "waveform",
                         title: permStep == .microphone
-                            ? "Используется только во время записи"
-                            : "В macOS это пункт «Запись экрана и системного звука»",
-                        trailing: permStep == .microphone ? "Сейчас не пишем" : nil
+                            ? GrafL10n.tr("onboarding.wizard.micOnlyDuringRecording")
+                            : GrafL10n.tr("onboarding.wizard.macOSScreenItemHint"),
+                        trailing: permStep == .microphone ? GrafL10n.tr("onboarding.wizard.notRecordingNow") : nil
                     )
                 }
 
@@ -368,7 +374,11 @@ public struct DesktopFirstRunOnboardingView: View {
 
                 if needsSettings && permStep == .systemAudio && !previewAllSteps {
                     HStack(spacing: 12) {
-                        Button(showExtraPermissionHelp ? "Скрыть подсказку" : "Нет «\(applicationName)» в списке?") {
+                        Button(
+                            showExtraPermissionHelp
+                                ? GrafL10n.tr("onboarding.wizard.hideHint")
+                                : GrafL10n.format("onboarding.wizard.appMissingFromList", ["app": applicationName])
+                        ) {
                             showExtraPermissionHelp.toggle()
                         }
                         .buttonStyle(.plain)
@@ -376,7 +386,7 @@ public struct DesktopFirstRunOnboardingView: View {
                         .foregroundStyle(DesktopDesignTokens.muted)
                         Spacer()
                         if recoverySuggested {
-                            Button("Перезапустить \(applicationName)", action: onRestart)
+                            Button(GrafL10n.format("onboarding.restart", ["app": applicationName]), action: onRestart)
                                 .buttonStyle(.plain)
                                 .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .medium))
                                 .foregroundStyle(DesktopDesignTokens.accent)
@@ -386,9 +396,9 @@ public struct DesktopFirstRunOnboardingView: View {
 
                     if showExtraPermissionHelp {
                         HStack(spacing: 8) {
-                            Button("Повторить запрос", action: onRequestSystemAudio)
+                            Button(GrafL10n.tr("onboarding.retryRequest"), action: onRequestSystemAudio)
                                 .buttonStyle(DesktopWebButtonStyle(.secondary))
-                            Button("В Finder") {
+                            Button(GrafL10n.tr("onboarding.wizard.revealInFinderShort")) {
                                 NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                             }
                             .buttonStyle(DesktopWebButtonStyle(.secondary))
@@ -409,11 +419,11 @@ public struct DesktopFirstRunOnboardingView: View {
     ) -> some View {
         HStack(spacing: 10) {
             if state == .restricted {
-                Button("Понятно", action: onDefer)
+                Button(GrafL10n.tr("common.understood"), action: onDefer)
                     .buttonStyle(DesktopWebButtonStyle(.primary))
                     .frame(maxWidth: .infinity)
             } else if needsSettings {
-                Button("Уже включил") {
+                Button(GrafL10n.tr("onboarding.wizard.alreadyEnabled")) {
                     if previewAllSteps {
                         if permStep == .microphone {
                             previewStatus.microphone = .granted
@@ -451,7 +461,7 @@ public struct DesktopFirstRunOnboardingView: View {
                 )
             } else {
                 if previewAllSteps {
-                    Button("Сценарий отказа") {
+                    Button(GrafL10n.tr("onboarding.wizard.previewDeniedScenario")) {
                         if permStep == .microphone {
                             previewMicAttempted = true
                             previewStatus.microphone = .denied
@@ -462,11 +472,11 @@ public struct DesktopFirstRunOnboardingView: View {
                     }
                     .buttonStyle(DesktopWebButtonStyle(.secondary))
                 } else if permStep == .systemAudio {
-                    Button("Позже", action: onDefer)
+                    Button(GrafL10n.tr("onboarding.wizard.laterShort"), action: onDefer)
                         .buttonStyle(DesktopWebButtonStyle(.secondary))
                 }
 
-                Button(permStep == .microphone ? "Разрешить микрофон" : "Разрешить доступ") {
+                Button(permStep == .microphone ? GrafL10n.tr("onboarding.wizard.allowMicrophone") : GrafL10n.tr("onboarding.wizard.allowAccess")) {
                     if previewAllSteps {
                         if permStep == .microphone {
                             previewStatus.microphone = .granted
@@ -521,14 +531,14 @@ public struct DesktopFirstRunOnboardingView: View {
         if needsSettings {
             switch permStep {
             case .microphone:
-                return "Откройте настройки и включите переключатель рядом с \(applicationName)."
+                return GrafL10n.format("onboarding.wizard.micSettingsSubtitle", ["app": applicationName])
             case .systemAudio:
-                return "Откройте настройки и перетащите иконку \(applicationName) в верхний список (или включите тумблер, если приложение уже там)."
+                return GrafL10n.format("onboarding.wizard.systemAudioSettingsSubtitle", ["app": applicationName])
             }
         }
         return permStep == .microphone
-            ? "Чтобы в записи был слышен ваш голос."
-            : "Чтобы слышать собеседников. Видео экрана не сохраняем."
+            ? GrafL10n.tr("onboarding.wizard.micPromptSubtitle")
+            : GrafL10n.tr("onboarding.wizard.systemAudioPromptSubtitle")
     }
 
     // MARK: - Step 1C: Live Sound Check
@@ -545,7 +555,7 @@ public struct DesktopFirstRunOnboardingView: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Проверка звука")
+                    Text(GrafL10n.tr("onboarding.wizard.soundCheckTitle"))
                         .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
                     Spacer()
                     HStack(spacing: 4) {
@@ -553,12 +563,12 @@ public struct DesktopFirstRunOnboardingView: View {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 11, weight: .semibold))
                         }
-                        Text(voiceHeard ? "Голос слышен" : "Скажите пару слов…")
+                        Text(voiceHeard ? GrafL10n.tr("onboarding.wizard.voiceHeard") : GrafL10n.tr("onboarding.wizard.sayAFewWords"))
                             .font(.system(size: DesktopDesignTokens.FontSize.helper))
                     }
                     .foregroundStyle(voiceHeard ? DesktopDesignTokens.accent : DesktopDesignTokens.muted)
                 }
-                Text("Локальная проверка — ничего не сохраняется.")
+                Text(GrafL10n.tr("onboarding.wizard.localCheckNoSave"))
                     .font(.system(size: DesktopDesignTokens.FontSize.helper))
                     .foregroundStyle(DesktopDesignTokens.muted)
             }
@@ -568,7 +578,11 @@ public struct DesktopFirstRunOnboardingView: View {
                 Image(systemName: "mic")
                     .font(.system(size: 14))
                     .foregroundStyle(DesktopDesignTokens.muted)
-                Text(voiceHeard ? "Ваш голос слышен" : (previewAllSteps ? "Нажмите здесь для проверки волны" : "Скажите «Раз-два»"))
+                Text(
+                    voiceHeard
+                        ? GrafL10n.tr("onboarding.wizard.yourVoiceHeard")
+                        : (previewAllSteps ? GrafL10n.tr("onboarding.wizard.clickToTestWave") : GrafL10n.tr("onboarding.wizard.sayTestingOneTwo"))
+                )
                     .font(.system(size: DesktopDesignTokens.FontSize.helper))
                     .foregroundStyle(DesktopDesignTokens.text)
                 Spacer()
@@ -594,11 +608,11 @@ public struct DesktopFirstRunOnboardingView: View {
             VStack(spacing: 0) {
                 if microphoneInputs.count > 1 {
                     HStack {
-                        Text("Микрофон")
+                        Text(GrafL10n.tr("capture.microphoneTitle"))
                             .font(.system(size: DesktopDesignTokens.FontSize.helper))
                             .foregroundStyle(DesktopDesignTokens.muted)
                         Spacer()
-                        Picker("Микрофон", selection: Binding(
+                        Picker(GrafL10n.tr("capture.microphoneTitle"), selection: Binding(
                             get: { (previewAllSteps ? previewSelectedMicId : selectedMicrophoneDeviceId) ?? "__default__" },
                             set: { value in
                                 let resolved = value == "__default__" ? nil : value
@@ -609,7 +623,7 @@ public struct DesktopFirstRunOnboardingView: View {
                                 }
                             }
                         )) {
-                            Text("По умолчанию macOS").tag("__default__")
+                            Text(GrafL10n.tr("captureControl.macOSDefault")).tag("__default__")
                             ForEach(microphoneInputs, id: \.id) { device in
                                 Text(device.displayName).tag(device.id)
                             }
@@ -629,15 +643,15 @@ public struct DesktopFirstRunOnboardingView: View {
                     Image(systemName: "speaker.wave.2")
                         .font(.system(size: 13))
                         .foregroundStyle(DesktopDesignTokens.muted)
-                    Text("Звук собеседников")
+                    Text(GrafL10n.tr("onboarding.wizard.participantsAudio"))
                         .font(.system(size: DesktopDesignTokens.FontSize.helper))
                     Spacer()
                     if systemSoundReady {
-                        Label("Работает", systemImage: "checkmark")
+                        Label(GrafL10n.tr("onboarding.wizard.working"), systemImage: "checkmark")
                             .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .medium))
                             .foregroundStyle(DesktopDesignTokens.accent)
                     } else {
-                        Button(soundTest.isTestingSystemAudio ? "Проверяем…" : "Проверить") {
+                        Button(soundTest.isTestingSystemAudio ? GrafL10n.tr("onboarding.checkingAction") : GrafL10n.tr("onboarding.wizard.checkButton")) {
                             if previewAllSteps {
                                 previewSystemSoundSimulated = true
                             } else {
@@ -665,12 +679,12 @@ public struct DesktopFirstRunOnboardingView: View {
 
             HStack(spacing: 10) {
                 if previewAllSteps {
-                    Button("Назад") {
+                    Button(GrafL10n.tr("onboarding.wizard.back")) {
                         previewStatus.systemAudio = .stale
                     }
                     .buttonStyle(DesktopWebButtonStyle(.secondary))
                 }
-                Button("Дальше") {
+                Button(GrafL10n.tr("onboarding.wizard.next")) {
                     soundTest.stopAll()
                     step = .workflow
                 }
@@ -703,9 +717,9 @@ public struct DesktopFirstRunOnboardingView: View {
     private var workflowStepView: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Как записывать звонки")
+                Text(GrafL10n.tr("onboarding.wizard.workflowTitle"))
                     .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
-                Text("Поменять можно в любой момент в «Настройках → Запись».")
+                Text(GrafL10n.tr("onboarding.wizard.workflowSubtitle"))
                     .font(.system(size: DesktopDesignTokens.FontSize.helper))
                     .foregroundStyle(DesktopDesignTokens.muted)
             }
@@ -761,7 +775,7 @@ public struct DesktopFirstRunOnboardingView: View {
             )
 
             Toggle(isOn: $autoStartDesired) {
-                Text("Запускать вместе с Mac")
+                Text(GrafL10n.tr("onboarding.wizard.launchAtLogin"))
                     .font(.system(size: DesktopDesignTokens.FontSize.helper))
                     .foregroundStyle(DesktopDesignTokens.muted)
             }
@@ -775,12 +789,12 @@ public struct DesktopFirstRunOnboardingView: View {
             }
 
             HStack(spacing: 10) {
-                Button("Назад") {
+                Button(GrafL10n.tr("onboarding.wizard.back")) {
                     step = .sound
                 }
                 .buttonStyle(DesktopWebButtonStyle(.secondary))
 
-                Button("Дальше") {
+                Button(GrafL10n.tr("onboarding.wizard.next")) {
                     if !previewAllSteps {
                         onApplyAutoRecordPreset(selectedPreset)
                         if autoStartDesired != launchAtLogin.isEnabled {
@@ -801,12 +815,12 @@ public struct DesktopFirstRunOnboardingView: View {
     private var calendarStepView: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(hasConnectedCalendar && !previewAllSteps ? "Все готово" : "Подключите календарь")
+                Text(hasConnectedCalendar && !previewAllSteps ? GrafL10n.tr("onboarding.wizard.allReady") : GrafL10n.tr("onboarding.wizard.connectCalendar"))
                     .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
                 Text(
                     hasConnectedCalendar && !previewAllSteps
-                        ? "Календарь подключен. Можно начинать работу."
-                        : "Напоминания о звонках и готовые названия встреч."
+                        ? GrafL10n.tr("onboarding.wizard.calendarConnectedDetail")
+                        : GrafL10n.tr("onboarding.wizard.calendarBenefitsDetail")
                 )
                 .font(.system(size: DesktopDesignTokens.FontSize.helper))
                 .foregroundStyle(DesktopDesignTokens.muted)
@@ -814,11 +828,11 @@ public struct DesktopFirstRunOnboardingView: View {
 
             if !hasConnectedCalendar || previewAllSteps {
                 VStack(spacing: 0) {
-                    calendarProviderRow(badge: "Я", name: "Яндекс Календарь")
+                    calendarProviderRow(badge: GrafL10n.currentLocale == .en ? "Y" : "Я", name: GrafL10n.tr("onboarding.wizard.yandexCalendar"))
                     Rectangle()
                         .fill(DesktopDesignTokens.lineSoft)
                         .frame(height: 1)
-                    calendarProviderRow(badge: "G", name: "Google Календарь")
+                    calendarProviderRow(badge: "G", name: GrafL10n.tr("onboarding.wizard.googleCalendar"))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
@@ -827,12 +841,12 @@ public struct DesktopFirstRunOnboardingView: View {
                 )
             }
 
-            Text("7 дней полного доступа уже активны — без привязки карты.")
+            Text(GrafL10n.tr("onboarding.wizard.trialActiveNote"))
                 .font(.system(size: DesktopDesignTokens.FontSize.caption))
                 .foregroundStyle(DesktopDesignTokens.muted)
 
             HStack(spacing: 10) {
-                Button("Открыть пример") {
+                Button(GrafL10n.tr("onboarding.wizard.openDemo")) {
                     if previewAllSteps {
                         onDefer()
                     } else {
@@ -841,7 +855,7 @@ public struct DesktopFirstRunOnboardingView: View {
                 }
                 .buttonStyle(DesktopWebButtonStyle(.secondary))
 
-                Button("Начать работу") {
+                Button(GrafL10n.tr("onboarding.wizard.startWorking")) {
                     if previewAllSteps {
                         onDefer()
                     } else {
@@ -865,7 +879,7 @@ public struct DesktopFirstRunOnboardingView: View {
             Text(name)
                 .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .medium))
             Spacer()
-            Button("Подключить") {
+            Button(GrafL10n.tr("onboarding.wizard.connectButton")) {
                 if previewAllSteps {
                     onDefer()
                 } else {

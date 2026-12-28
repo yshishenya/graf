@@ -22,6 +22,7 @@ from twobrain_rec_server.db.models import (
     BillingStoragePriceVersion,
     WorkspaceSubscription,
 )
+from twobrain_rec_server.i18n import t
 
 CARD_MINIMUM_MINOR = 100
 
@@ -36,7 +37,12 @@ class AcceptanceBudgetUnavailable(PurchaseError):
 
 def utc(value: datetime) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
-        raise PurchaseError("Для расчёта требуется точное время с часовым поясом")
+        raise PurchaseError(
+            t(
+                "Для расчёта требуется точное время с часовым поясом",
+                "A timezone-aware timestamp is required for pricing",
+            )
+        )
     return value.astimezone(UTC)
 
 
@@ -103,11 +109,11 @@ def quote_storage_purchase(
 ) -> StoragePurchaseCalculation:
     current = utc(now)
     if target_capacity_bytes not in (PERSONAL_STORAGE_BYTES, *ADDON_CAPACITY_BYTES):
-        raise PurchaseError("Этот объём недоступен")
+        raise PurchaseError(t("Этот объём недоступен", "This storage capacity is unavailable"))
     if type(discount_percent) is not int or not 0 <= discount_percent <= 99:
-        raise PurchaseError("Недопустимая скидка")
+        raise PurchaseError(t("Недопустимая скидка", "Invalid discount"))
     if type(provider_floor_minor) is not int or provider_floor_minor <= 0:
-        raise PurchaseError("Минимальная сумма не настроена")
+        raise PurchaseError(t("Минимальная сумма не настроена", "Minimum payment amount is not configured"))
     floor = max(CARD_MINIMUM_MINOR, provider_floor_minor)
     ordered = sorted(segments, key=lambda item: utc(item.starts_at))
     previous_end = None
@@ -115,26 +121,26 @@ def quote_storage_purchase(
     for item in ordered:
         start, end = utc(item.starts_at), utc(item.ends_at)
         if end <= start or item.cycle not in {"month", "year"}:
-            raise PurchaseError("Оплаченный период требует сверки")
+            raise PurchaseError(t("Оплаченный период требует сверки", "Paid period requires verification"))
         if previous_end is not None and start < previous_end:
-            raise PurchaseError("Оплаченные периоды пересекаются")
+            raise PurchaseError(t("Оплаченные периоды пересекаются", "Paid periods overlap"))
         if (
             previous_end is not None
             and start > previous_end
             and not (bonus_interval or allow_bonus_gaps)
         ):
-            raise PurchaseError("Между оплаченными периодами есть разрыв")
+            raise PurchaseError(t("Между оплаченными периодами есть разрыв", "There is a gap between paid periods"))
         previous_end = end
         if (
             type(item.current_price_minor) is not int
             or type(item.target_price_minor) is not int
             or min(item.current_price_minor, item.target_price_minor) < 0
         ):
-            raise PurchaseError("Цена периода требует сверки")
+            raise PurchaseError(t("Цена периода требует сверки", "Period price requires verification"))
         if end > current:
             active.append(item)
     if not active:
-        raise PurchaseError("Оплаченный период закончился")
+        raise PurchaseError(t("Оплаченный период закончился", "Your paid period has ended"))
     horizon = utc(active[-1].ends_at)
     if bonus_interval or all(target_capacity_bytes <= item.capacity_bytes for item in active):
         return StoragePurchaseCalculation(0, 0, (), horizon, target_capacity_bytes, True)
@@ -167,7 +173,10 @@ def quote_storage_purchase(
     payable = total * (100 - discount_percent) // 100
     if payable < floor:
         raise PurchaseError(
-            "Сумма со скидкой меньше минимального платежа. Уберите промокод или выберите другой объём"
+            t(
+                "Сумма со скидкой меньше минимального платежа. Уберите промокод или выберите другой объём",
+                "Discounted amount is below the minimum payment. Remove the promo code or choose a different storage size",
+            )
         )
     return StoragePurchaseCalculation(total, payable, tuple(quoted), horizon, target_capacity_bytes)
 
@@ -187,7 +196,7 @@ async def reserve_acceptance_budget(
     The caller persists the operation and owns the transaction.
     """
     if type(amount_minor) is not int or amount_minor < CARD_MINIMUM_MINOR:
-        raise PurchaseError("Сумма меньше минимального платежа")
+        raise PurchaseError(t("Сумма меньше минимального платежа", "Amount is below the minimum payment"))
     budget = await db.scalar(
         select(BillingAcceptanceBudget)
         .where(
@@ -204,7 +213,7 @@ async def reserve_acceptance_budget(
         )
     )
     if operation is None:
-        raise PurchaseError("Платёжная операция не найдена")
+        raise PurchaseError(t("Платёжная операция не найдена", "Payment operation not found"))
     existing = await db.scalar(
         select(BillingAcceptanceReservation)
         .where(
@@ -214,13 +223,23 @@ async def reserve_acceptance_budget(
         .with_for_update()
     )
     if not budget.enabled or utc(budget.expires_at) <= utc(now):
-        raise AcceptanceBudgetUnavailable("Оплата для этого аккаунта сейчас недоступна. Обратитесь в поддержку.")
+        raise AcceptanceBudgetUnavailable(
+            t(
+                "Оплата для этого аккаунта сейчас недоступна. Обратитесь в поддержку.",
+                "Billing is currently unavailable for this account. Please contact support.",
+            )
+        )
     if existing is not None:
         if existing.amount_minor != amount_minor or existing.state == "released":
-            raise PurchaseError("Состояние платёжной операции изменилось")
+            raise PurchaseError(t("Состояние платёжной операции изменилось", "Payment operation state has changed"))
         return budget.id
     if budget.reserved_minor + budget.spent_minor + amount_minor > budget.limit_minor:
-        raise AcceptanceBudgetUnavailable("Оплата для этого аккаунта сейчас недоступна. Обратитесь в поддержку.")
+        raise AcceptanceBudgetUnavailable(
+            t(
+                "Оплата для этого аккаунта сейчас недоступна. Обратитесь в поддержку.",
+                "Billing is currently unavailable for this account. Please contact support.",
+            )
+        )
     budget.reserved_minor += amount_minor
     db.add(
         BillingAcceptanceReservation(
@@ -268,7 +287,12 @@ async def settle_acceptance_budget(
         return
     if reservation.state == "released":
         if succeeded:
-            raise PurchaseError("Противоречивый результат платежа требует финансовой сверки")
+            raise PurchaseError(
+                t(
+                    "Противоречивый результат платежа требует финансовой сверки",
+                    "Conflicting payment outcome requires billing reconciliation",
+                )
+            )
         return
     budget.reserved_minor -= reservation.amount_minor
     if succeeded:
@@ -454,9 +478,9 @@ async def create_purchase_quote(
         "storage_schedule",
         "resume_renewal",
     }:
-        raise PurchaseError("Назначение покупки недоступно")
+        raise PurchaseError(t("Назначение покупки недоступно", "Purchase type is unavailable"))
     if subscription is not None and subscription.workspace_id != workspace_id:
-        raise PurchaseError("Подписка недоступна")
+        raise PurchaseError(t("Подписка недоступна", "Subscription is unavailable"))
     # Copy JSON values so later mutation of a view model cannot change this offer.
     saved = json.loads(json.dumps(snapshot))
     saved["subscription_key"] = subscription_quote_key(subscription)
@@ -537,12 +561,20 @@ async def validate_purchase_quote(
         or quote.snapshot.get("subscription_key") != subscription_quote_key(subscription)
     ):
         raise PurchaseError(
-            "Расчёт изменился или устарел. Проверьте сумму и подтвердите покупку заново"
+            t(
+                "Расчёт изменился или устарел. Проверьте сумму и подтвердите покупку заново",
+                "The quote has changed or expired. Review the amount and confirm again",
+            )
         )
     if expected_snapshot is not None and any(
         quote.snapshot.get(key) != value for key, value in expected_snapshot.items()
     ):
-        raise PurchaseError("Цена или условия изменились. Проверьте новый расчёт перед оплатой")
+        raise PurchaseError(
+            t(
+                "Цена или условия изменились. Проверьте новый расчёт перед оплатой",
+                "The price or terms have changed. Review the updated quote before paying",
+            )
+        )
     return quote
 
 
@@ -583,7 +615,12 @@ async def compose_personal_catalog(
         return base, None
     price = (await storage_catalog(db, now=now)).get((capacity, base.cycle))
     if price is None:
-        raise PurchaseError("Цена выбранного объёма временно недоступна")
+        raise PurchaseError(
+            t(
+                "Цена выбранного объёма временно недоступна",
+                "Pricing for the selected storage capacity is temporarily unavailable",
+            )
+        )
     return replace(
         base, amount_minor=base.amount_minor + price.amount_minor, storage_bytes=capacity
     ), price
@@ -671,7 +708,9 @@ async def append_purchased_storage(db: AsyncSession, *, grant, snapshot: dict) -
         if price["cycle"] != grant.cycle or price["currency"] != "RUB":
             raise ValueError
     except (KeyError, TypeError, ValueError) as exc:
-        raise PurchaseError("Состав оплаченной услуги требует сверки") from exc
+        raise PurchaseError(
+            t("Состав оплаченной услуги требует сверки", "Paid service details require verification")
+        ) from exc
     await db.flush()  # Grant and invoice must exist before the period FK/trigger.
     db.add(
         BillingStorageEntitlementGrant(
@@ -701,7 +740,7 @@ async def grant_confirmed_storage(db: AsyncSession, *, operation, invoice, now: 
     from twobrain_rec_server.db.models import BillingStorageEntitlementGrant
 
     if operation.kind != "storage_upgrade":
-        raise PurchaseError("Назначение платежа требует сверки")
+        raise PurchaseError(t("Назначение платежа требует сверки", "Payment purpose requires verification"))
     existing = await db.scalar(
         select(BillingStorageEntitlementGrant.id)
         .where(
@@ -864,9 +903,14 @@ async def calculate_storage_purchase(
         or not subscription.paid_through
         or utc(subscription.paid_through) <= current
     ):
-        raise PurchaseError("Для увеличения места нужен действующий тариф «Личный»")
+        raise PurchaseError(
+            t(
+                "Для увеличения места нужен действующий тариф «Личный»",
+                "An active Personal plan is required to upgrade storage",
+            )
+        )
     if target_capacity_bytes not in (PERSONAL_STORAGE_BYTES, *ADDON_CAPACITY_BYTES):
-        raise PurchaseError("Этот объём недоступен")
+        raise PurchaseError(t("Этот объём недоступен", "This storage capacity is unavailable"))
     grants = list(
         await db.scalars(
             select(BillingEntitlementGrant)
@@ -911,7 +955,12 @@ async def calculate_storage_purchase(
         )
     catalog = await storage_catalog(db, now=current)
     if not grants or utc(grants[0].starts_at) > current:
-        raise PurchaseError("Оплаченные периоды требуют сверки. Обратитесь в поддержку")
+        raise PurchaseError(
+            t(
+                "Оплаченные периоды требуют сверки. Обратитесь в поддержку",
+                "Paid periods require verification. Please contact support",
+            )
+        )
     segments = []
     previous_end = None
     for grant in grants:
@@ -921,7 +970,12 @@ async def calculate_storage_purchase(
                 if utc(credit.applied_start) == cursor:
                     cursor = utc(credit.applied_end)
             if cursor != utc(grant.starts_at):
-                raise PurchaseError("Оплаченные периоды требуют сверки. Обратитесь в поддержку")
+                raise PurchaseError(
+                    t(
+                        "Оплаченные периоды требуют сверки. Обратитесь в поддержку",
+                        "Paid periods require verification. Please contact support",
+                    )
+                )
         previous_end = utc(grant.ends_at)
         storage = await db.scalar(
             select(BillingStorageEntitlementGrant)
@@ -949,13 +1003,26 @@ async def calculate_storage_purchase(
             storage.catalog_version_id is None or storage.full_period_amount_minor <= 0
         ):
             raise PurchaseError(
-                "Цена ранее оплаченного объёма требует сверки. Обратитесь в поддержку"
+                t(
+                    "Цена ранее оплаченного объёма требует сверки. Обратитесь в поддержку",
+                    "Pricing for previously paid storage requires verification. Please contact support",
+                )
             )
         if storage is None and capacity > PERSONAL_STORAGE_BYTES:
-            raise PurchaseError("Ранее оплаченный объём требует сверки. Обратитесь в поддержку")
+            raise PurchaseError(
+                t(
+                    "Ранее оплаченный объём требует сверки. Обратитесь в поддержку",
+                    "Previously paid storage requires verification. Please contact support",
+                )
+            )
         target_price = catalog.get((target_capacity_bytes, grant.cycle))
         if target_capacity_bytes != PERSONAL_STORAGE_BYTES and target_price is None:
-            raise PurchaseError("Цена выбранного объёма временно недоступна")
+            raise PurchaseError(
+                t(
+                    "Цена выбранного объёма временно недоступна",
+                    "Pricing for the selected storage capacity is temporarily unavailable",
+                )
+            )
         segments.append(
             StorageSegment(
                 grant.id,
@@ -1043,7 +1110,12 @@ async def validate_acceptance_campaign(
     try:
         identifier = UUID(budget_id)
     except (TypeError, ValueError, AttributeError) as exc:
-        raise PurchaseError("Промокод сейчас недоступен. Уберите его или введите другой.") from exc
+        raise PurchaseError(
+            t(
+                "Промокод сейчас недоступен. Уберите его или введите другой.",
+                "This promo code is currently unavailable. Remove it or enter another one.",
+            )
+        ) from exc
     budget = await db.scalar(
         select(BillingAcceptanceBudget).where(
             BillingAcceptanceBudget.id == identifier,
@@ -1056,4 +1128,9 @@ async def validate_acceptance_campaign(
         or not budget.enabled
         or utc(budget.expires_at) <= utc(now)
     ):
-        raise PurchaseError("Промокод сейчас недоступен. Уберите его или введите другой.")
+        raise PurchaseError(
+            t(
+                "Промокод сейчас недоступен. Уберите его или введите другой.",
+                "This promo code is currently unavailable. Remove it or enter another one.",
+            )
+        )

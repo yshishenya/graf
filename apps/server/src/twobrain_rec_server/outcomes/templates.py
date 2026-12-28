@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
 
+from twobrain_rec_server.domain.languages import current_ui_lang, locale_to_lang
+
 OUTCOME_CATEGORIES: Final[tuple[str, ...]] = (
     "summary",
     "key_points",
@@ -26,6 +28,8 @@ class SummaryTemplateDefinition:
     sections: tuple[str, ...]
     prompt_name: str
     version: int = 1
+    name_en: str = ""
+    purpose_en: str = ""
 
 
 def _built_in(
@@ -33,6 +37,9 @@ def _built_in(
     name: str,
     purpose: str,
     sections: tuple[str, ...],
+    *,
+    name_en: str = "",
+    purpose_en: str = "",
 ) -> SummaryTemplateDefinition:
     return SummaryTemplateDefinition(
         key=f"graf-{key}-v1",
@@ -40,6 +47,8 @@ def _built_in(
         purpose=purpose,
         sections=sections,
         prompt_name=f"graf/meeting-outcome/{key}",
+        name_en=name_en or name,
+        purpose_en=purpose_en or purpose,
     )
 
 
@@ -49,54 +58,72 @@ _BUILT_IN_TEMPLATE_CATALOG_V1: Final[tuple[SummaryTemplateDefinition, ...]] = (
         "Авто",
         "Главное после встречи: решения, действия, риски и открытые вопросы",
         OUTCOME_CATEGORIES,
+        name_en="Auto",
+        purpose_en="Key takeaways after the meeting: decisions, action items, risks, and open questions",
     ),
     _built_in(
         "outline",
         "По темам",
         "Темы разговора по порядку и вывод по каждой",
         ("summary", "key_points", "evidence"),
+        name_en="By topic",
+        purpose_en="Discussion topics in order with a takeaway for each",
     ),
     _built_in(
         "meeting-minutes",
         "Протокол встречи",
         "Цель, принятые решения, обязательства и следующие шаги",
         ("summary", "decisions", "action_items", "followups", "evidence"),
+        name_en="Meeting minutes",
+        purpose_en="Objective, decisions made, commitments, and next steps",
     ),
     _built_in(
         "project-sync",
         "Синхронизация проекта",
         "Прогресс проекта, вехи, блокеры, зависимости и запросы",
         ("summary", "key_points", "decisions", "action_items", "risks"),
+        name_en="Project sync",
+        purpose_en="Project progress, milestones, blockers, dependencies, and asks",
     ),
     _built_in(
         "weekly-team-meeting",
         "Еженедельная встреча команды",
         "Изменения за неделю, приоритеты, блокеры и командные действия",
         ("summary", "key_points", "action_items", "risks", "questions"),
+        name_en="Weekly team sync",
+        purpose_en="Weekly updates, priorities, blockers, and team action items",
     ),
     _built_in(
         "one-to-one",
         "Один на один",
         "Темы сотрудника, нагрузка, обратная связь и взаимные договорённости",
         ("summary", "key_points", "action_items", "followups", "questions"),
+        name_en="1:1 meeting",
+        purpose_en="Employee topics, workload, feedback, and mutual agreements",
     ),
     _built_in(
         "client-status-update",
         "Статус для клиента",
         "Достигнутая ценность, подтверждённый прогресс, риски и следующие шаги",
         ("summary", "key_points", "decisions", "action_items", "risks"),
+        name_en="Client status update",
+        purpose_en="Value delivered, confirmed progress, risks, and next steps",
     ),
     _built_in(
         "interview",
         "Интервью с кандидатом",
         "Вопросы, фактические ответы кандидата и темы для уточнения",
         ("summary", "key_points", "questions", "evidence"),
+        name_en="Candidate interview",
+        purpose_en="Questions, factual candidate answers, and follow-up areas",
     ),
     _built_in(
         "sales-discovery",
         "Выявление потребностей",
         "Потребности клиента, влияние, ограничения и согласованный следующий шаг",
         ("summary", "key_points", "action_items", "risks", "questions", "evidence"),
+        name_en="Sales discovery",
+        purpose_en="Customer needs, impact, constraints, and agreed next step",
     ),
 )
 
@@ -139,3 +166,19 @@ def prompt_name_for_template(template_key: str, *, built_in: bool) -> str:
             raise ValueError("unknown built-in template")
         return definition.prompt_name
     return PROMPT_NAME_BY_TEMPLATE_KEY["personal"]
+
+
+def localized_template_name(
+    definition: SummaryTemplateDefinition,
+    locale: str | None = None,
+) -> str:
+    lang = locale_to_lang(locale) if locale is not None else current_ui_lang()
+    return (definition.name_en or definition.name) if lang == "en" else definition.name
+
+
+def localized_template_purpose(
+    definition: SummaryTemplateDefinition,
+    locale: str | None = None,
+) -> str:
+    lang = locale_to_lang(locale) if locale is not None else current_ui_lang()
+    return (definition.purpose_en or definition.purpose) if lang == "en" else definition.purpose

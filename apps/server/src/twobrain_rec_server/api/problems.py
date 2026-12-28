@@ -13,6 +13,7 @@ from twobrain_rec_server.domain.statuses import (
     CustodyOwner,
     CustodyRetryClass,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.observability.redaction import redact_mapping
 
 
@@ -323,7 +324,13 @@ async def request_validation_exception_handler(
 ) -> JSONResponse | HTMLResponse:
     _ = exc
     if _is_summary_reader_path(request.url.path) and _wants_html(request):
-        return _summary_unavailable_response(ProblemDetail(status=422, code="request_validation_error", title="Итоги недоступны"))
+        return _summary_unavailable_response(
+            ProblemDetail(
+                status=422,
+                code="request_validation_error",
+                title=t("Итоги недоступны", "AI Notes unavailable"),
+            )
+        )
     if _is_browser_invitation_path(request.url.path) and _wants_html(request):
         return _share_invitation_unavailable_response(
             ProblemDetail(

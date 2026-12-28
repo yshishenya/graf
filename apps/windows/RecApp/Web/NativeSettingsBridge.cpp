@@ -1,4 +1,5 @@
 #include "NativeSettingsBridge.h"
+#include "../Support/AppStrings.h"
 #include "../Contracts/JsonString.h"
 #include <charconv>
 
@@ -200,8 +201,8 @@ std::string notificationSettingsReply(const NotificationPreferences& preferences
     result += ",\"quiet\":"; result += boolean(preferences.quiet);
     result += ",\"offsetMinutes\":" + std::to_string(preferences.offsetMinutes) + "},\"canEdit\":";
     result += boolean(canEdit);
-    result += ",\"message\":" + quoteJson(message.substr(0, 512));
-    if (!error.empty()) result += ",\"error\":" + quoteJson(error.substr(0, 512));
+    result += ",\"message\":" + quoteJson(truncateUtf8(message, 512));
+    if (!error.empty()) result += ",\"error\":" + quoteJson(truncateUtf8(error, 512));
     result += "}";
     return result;
 }
@@ -218,8 +219,8 @@ std::string localCacheReply(const LocalCachePreferences& preferences,
     result += ",\"usedBytes\":" + std::to_string(usedBytes);
     result += ",\"limitBytes\":" + std::to_string(limitBytes);
     result += ",\"freedBytes\":" + std::to_string(freedBytes);
-    result += ",\"message\":" + quoteJson(message.substr(0, 512));
-    if (!error.empty()) result += ",\"error\":" + quoteJson(error.substr(0, 512));
+    result += ",\"message\":" + quoteJson(truncateUtf8(message, 512));
+    if (!error.empty()) result += ",\"error\":" + quoteJson(truncateUtf8(error, 512));
     result += "}";
     return result;
 }
@@ -274,6 +275,22 @@ bool applyLocalCacheSetting(LocalCachePreferences& preferences, const LocalCache
     if (request.action != LocalCacheAction::setEnabled) return false;
     preferences.enabled = request.enabled;
     return true;
+}
+
+std::string_view truncateUtf8(std::string_view value, std::size_t maxBytes) noexcept {
+    if (value.size() <= maxBytes) return value;
+    std::size_t index = 0;
+    while (index < value.size()) {
+        const unsigned char lead = static_cast<unsigned char>(value[index]);
+        std::size_t length = 1;
+        if (lead < 0x80u) length = 1;
+        else if ((lead & 0xE0u) == 0xC0u) length = 2;
+        else if ((lead & 0xF0u) == 0xE0u) length = 3;
+        else if ((lead & 0xF8u) == 0xF0u) length = 4;
+        if (index + length > maxBytes || index + length > value.size()) break;
+        index += length;
+    }
+    return value.substr(0, index);
 }
 
 bool isKnownAgentProvider(std::string_view provider) noexcept {
@@ -367,10 +384,10 @@ std::string agentConnectorsActionReply(std::string_view status,
     std::string result = "{\"version\":1,\"status\":";
     result += quoteJson(status.empty() ? "error" : status);
     result += ",\"message\":";
-    result += quoteJson(message.substr(0, 512));
+    result += quoteJson(truncateUtf8(message, 512));
     if (!command.empty()) {
         result += ",\"command\":";
-        result += quoteJson(command.substr(0, 256));
+        result += quoteJson(truncateUtf8(command, 256));
     }
     result += "}";
     return result;
@@ -378,7 +395,7 @@ std::string agentConnectorsActionReply(std::string_view status,
 
 std::string failureReply(std::string_view message) {
     std::string result = "{\"version\":1,\"error\":";
-    result += quoteJson(message.empty() ? "Не удалось выполнить действие." : message);
+    result += quoteJson(message.empty() ? AppStrings::TextUtf8(StringId::NativeSettingsActionFailed) : message);
     result += "}";
     return result;
 }

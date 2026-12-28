@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.db.models import Meeting
 from twobrain_rec_server.domain.metadata_text import contains_forbidden_metadata_text
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.processing.fences import (
     lock_meeting_fence,
     meeting_is_deleted_or_deleting,
@@ -25,6 +26,19 @@ TITLE_ERRORS = {
     "unsafe_meeting_title": "Укажите название без ссылок, адресов почты, секретных данных и пути к файлу",
     "meeting_title_conflict": "Название уже изменено в другом окне. Нажмите Enter, чтобы сохранить свое, или Esc, чтобы оставить текущее",
 }
+
+_TITLE_ERRORS_EN = {
+    "meeting_title_empty": "Enter a meeting title",
+    "meeting_title_too_long": "Title must be 500 characters or fewer",
+    "unsafe_meeting_title": "Use a title without links, email addresses, secrets, or file paths",
+    "meeting_title_conflict": "This title was changed in another window. Press Enter to save yours, or Esc to keep the current one",
+}
+
+
+def localized_title_error(code: str) -> str:
+    ru = TITLE_ERRORS.get(code, code)
+    en = _TITLE_ERRORS_EN.get(code, ru)
+    return t(ru, en)
 
 
 def meeting_title_version(meeting: Meeting) -> str:
@@ -49,9 +63,9 @@ async def save_meeting_title(
 ) -> Meeting:
     meeting = await lock_meeting_fence(db, workspace_id=workspace_id, meeting_id=meeting_id)
     if meeting is None or meeting.created_by_user_id != user_id or meeting.deleted_at is not None:
-        raise ProblemDetail(status=404, code="meeting_not_found", title="Встреча больше недоступна")
+        raise ProblemDetail(status=404, code="meeting_not_found", title=t("Встреча больше недоступна", "Meeting is no longer available"))
     if meeting_is_deleted_or_deleting(meeting):
-        raise ProblemDetail(status=409, code="meeting_deletion_active", title="Встреча удаляется")
+        raise ProblemDetail(status=409, code="meeting_deletion_active", title=t("Встреча удаляется", "Meeting is being deleted"))
     clean = title.strip()
     code = (
         "meeting_title_empty"
@@ -68,13 +82,13 @@ async def save_meeting_title(
         else None
     )
     if code:
-        raise ProblemDetail(status=422, code=code, title=TITLE_ERRORS[code])
+        raise ProblemDetail(status=422, code=code, title=localized_title_error(code))
     # A lost response can safely be retried without changing the version again.
     if meeting.title == clean and meeting.title_source == "user_confirmed":
         return meeting
     if expected_version != meeting_title_version(meeting):
         raise ProblemDetail(
-            status=409, code="meeting_title_conflict", title=TITLE_ERRORS["meeting_title_conflict"]
+            status=409, code="meeting_title_conflict", title=localized_title_error("meeting_title_conflict")
         )
     previous = normalize_db_timestamp(meeting.title_updated_at)
     now = datetime.now(UTC)

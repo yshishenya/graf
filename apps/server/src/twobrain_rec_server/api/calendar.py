@@ -78,6 +78,7 @@ from twobrain_rec_server.db.models import (
     ExternalCalendar,
 )
 from twobrain_rec_server.db.tenant_context import apply_tenant_scope
+from twobrain_rec_server.i18n import t
 
 router = APIRouter(prefix="/api/v1", tags=["calendar"])
 PrincipalDependency = Depends(get_principal)
@@ -725,9 +726,9 @@ def _series_event_payload(event, scope, preference, key):
         "event_id": str(event.id),
         "series_key": series_key(event, scope.user_id),
         "is_recurring": bool(event.recurring_series_id),
-        "title": (owner_event_title(event, key) or "Без названия")
+        "title": (owner_event_title(event, key) or t("Без названия", "Untitled"))
         if show_title
-        else "Название скрыто настройкой",
+        else t("Название скрыто настройкой", "Title hidden by settings"),
         "starts_at": event.starts_at.isoformat() if show_time else None,
         "ends_at": event.ends_at.isoformat() if show_time else None,
         "all_day": event.all_day,
@@ -936,7 +937,10 @@ async def calendar_series_occurrences(
             "next_cursor": next_cursor,
             "coverage_range": {"from": start.isoformat(), "to": end.isoformat()},
             "partial": more or records_partial,
-            "coverage_note": "Показаны сохранённые доступные даты и ограниченная выборка записей. Все доступные записи можно открыть в общем списке встреч. Полная история календаря может быть недоступна.",
+            "coverage_note": t(
+                "Показаны сохраненные доступные даты и ограниченная выборка записей. Все доступные записи можно открыть в общем списке встреч. Полная история календаря может быть недоступна.",
+                "Showing saved available dates and a bounded set of recordings. All available recordings can be opened from your meetings list. Full calendar history may be unavailable.",
+            ),
         },
         headers={"Cache-Control": "no-store"},
     )

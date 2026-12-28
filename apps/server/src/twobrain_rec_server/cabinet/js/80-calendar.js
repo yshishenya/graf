@@ -1,12 +1,13 @@
   const initCalendarSettings = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     document.querySelectorAll("[data-calendar-local-datetime], [data-calendar-local-time]").forEach((element) => {
       element.textContent = window.GRAFTime.format(element.getAttribute("datetime"));
     });
     const mutationCopy = {
-      connect: "Проверяем доступ…",
-      selection: "Сохраняем выбор…",
-      sync: "Синхронизируем календарь…",
-      disconnect: "Отключаем календарь…",
+      connect: tr("calendar.checking_access", "Проверяем доступ…"),
+      selection: tr("calendar.saving_selection", "Сохраняем выбор…"),
+      sync: tr("calendar.syncing", "Синхронизируем календарь…"),
+      disconnect: tr("calendar.disconnecting", "Отключаем календарь…"),
     };
     const initCalendarMutation = (form) => {
       if (!(form instanceof HTMLFormElement) || form.dataset.calendarMutationReady === "true") return;
@@ -21,7 +22,7 @@
       const showSelectionLimit = () => {
         if (!status) return;
         status.dataset.preserveMessage = "true";
-        status.textContent = `Можно выбрать до ${selectionLimit} календарей.`;
+        status.textContent = tr("calendar.selection_limit", "Можно выбрать до {limit} календарей.", { limit: selectionLimit });
         status.hidden = false;
       };
       form.addEventListener("submit", async (event) => {
@@ -38,10 +39,10 @@
         if (submit) {
           submit.disabled = true;
           submit.dataset.originalLabel = submit.textContent || "";
-          submit.textContent = mutationCopy[kind] || "Выполняем…";
+          submit.textContent = mutationCopy[kind] || tr("calendar.submitting", "Выполняем…");
         }
         if (status) {
-          status.textContent = mutationCopy[kind] || "Выполняем…";
+          status.textContent = mutationCopy[kind] || tr("calendar.submitting", "Выполняем…");
           status.hidden = false;
         }
         if (kind === "sync") {
@@ -66,17 +67,17 @@
             if (!response.ok || (response.redirected && !new URL(response.url).pathname.endsWith("/settings/integrations/calendar"))) throw new Error("calendar_sync_failed");
             const result = new DOMParser().parseFromString(await response.text(), "text/html");
             if (status) status.textContent = result.querySelector(".calendar-notice")?.textContent?.trim()
-              || "Синхронизация запрошена. Состояние обновится автоматически.";
+              || tr("calendar.sync_requested", "Синхронизация запрошена. Состояние обновится автоматически.");
             form.dataset.syncPending = "true";
           } catch (_) {
-            if (status) status.textContent = "Не удалось запросить синхронизацию. Повторите попытку.";
+            if (status) status.textContent = tr("calendar.sync_failed", "Не удалось запросить синхронизацию. Повторите попытку.");
           } finally {
             window.clearTimeout(timeout);
             form.dataset.state = "idle";
             form.removeAttribute("aria-busy");
             if (submit) {
               submit.disabled = false;
-              submit.textContent = submit.dataset.originalLabel || "Синхронизировать";
+              submit.textContent = submit.dataset.originalLabel || tr("calendar.sync_button", "Синхронизировать");
             }
             void refreshCalendarDisplay();
           }
@@ -84,7 +85,7 @@
       });
       form.addEventListener("invalid", () => {
         if (!status) return;
-        status.textContent = "Проверьте обязательные поля.";
+        status.textContent = tr("calendar.check_required", "Проверьте обязательные поля.");
         status.hidden = false;
       }, true);
       form.addEventListener("input", () => {
@@ -191,6 +192,7 @@
   // Only server-rendered display regions are replaced. Forms and dialogs retain
   // their DOM identity, entered values and focus while a provider is syncing.
   const refreshCalendarDisplay = async () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (calendarRefreshInFlight || document.hidden || !navigator.onLine) return;
     if (!document.querySelector("[data-calendar-live]")) return;
     calendarRefreshInFlight = true;
@@ -272,8 +274,8 @@
           if (sync.form?.dataset.syncPending === "true" && !["queued", "syncing"].includes(replacement.dataset.syncState)) {
             const status = sync.form.querySelector("[data-calendar-mutation-status]");
             if (status) status.textContent = replacement.dataset.syncState === "synced"
-              ? "Календарь обновлен."
-              : replacement.querySelector(".calendar-source-card__states")?.textContent?.trim() || "Проверьте состояние подключения.";
+              ? tr("calendar.updated", "Календарь обновлен.")
+              : replacement.querySelector(".calendar-source-card__states")?.textContent?.trim() || tr("calendar.check_connection", "Проверьте состояние подключения.");
             delete sync.form.dataset.syncPending;
             domChanged = true;
           }
@@ -307,7 +309,7 @@
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => { status.hidden = true; });
     } catch (_) {
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => {
-        status.textContent = "Не удалось обновить календарь. Проверьте соединение или вход в GRAF. Повторим автоматически.";
+        status.textContent = tr("calendar.refresh_failed", "Не удалось обновить календарь. Проверьте соединение или вход в GRAF. Повторим автоматически.");
         status.hidden = false;
       });
     } finally {

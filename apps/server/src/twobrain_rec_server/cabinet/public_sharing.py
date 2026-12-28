@@ -26,6 +26,7 @@ from twobrain_rec_server.db.models import (
     MeetingSpeakerName,
     TranscriptSegment,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.processing.results import effective_processing_result_query
 
 TOKEN = re.compile(r"[A-Za-z0-9_-]{32,128}\Z")
@@ -106,7 +107,7 @@ async def validate_public_proof(db, *, proof, require_full=False):
 def public_access():
     return AccessDecision(
         state="shared",
-        label="По ссылке",
+        label=t("По ссылке", "By link"),
         reason=None,
         can_view=True,
         can_share=False,

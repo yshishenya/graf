@@ -20,11 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.api.schemas import CONTENT_EXPORT_FORMATS_BY_SCOPE
 from twobrain_rec_server.cabinet.meeting_protocol import (
-    EMPTY,
-    TASK_HEADING,
-    protocol_blocks,
+    protocol_blocks_with_keys,
     protocol_lines,
     protocol_source_url,
+    protocol_strings,
     protocol_timecode,
     without_protocol_evidence,
 )
@@ -40,6 +39,11 @@ from twobrain_rec_server.db.models import (
     MeetingSummarySlot,
     ProcessingResult,
     TranscriptSegment,
+)
+from twobrain_rec_server.domain.languages import (
+    current_ui_locale,
+    locale_to_lang,
+    protocol_display_lang,
 )
 from twobrain_rec_server.domain.speaker_turns import (
     CanonicalSpeakerModel,
@@ -113,6 +117,16 @@ SUMMARY_CATEGORY_LABELS = {
     "risks": "Риски",
     "questions": "Вопросы",
     "evidence": "Основания",
+}
+SUMMARY_CATEGORY_LABELS_EN = {
+    "summary": "Summary",
+    "key_points": "Key points",
+    "decisions": "Decisions",
+    "action_items": "Action items",
+    "followups": "Follow-ups",
+    "risks": "Risks",
+    "questions": "Questions",
+    "evidence": "Evidence",
 }
 
 
@@ -190,6 +204,7 @@ class SummaryExportRevision:
     content_hash: str | None
     items: tuple[SummaryExportItem, ...]
     protocol: dict | None = None
+    output_language: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +221,7 @@ class ExportSnapshot:
     canonical_turns: tuple[CanonicalExportTurn, ...]
     summary: SummaryExportRevision | None
     meeting_url: str = ""
+    locale: str | None = None
     attribution_result_state: Literal["accepted", "degraded_provider_result"] = "accepted"
     attribution_reason_codes: tuple[str, ...] = ()
     schema_version: str = SCHEMA_VERSION
@@ -248,7 +264,11 @@ async def build_export_snapshot(
     selection: ExportSelection,
     pinned_summary_revision: tuple[str, UUID] | None = None,
     meeting_url: str = "",
+    locale: str | None = None,
 ) -> ExportSnapshot:
+    effective_locale = locale or current_ui_locale()
+    is_en = locale_to_lang(effective_locale) == "en"
+    default_title = "GRAF Meeting" if is_en else "Встреча GRAF"
     validate_export_selection(selection)
     selection = _effective_export_selection(selection)
     transcript_requested = selection.content_scope in {"transcript", "combined"}
@@ -390,9 +410,9 @@ async def build_export_snapshot(
     return ExportSnapshot(
         selection=selection,
         meeting_id=str(meeting.id),
-        meeting_title=(meeting.title or "Встреча GRAF")
+        meeting_title=(meeting.title or default_title)
         if meeting.title_source == "user_confirmed"
-        else _safe_title(meeting.title),
+        else _safe_title(meeting.title, default_title=default_title),
         language=metadata_result.language,
         duration_seconds=max(meeting.duration_seconds, 0),
         processing_result_id=str(metadata_result.id),
@@ -404,6 +424,7 @@ async def build_export_snapshot(
         canonical_turns=turns,
         summary=summary,
         meeting_url=meeting_url,
+        locale=effective_locale,
         attribution_result_state=model.result_state,
         attribution_reason_codes=model.diagnostics.reason_codes,
     )
@@ -625,6 +646,7 @@ async def _load_summary_revision(
         content_hash=outcome_set.content_hash,
         items=tuple(items),
         protocol=outcome_set.protocol_json if outcome_set.status in {"available", "partial"} else None,
+        output_language=outcome_set.output_language,
     )
 
 
@@ -698,25 +720,51 @@ def render_content_export(snapshot: ExportSnapshot) -> GeneratedContentExport:
     )
 
 
+def _export_is_en(snapshot: ExportSnapshot) -> bool:
+    if snapshot.locale is not None:
+        return locale_to_lang(snapshot.locale) == "en"
+    return False
+
+
+def _export_protocol_lang(snapshot: ExportSnapshot) -> str:
+    summary_lang = snapshot.summary.output_language if snapshot.summary is not None else None
+    if summary_lang:
+        return protocol_display_lang(summary_lang, fallback_locale=snapshot.locale)
+    return "en" if _export_is_en(snapshot) else "ru"
+
+
 def _render_txt(snapshot: ExportSnapshot) -> bytes:
     if snapshot.selection.content_scope == "summary" and snapshot.summary and snapshot.summary.protocol:
         return ("\n".join(_summary_lines(snapshot, markdown=False)) + "\n").encode("utf-8")
-    lines = [
-        snapshot.meeting_title,
-        f"Состав: {_scope_label(snapshot.selection.content_scope)}",
-        f"Версия расшифровки: {snapshot.processing_result_version}",
-        f"Язык: {snapshot.language or 'не указан'}",
-        f"Длительность: {_human_time(snapshot.duration_seconds * 1000)}",
-        f"Разделение по спикерам: {_attribution_status_label(snapshot)}",
-        "",
-    ]
+    is_en = _export_is_en(snapshot)
+    lines = (
+        [
+            snapshot.meeting_title,
+            f"Contents: {_scope_label(snapshot.selection.content_scope, is_en=True)}",
+            f"Transcript version: {snapshot.processing_result_version}",
+            f"Language: {snapshot.language or 'not specified'}",
+            f"Duration: {_human_time(snapshot.duration_seconds * 1000)}",
+            f"Speaker attribution: {_attribution_status_label(snapshot)}",
+            "",
+        ]
+        if is_en
+        else [
+            snapshot.meeting_title,
+            f"Состав: {_scope_label(snapshot.selection.content_scope)}",
+            f"Версия расшифровки: {snapshot.processing_result_version}",
+            f"Язык: {snapshot.language or 'не указан'}",
+            f"Длительность: {_human_time(snapshot.duration_seconds * 1000)}",
+            f"Разделение по спикерам: {_attribution_status_label(snapshot)}",
+            "",
+        ]
+    )
     if snapshot.selection.content_scope in {"transcript", "combined"}:
         if snapshot.selection.content_scope == "combined":
-            lines.extend(("Расшифровка", "===========", ""))
+            lines.extend(("Transcript", "==========", "") if is_en else ("Расшифровка", "===========", ""))
         lines.extend(_human_transcript_lines(snapshot, markdown=False))
     if snapshot.selection.content_scope in {"summary", "combined"}:
         if snapshot.selection.content_scope == "combined":
-            lines.extend(("", "Итоги", "=======", ""))
+            lines.extend(("", "Summary", "=======", "") if is_en else ("", "Итоги", "=======", ""))
         lines.extend(_summary_lines(snapshot, markdown=False))
     return ("\n".join(lines).rstrip() + "\n").encode("utf-8")
 
@@ -724,35 +772,54 @@ def _render_txt(snapshot: ExportSnapshot) -> bytes:
 def _render_markdown(snapshot: ExportSnapshot) -> bytes:
     if snapshot.selection.content_scope == "summary" and snapshot.summary and snapshot.summary.protocol:
         return ("\n".join(_summary_lines(snapshot, markdown=True)) + "\n").encode("utf-8")
-    lines = [
-        f"# {_markdown_escape(snapshot.meeting_title)}",
-        "",
-        f"- Состав: {_scope_label(snapshot.selection.content_scope)}",
-        f"- Версия расшифровки: {snapshot.processing_result_version}",
-        f"- Язык: {_markdown_escape(snapshot.language or 'не указан')}",
-        f"- Длительность: {_human_time(snapshot.duration_seconds * 1000)}",
-        f"- Разделение по спикерам: {_markdown_escape(_attribution_status_label(snapshot))}",
-        "",
-    ]
+    is_en = _export_is_en(snapshot)
+    lines = (
+        [
+            f"# {_markdown_escape(snapshot.meeting_title)}",
+            "",
+            f"- Contents: {_scope_label(snapshot.selection.content_scope, is_en=True)}",
+            f"- Transcript version: {snapshot.processing_result_version}",
+            f"- Language: {_markdown_escape(snapshot.language or 'not specified')}",
+            f"- Duration: {_human_time(snapshot.duration_seconds * 1000)}",
+            f"- Speaker attribution: {_markdown_escape(_attribution_status_label(snapshot))}",
+            "",
+        ]
+        if is_en
+        else [
+            f"# {_markdown_escape(snapshot.meeting_title)}",
+            "",
+            f"- Состав: {_scope_label(snapshot.selection.content_scope)}",
+            f"- Версия расшифровки: {snapshot.processing_result_version}",
+            f"- Язык: {_markdown_escape(snapshot.language or 'не указан')}",
+            f"- Длительность: {_human_time(snapshot.duration_seconds * 1000)}",
+            f"- Разделение по спикерам: {_markdown_escape(_attribution_status_label(snapshot))}",
+            "",
+        ]
+    )
     if snapshot.selection.content_scope in {"transcript", "combined"}:
         if snapshot.selection.content_scope == "combined":
-            lines.extend(("## Расшифровка", ""))
+            lines.extend(("## Transcript", "") if is_en else ("## Расшифровка", ""))
         lines.extend(_human_transcript_lines(snapshot, markdown=True))
     if snapshot.selection.content_scope in {"summary", "combined"}:
         if snapshot.selection.content_scope == "combined":
-            lines.extend(("", "## Итоги", ""))
+            lines.extend(("", "## Summary", "") if is_en else ("", "## Итоги", ""))
         lines.extend(_summary_lines(snapshot, markdown=True))
     return ("\n".join(lines).rstrip() + "\n").encode("utf-8")
 
 
 def _human_transcript_lines(snapshot: ExportSnapshot, *, markdown: bool) -> list[str]:
+    is_en = _export_is_en(snapshot)
     lines: list[str] = []
     for group in human_display_groups(
         snapshot.canonical_turns,
         raw_segments=snapshot.raw_segments,
     ):
         first = group[0]
-        heading = _unknown_label_for_display(first.speaker_label) if snapshot.selection.include_speaker_labels else "Реплики"
+        heading = (
+            _unknown_label_for_display(first.speaker_label, is_en=is_en)
+            if snapshot.selection.include_speaker_labels
+            else ("Utterances" if is_en else "Реплики")
+        )
         if markdown:
             lines.extend((f"### {_markdown_escape(heading)}", ""))
         else:
@@ -799,58 +866,89 @@ def human_display_groups(
 
 
 def _summary_lines(snapshot: ExportSnapshot, *, markdown: bool) -> list[str]:
+    is_en = _export_is_en(snapshot)
+    proto_lang = _export_protocol_lang(snapshot)
     summary = snapshot.summary
     if summary is None:
-        return ["Сохраненные итоги недоступны."]
+        return ["Saved summary is unavailable." if is_en else "Сохраненные итоги недоступны."]
     if summary.protocol is not None:
         return list(protocol_lines(
             summary.protocol, markdown=markdown, include_evidence=snapshot.selection.include_evidence,
             meeting_url=snapshot.meeting_url or f"/meetings/{snapshot.meeting_id}",
+            language=proto_lang,
         ))
-    lines = [
-        (
-            f"Статус сохраненной ревизии: {_markdown_escape(summary.status)}"
-            if markdown
-            else f"Статус сохраненной ревизии: {summary.status}"
-        ),
-        (
-            "Источник сохраненной ревизии: " + _markdown_escape(summary.source_kind)
-            if markdown
-            else f"Источник сохраненной ревизии: {summary.source_kind}"
-        ),
-        (
-            "Генератор: "
-            + _markdown_escape(f"{summary.generator_kind} {summary.generator_version}")
-            if markdown
-            else f"Генератор: {summary.generator_kind} {summary.generator_version}"
-        ),
-        "",
-    ]
+    summary_is_en = proto_lang == "en"
+    category_labels = SUMMARY_CATEGORY_LABELS_EN if summary_is_en else SUMMARY_CATEGORY_LABELS
+    lines = (
+        [
+            (
+                f"Saved revision status: {_markdown_escape(summary.status)}"
+                if markdown
+                else f"Saved revision status: {summary.status}"
+            ),
+            (
+                "Saved revision source: " + _markdown_escape(summary.source_kind)
+                if markdown
+                else f"Saved revision source: {summary.source_kind}"
+            ),
+            (
+                "Generator: "
+                + _markdown_escape(f"{summary.generator_kind} {summary.generator_version}")
+                if markdown
+                else f"Generator: {summary.generator_kind} {summary.generator_version}"
+            ),
+            "",
+        ]
+        if summary_is_en
+        else [
+            (
+                f"Статус сохраненной ревизии: {_markdown_escape(summary.status)}"
+                if markdown
+                else f"Статус сохраненной ревизии: {summary.status}"
+            ),
+            (
+                "Источник сохраненной ревизии: " + _markdown_escape(summary.source_kind)
+                if markdown
+                else f"Источник сохраненной ревизии: {summary.source_kind}"
+            ),
+            (
+                "Генератор: "
+                + _markdown_escape(f"{summary.generator_kind} {summary.generator_version}")
+                if markdown
+                else f"Генератор: {summary.generator_kind} {summary.generator_version}"
+            ),
+            "",
+        ]
+    )
     by_category = {
         category: [item for item in summary.items if item.category == category]
         for category in SUMMARY_CATEGORY_ORDER
     }
+    state_prefix = "State" if summary_is_en else "Состояние"
+    owner_prefix = "Owner" if summary_is_en else "Ответственный"
+    due_prefix = "Due date" if summary_is_en else "Срок"
+    evidence_prefix = "Evidence" if summary_is_en else "Основания"
     for category in SUMMARY_CATEGORY_ORDER:
-        label = SUMMARY_CATEGORY_LABELS[category]
+        label = category_labels[category]
         state = summary.category_states[category]
         lines.append(f"### {label}" if markdown else label)
         if not markdown:
             lines.append("-" * len(label))
         items = by_category[category]
         if not items:
-            lines.append(f"Состояние: {state}")
+            lines.append(f"{state_prefix}: {state}")
         for item in items:
-            text = item.text or f"Состояние: {item.state}"
+            text = item.text or f"{state_prefix}: {item.state}"
             text = _markdown_escape(text) if markdown else text
             lines.append(f"- {text}")
             if item.owner:
                 owner = _markdown_escape(item.owner) if markdown else item.owner
-                lines.append(f"  Ответственный: {owner}")
+                lines.append(f"  {owner_prefix}: {owner}")
             if item.due_date:
                 due = _markdown_escape(item.due_date) if markdown else item.due_date
-                lines.append(f"  Срок: {due}")
+                lines.append(f"  {due_prefix}: {due}")
             if snapshot.selection.include_evidence and item.evidence_turn_ids:
-                lines.append(f"  Основания: {', '.join(item.evidence_turn_ids)}")
+                lines.append(f"  {evidence_prefix}: {', '.join(item.evidence_turn_ids)}")
         lines.append("")
     return lines
 
@@ -865,13 +963,20 @@ def _render_csv(snapshot: ExportSnapshot) -> bytes:
 
 
 def _render_json(snapshot: ExportSnapshot) -> bytes:
+    is_en = _export_is_en(snapshot)
     transcript = None
     if snapshot.selection.content_scope in {"transcript", "combined"}:
+        def _serialize_speaker_row(row: RawExportSegment | CanonicalExportTurn) -> dict[str, object]:
+            data = asdict(row)
+            if is_en and isinstance(data.get("speaker_label"), str):
+                data["speaker_label"] = _unknown_label_for_display(data["speaker_label"], is_en=True)
+            return data
+
         transcript = {
             "status": snapshot.attribution_result_state,
             "reason_codes": snapshot.attribution_reason_codes,
-            "raw_segments": [asdict(row) for row in snapshot.raw_segments],
-            "canonical_turns": [asdict(turn) for turn in snapshot.canonical_turns],
+            "raw_segments": [_serialize_speaker_row(row) for row in snapshot.raw_segments],
+            "canonical_turns": [_serialize_speaker_row(turn) for turn in snapshot.canonical_turns],
         }
     summary = None
     if snapshot.selection.content_scope in {"summary", "combined"} and snapshot.summary:
@@ -918,21 +1023,23 @@ def _render_json(snapshot: ExportSnapshot) -> bytes:
 
 
 def _render_srt(snapshot: ExportSnapshot) -> bytes:
+    is_en = _export_is_en(snapshot)
     blocks = []
     for counter, turn in enumerate(snapshot.canonical_turns, start=1):
         text = _subtitle_literal(turn.text)
         if snapshot.selection.include_speaker_labels:
-            text = f"{_subtitle_literal(_unknown_label_for_display(turn.speaker_label))}: {text}"
+            text = f"{_subtitle_literal(_unknown_label_for_display(turn.speaker_label, is_en=is_en))}: {text}"
         blocks.append(f"{counter}\n{_srt_time(turn.start_ms)} --> {_srt_time(turn.end_ms)}\n{text}")
     return ("\n\n".join(blocks) + ("\n" if blocks else "")).encode("utf-8")
 
 
 def _render_vtt(snapshot: ExportSnapshot) -> bytes:
+    is_en = _export_is_en(snapshot)
     blocks = []
     for turn in snapshot.canonical_turns:
         text = _subtitle_literal(turn.text)
         if snapshot.selection.include_speaker_labels:
-            text = f"{_subtitle_literal(_unknown_label_for_display(turn.speaker_label))}: {text}"
+            text = f"{_subtitle_literal(_unknown_label_for_display(turn.speaker_label, is_en=is_en))}: {text}"
         blocks.append(f"{_vtt_time(turn.start_ms)} --> {_vtt_time(turn.end_ms)}\n{text}")
     body = "WEBVTT\n\n" + "\n\n".join(blocks)
     return (body + ("\n" if blocks else "")).encode("utf-8")
@@ -945,20 +1052,38 @@ def _render_xlsx(snapshot: ExportSnapshot) -> bytes:
     action_items = workbook.create_sheet("Action Items")
     metadata = workbook.create_sheet("Metadata")
     if snapshot.summary is not None and snapshot.summary.protocol is not None:
-        protocol_sheet = workbook.create_sheet("Протокол")
-        _configure_sheet(protocol_sheet, ("Раздел", "Текст", "Ответственный", "Срок", "Источники"))
-        for level, heading, rows in protocol_blocks(snapshot.summary.protocol):
+        proto_lang = _export_protocol_lang(snapshot)
+        proto_is_en = proto_lang == "en"
+        s = protocol_strings(proto_lang)
+        empty_by_key = {
+            "decisions": s["empty_decisions"],
+            "open_questions": s["empty_open_questions"],
+        }
+        protocol_sheet = workbook.create_sheet("Protocol" if proto_is_en else "Протокол")
+        _configure_sheet(
+            protocol_sheet,
+            ("Section", "Text", "Owner", "Due Date", "Sources")
+            if proto_is_en
+            else ("Раздел", "Текст", "Ответственный", "Срок", "Источники"),
+        )
+        for level, section_key, heading, rows in protocol_blocks_with_keys(
+            snapshot.summary.protocol,
+            language=proto_lang,
+        ):
             _append_sheet_row(protocol_sheet, (heading, "", "", "", ""))
-            tasks = level == 2 and heading == TASK_HEADING
+            tasks = level == 2 and section_key == "action_items"
             if not rows and tasks:
-                _append_sheet_row(protocol_sheet, ("", "Задачи не зафиксированы", "Не назначен", "Не указан", ""))
-            elif not rows and level == 2 and heading in EMPTY:
-                _append_sheet_row(protocol_sheet, ("", EMPTY[heading], "", "", ""))
+                _append_sheet_row(
+                    protocol_sheet,
+                    ("", s["no_tasks"], s["unassigned"], s["unspecified"], ""),
+                )
+            elif not rows and level == 2 and section_key in empty_by_key:
+                _append_sheet_row(protocol_sheet, ("", empty_by_key[section_key], "", "", ""))
             for row in rows:
                 _append_sheet_row(protocol_sheet, (
                     "", row.get("text", row.get("task")),
-                    (row.get("owner_text") or "Не назначен") if tasks else "",
-                    (row.get("due_date_text") or "Не указан") if tasks else "",
+                    (row.get("owner_text") or s["unassigned"]) if tasks else "",
+                    (row.get("due_date_text") or s["unspecified"]) if tasks else "",
                     "",
                 ))
                 if snapshot.selection.include_evidence:
@@ -1129,6 +1254,11 @@ def _configure_sheet(sheet: object, columns: tuple[str, ...]) -> None:
         "Ответственный": 28,
         "Срок": 28,
         "Источники": 48,
+        "Section": 32,
+        "Text": 72,
+        "Owner": 28,
+        "Due Date": 28,
+        "Sources": 48,
         "text": 72,
         "source_references": 48,
         "unresolved_references": 48,
@@ -1209,7 +1339,9 @@ def _turn_row(
         "start_time": _human_time(turn.start_ms),
         "end_time": _human_time(turn.end_ms),
         "speaker_key": clean(turn.speaker_key),
-        "speaker_label": _unknown_label_for_display(clean(turn.speaker_label)),
+        "speaker_label": _unknown_label_for_display(
+            clean(turn.speaker_label), is_en=_export_is_en(snapshot)
+        ),
         "provider_speaker_key": clean(turn.provider_speaker_key),
         "attribution_state": turn.attribution_state,
         "result_state": turn.result_state,
@@ -1234,11 +1366,13 @@ def _markdown_escape(value: str) -> str:
 
 
 
-def _unknown_label_for_display(value: str) -> str:
-    """Показ служебной метки без U+0451; имена, заданные пользователем, не меняются."""
-    if value != UNKNOWN_SPEAKER_LABEL:
+def _unknown_label_for_display(value: str, *, is_en: bool = False) -> str:
+    """Display the unknown-speaker fallback in the active locale (without U+0451 in RU)."""
+    if value not in {UNKNOWN_SPEAKER_LABEL, "Спикер не определен"}:
         return value
-    return value.replace(chr(0x451), chr(0x435)).replace(chr(0x401), chr(0x415))
+    if is_en:
+        return "Unknown speaker"
+    return "Спикер не определен"
 
 def _subtitle_literal(value: str) -> str:
     return " ".join(value.replace("<", "&lt;").replace(">", "&gt;").split())
@@ -1268,27 +1402,46 @@ def _vtt_time(milliseconds: int) -> str:
     return _srt_time(milliseconds).replace(",", ".")
 
 
-def _safe_title(title: str | None) -> str:
-    clean = " ".join((title or "Встреча GRAF").split())
-    return clean[:160] or "Встреча GRAF"
+def _safe_title(title: str | None, *, default_title: str = "Встреча GRAF") -> str:
+    clean = " ".join((title or default_title).split())
+    return clean[:160] or default_title
 
 
-def _scope_label(scope: ExportScope) -> str:
+def _scope_label(scope: ExportScope, *, is_en: bool = False) -> str:
+    if is_en:
+        return {
+            "transcript": "transcript",
+            "summary": "summary",
+            "combined": "transcript and summary",
+        }[scope]
     return {"transcript": "расшифровка", "summary": "итоги", "combined": "расшифровка и итоги"}[
         scope
     ]
 
 
 def _attribution_status_label(snapshot: ExportSnapshot) -> str:
+    is_en = _export_is_en(snapshot)
     if snapshot.attribution_result_state == "accepted":
-        return "готово"
+        return "ready" if is_en else "готово"
     confirmed = any(turn.attribution_state == "confirmed" for turn in snapshot.canonical_turns)
     unconfirmed = any(turn.attribution_state != "confirmed" for turn in snapshot.canonical_turns)
     if confirmed and unconfirmed:
-        return "частично готово; фрагменты без имени отмечены как «Спикер не определен»"
+        return (
+            'partially ready; unnamed segments are labeled "Unknown speaker"'
+            if is_en
+            else "частично готово; фрагменты без имени отмечены как «Спикер не определен»"
+        )
     if confirmed:
-        return "показано по доступным данным; текст сохранен"
-    return "без имен; текст сохранен"
+        return (
+            "shown from available data; text preserved"
+            if is_en
+            else "показано по доступным данным; текст сохранен"
+        )
+    return (
+        "without speaker names; text preserved"
+        if is_en
+        else "без имен; текст сохранен"
+    )
 
 
 def _effective_export_selection(selection: ExportSelection) -> ExportSelection:

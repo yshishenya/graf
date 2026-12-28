@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 import WebKit
 
 public extension Notification.Name {
@@ -37,7 +38,7 @@ final class EmbeddedCabinetOnboardingBridge: NSObject, WKScriptMessageHandler {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            let message = (note.userInfo?["message"] as? String) ?? "Не удалось завершить вход."
+            let message = (note.userInfo?["message"] as? String) ?? GrafL10n.tr("browserAuth.genericFailed")
             Task { @MainActor [weak self] in
                 self?.showDesktopAuthError(message)
             }
@@ -165,7 +166,7 @@ final class EmbeddedCabinetOnboardingBridge: NSObject, WKScriptMessageHandler {
                     authProvider: payload.authProvider
                 )
                 if !started {
-                    showDesktopAuthError("Не удалось открыть системный браузер. Попробуйте вход по почте.")
+                    showDesktopAuthError(GrafL10n.tr("browserAuth.openBrowserFailed"))
                 }
             case "submitManualCode":
                 DesktopBrowserAuthController.shared.submitManualCode(payload.manualCode ?? "")

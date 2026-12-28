@@ -59,6 +59,7 @@ from twobrain_rec_server.db.models import (
     UserIdentity,
 )
 from twobrain_rec_server.domain.metadata_text import safe_metadata_text
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.processing.fences import meeting_is_deleted_or_deleting
 
 SELECTABLE_CALENDAR_VISIBILITIES = {
@@ -488,8 +489,14 @@ async def replace_selected_calendars(
     if expected_selected_ids is not None and set(expected_selected_ids) != {
         calendar.provider_calendar_id for calendar in existing.values() if calendar.selected
     }:
-        raise ProblemDetail(status=409, code="calendar_selection_conflict",
-                            title="Выбор календарей изменился на другом устройстве")
+        raise ProblemDetail(
+            status=409,
+            code="calendar_selection_conflict",
+            title=t(
+                "Выбор календарей изменился на другом устройстве",
+                "Calendar selection was updated on another device",
+            ),
+        )
     for calendar in existing.values():
         calendar.selected = False
         if calendar.visibility == "selected":
@@ -1210,7 +1217,7 @@ async def _owner_context_candidates(
                 safe_source_label=(
                     safe_metadata_text(calendar.display_label, max_length=160)
                     or safe_metadata_text(source.provider_label, max_length=160)
-                    or "Календарь"
+                    or t("Календарь", "Calendar")
                 ),
                 roster_state="available" if participant_count else "not_available",
                 participant_count=participant_count,

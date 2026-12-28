@@ -1,28 +1,28 @@
-{% import "cabinet/components/primitives.html" as ui %}
-{% import "cabinet/components/sections.html" as sections %}
+{% import "cabinet/components/primitives.html" as ui with context %}
+{% import "cabinet/components/sections.html" as sections with context %}
 <main id="cabinet-main" class="cabinet-main billing-page" tabindex="-1">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content">
-      {{ ui.settings_header("Способ оплаты") }}
+      {{ ui.settings_header(_("Способ оплаты", "Payment method")) }}
       <section class="settings-section cabinet-card" aria-labelledby="billing-method-title">
-        <h2 id="billing-method-title">Сохраненный способ оплаты</h2>
+        <h2 id="billing-method-title">{{ _("Сохраненный способ оплаты", "Saved payment method") }}</h2>
         {% set payment_result = result|default(None) %}{% set renewal_is_allowed = renewal_allowed|default(False) %}{% set paid_until = paid_until_label|default(None) %}
-        {% if payment_result == "renewal_on" %}<p class="notice notice--error" role="alert">Сначала отключите автопродление, чтобы удалить способ оплаты. Действующее списание не меняется этой страницей.</p>{% elif payment_result == "removed" %}<p class="notice notice--success" role="status" aria-live="polite">Способ оплаты удален из GRAF. Новых списаний с него не будет.</p>{% elif payment_result == "none" %}<p class="notice notice--success" role="status">Сохраненного способа оплаты уже нет.</p>{% elif payment_result == "conflict" %}<p class="notice notice--error" role="alert">Состояние изменилось в другой вкладке. Обновите страницу.</p>{% endif %}
+        {% if payment_result == "renewal_on" %}<p class="notice notice--error" role="alert">{{ _("Сначала отключите автопродление, чтобы удалить способ оплаты. Действующее списание не меняется этой страницей.", "Turn off auto-renewal first before removing your payment method. Any charge already in progress is not affected by this page.") }}</p>{% elif payment_result == "removed" %}<p class="notice notice--success" role="status" aria-live="polite">{{ _("Способ оплаты удален из GRAF. Новых списаний с него не будет.", "Payment method removed from GRAF. It will not be charged again.") }}</p>{% elif payment_result == "none" %}<p class="notice notice--success" role="status">{{ _("Сохраненного способа оплаты уже нет.", "There is no saved payment method.") }}</p>{% elif payment_result == "conflict" %}<p class="notice notice--error" role="alert">{{ _("Состояние изменилось в другой вкладке. Обновите страницу.", "The state changed in another tab. Refresh the page.") }}</p>{% endif %}
         {% if method_label %}
-        {% set displayed_method_kind = method_kind_label|default({"bank_card": "Банковская карта", "sbp": "СБП"}.get(method_kind, "Способ оплаты уточняется" if method_kind else None)) %}
+        {% set displayed_method_kind = method_kind_label|default({"bank_card": _("Банковская карта", "Bank card"), "sbp": _("СБП", "SBP")}.get(method_kind, _("Способ оплаты уточняется", "Checking payment method") if method_kind else None)) %}
         <p><strong>{{ method_label }}</strong>{% if displayed_method_kind %} · {{ displayed_method_kind }}{% endif %}</p>
-        <p class="muted">Используется для разрешенных вами оплат.</p>
-        <p class="muted">Данные карты не проходят через GRAF.</p>
-        <p class="muted" role="status">Замена карты пока недоступна.</p>
-        <details class="billing-coupon"><summary>Удалить способ оплаты</summary><p>{% if paid_until %}Оплаченный доступ сохранится до {{ paid_until }}.{% else %}Текущий доступ сохранится.{% endif %} Уже отправленный платеж продолжит проверяться.</p>{% if renewal_is_allowed %}<p>Сначала отключите автопродление.</p><a class="button quiet" href="/billing#billing-renewal-settings">Управлять автопродлением</a>{% else %}<form action="/billing/payment-method/delete" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button class="button quiet" type="submit">Подтвердить удаление</button></form>{% endif %}</details>
+        <p class="muted">{{ _("Используется для разрешенных вами оплат.", "Used for payments you authorize.") }}</p>
+        <p class="muted">{{ _("Данные карты не проходят через GRAF.", "Card details never pass through GRAF.") }}</p>
+        <p class="muted" role="status">{{ _("Замена карты пока недоступна.", "Replacing a card is not available yet.") }}</p>
+        <details class="billing-coupon"><summary>{{ _("Удалить способ оплаты", "Remove payment method") }}</summary><p>{% if paid_until %}{{ _("Оплаченный доступ сохранится до {date}.", "Paid access will remain until {date}.", date=paid_until) }}{% else %}{{ _("Текущий доступ сохранится.", "Your current access will remain.") }}{% endif %} {{ _("Уже отправленный платеж продолжит проверяться.", "Any payment already in progress will continue to be verified.") }}</p>{% if renewal_is_allowed %}<p>{{ _("Сначала отключите автопродление.", "Turn off auto-renewal first.") }}</p><a class="button quiet" href="/billing#billing-renewal-settings">{{ _("Управлять автопродлением", "Manage auto-renewal") }}</a>{% else %}<form action="/billing/payment-method/delete" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button class="button quiet" type="submit">{{ _("Подтвердить удаление", "Confirm removal") }}</button></form>{% endif %}</details>
         {% else %}
-        <p role="status">Сохраненного способа оплаты нет.</p>
-        <p class="muted">Для автопродления карту можно сохранить при оплате в ЮKassa. Перед оплатой проверьте сумму и срок; оплаченный остаток сохранится. Данные карты не проходят через GRAF.</p>
-        {% if billing_enabled %}<a class="button primary" href="{{ manual_checkout_url|default('/billing/checkout') }}">Перейти к оплате</a>{% else %}<p class="muted" role="status">Оплата временно недоступна.</p>{% endif %}
+        <p role="status">{{ _("Сохраненного способа оплаты нет.", "No saved payment method.") }}</p>
+        <p class="muted">{{ _("Для автопродления карту можно сохранить при оплате в ЮKassa. Перед оплатой проверьте сумму и срок; оплаченный остаток сохранится. Данные карты не проходят через GRAF.", "To enable auto-renewal, you can save a card at checkout. Review the amount and period before paying; any remaining paid time is preserved. Card details never pass through GRAF.") }}</p>
+        {% if billing_enabled %}<a class="button primary" href="{{ manual_checkout_url|default('/billing/checkout') }}">{{ _("Перейти к оплате", "Go to checkout") }}</a>{% else %}<p class="muted" role="status">{{ _("Оплата временно недоступна.", "Billing is temporarily unavailable.") }}</p>{% endif %}
         {% endif %}
       </section>
-      <p class="billing-help"><a class="button quiet" href="/billing/history#billing-help">Нужна помощь с оплатой?</a></p>
-      <a class="button quiet" href="/billing">Вернуться к тарифу и оплате</a>
+      <p class="billing-help"><a class="button quiet" href="/billing/history#billing-help">{{ _("Нужна помощь с оплатой?", "Need help with billing?") }}</a></p>
+      <a class="button quiet" href="/billing">{{ _("Вернуться к тарифу и оплате", "Back to plan & billing") }}</a>
     </div>
   </div>
 </main>

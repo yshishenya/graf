@@ -1,5 +1,7 @@
 // Server events only. No browser push, sound, toasts or native event forwarding.
 (() => {
+  const tr = (key, fallback, vars) => (window.grafT ? window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+  const isEn = () => Boolean(window.GRAF_I18N?.isEnglish?.());
   const root = document.querySelector('[data-notification-inbox]');
   if (!root) return;
   const bell = root.querySelector('[data-notification-bell]');
@@ -81,7 +83,9 @@
     }
     bell.setAttribute(
       'aria-label',
-      safeCount ? `Уведомления: ${label} непрочитанных` : 'Уведомления'
+      safeCount
+        ? tr('notifications.bell_unread_aria', 'Уведомления: {count} непрочитанных', { count: label })
+        : tr('notifications.bell_aria', 'Уведомления')
     );
   };
   const clear = () => {
@@ -98,26 +102,28 @@
   const startOfDay = value => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
   const groupFor = isoString => {
     const date = new Date(isoString);
-    if (!Number.isFinite(date.getTime())) return 'Ранее';
+    if (!Number.isFinite(date.getTime())) return tr('notifications.group_earlier', 'Ранее');
     const diffDays = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86400000);
-    if (diffDays <= 0) return 'Сегодня';
-    if (diffDays === 1) return 'Вчера';
-    return 'Ранее';
+    if (diffDays <= 0) return tr('notifications.group_today', 'Сегодня');
+    if (diffDays === 1) return tr('notifications.group_yesterday', 'Вчера');
+    return tr('notifications.group_earlier', 'Ранее');
   };
   const relativeTime = date => {
     const now = new Date();
     const diffMin = Math.floor((now.getTime() - date.getTime()) / 60000);
-    if (diffMin >= 0 && diffMin < 1) return 'сейчас';
-    if (diffMin >= 1 && diffMin < 60) return `${diffMin} мин`;
+    if (diffMin >= 0 && diffMin < 1) return tr('notifications.time_now', 'сейчас');
+    if (diffMin >= 1 && diffMin < 60) return tr('notifications.time_minutes', '{count} мин', { count: diffMin });
     const diffDays = Math.round((startOfDay(now) - startOfDay(date)) / 86400000);
-    if (diffDays === 0) return `${Math.max(1, Math.floor(diffMin / 60))} ч`;
-    if (diffDays === 1) return 'вчера';
-    return date.toLocaleString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+    if (diffDays === 0) return tr('notifications.time_hours', '{count} ч', { count: Math.max(1, Math.floor(diffMin / 60)) });
+    if (diffDays === 1) return tr('notifications.time_yesterday', 'вчера');
+    return isEn()
+      ? date.toLocaleString('en-US', { day: 'numeric', month: 'short' })
+      : date.toLocaleString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
   };
   const cardFor = item => {
     const url = new URL(item.href, location.origin);
     if (url.origin !== location.origin || !/^\/(meetings|shared-meetings)\/[0-9a-f-]+$/.test(url.pathname)) return null;
-    const isComment = item.kind === 'mentioned' || (item.personal && (url.searchParams.has('comment_id') || /упомян/i.test(item.title || '')));
+    const isComment = item.kind === 'mentioned' || (item.personal && (url.searchParams.has('comment_id') || /упомян|mention/i.test(item.title || '')));
     const isAction = Boolean(item.requires_action && !item.resolved);
     const tone = isAction ? 'action' : (item.resolved || item.kind === 'result_ready') ? 'resolved' : item.personal ? 'personal' : 'ready';
     const iconKey = isAction ? 'action' : (item.resolved || item.kind === 'result_ready') ? 'resolved' : isComment ? 'comment' : item.personal ? 'share' : 'ready';
@@ -149,12 +155,12 @@
     if (Number.isFinite(date.getTime())) {
       const time = text('time', relativeTime(date));
       time.dateTime = item.updated_at;
-      time.title = date.toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      time.title = date.toLocaleString(isEn() ? 'en-US' : 'ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       meta.append(time);
     }
     if (item.unseen) {
       const unseenDot = text('span', ''); unseenDot.className = 'notification-row__dot';
-      unseenDot.setAttribute('aria-label', 'Непрочитанное');
+      unseenDot.setAttribute('aria-label', tr('notifications.unread_badge', 'Непрочитанное'));
       meta.append(unseenDot);
     }
     head.append(meta);
@@ -166,11 +172,13 @@
     if (item.unseen) {
       const read = text('button', ''); read.type = 'button';
       read.className = 'notification-row__ack';
-      read.setAttribute('aria-label', 'Отметить прочитанным');
-      read.title = 'Отметить прочитанным';
+      const markReadLabel = tr('notifications.mark_read', 'Отметить прочитанным');
+      read.setAttribute('aria-label', markReadLabel);
+      read.title = markReadLabel;
       const checkIcon = iconFor('check');
       if (checkIcon) read.append(checkIcon);
       read.onclick = async () => {
+        const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
         const scope = scopeEpoch; read.disabled = true;
         try {
           const response = await fetch('/api/v1/notifications/' + item.id + '/read', {
@@ -180,7 +188,7 @@
           if (scope !== scopeEpoch || !row.isConnected) return;
           if (response.redirected || [401, 403, 404, 410].includes(response.status)) {
             clear();
-            status.textContent = 'Доступ изменился. Откройте уведомления заново.';
+            status.textContent = tr('notifications.access_changed', 'Доступ изменился. Откройте уведомления заново.');
             heading.focus({ preventScroll: true });
             return;
           }
@@ -189,7 +197,7 @@
           await load();
         } catch (_) {
           if (scope === scopeEpoch && row.isConnected) {
-            status.textContent = 'Не удалось отметить прочитанным. Повторите.';
+            status.textContent = tr('notifications.mark_read_failed', 'Не удалось отметить прочитанным. Повторите.');
             read.disabled = false;
           }
         }
@@ -198,7 +206,11 @@
     }
     return row;
   };
-  const allowedGroups = new Set(['Сегодня', 'Вчера', 'Ранее']);
+  const localizedGroup = value => ({
+    Сегодня: tr('notifications.group_today', 'Сегодня'),
+    Вчера: tr('notifications.group_yesterday', 'Вчера'),
+    Ранее: tr('notifications.group_earlier', 'Ранее'),
+  }[value] || tr('notifications.group_earlier', 'Ранее'));
   // Revalidate every loaded page and reuse unchanged nodes, preserving keyboard focus.
   const render = items => {
     const existing = new Map(Array.from(list.children).map(node => [node.dataset.id, node]));
@@ -212,7 +224,7 @@
       const node = old?.dataset.content === JSON.stringify(item) ? old : cardFor(item);
       if (!node) continue;
       // Derive day groups from updated_at in the browser timezone so headers match relativeTime.
-      const group = groupFor(item.updated_at) || (allowedGroups.has(item.date_group) ? item.date_group : 'Ранее');
+      const group = groupFor(item.updated_at) || localizedGroup(item.date_group);
       if (group !== lastGroup) {
         lastGroup = group;
         const gid = 'group:' + group;
@@ -249,9 +261,16 @@
         iconWrap.setAttribute('aria-hidden', 'true');
         const check = iconFor('check');
         if (check) iconWrap.append(check);
-        empty.append(iconWrap, text('strong', 'Все прочитано'), text('p', 'Новые итоги, упоминания и сбои появятся здесь.'));
+        empty.append(
+          iconWrap,
+          text('strong', tr('notifications.empty_unread_title', 'Все прочитано')),
+          text('p', tr('notifications.empty_unread_body', 'Новые итоги, упоминания и сбои появятся здесь.'))
+        );
       } else {
-        empty.append(text('strong', 'Пока нет уведомлений'), text('p', 'Здесь появятся готовые итоги, упоминания и встречи, которыми с вами поделились.'));
+        empty.append(
+          text('strong', tr('notifications.empty_all_title', 'Пока нет уведомлений')),
+          text('p', tr('notifications.empty_all_body', 'Здесь появятся готовые итоги, упоминания и встречи, которыми с вами поделились.'))
+        );
       }
       list.append(empty);
     }
@@ -260,7 +279,7 @@
     const generation = ++epoch;
     controller?.abort(); controller = new AbortController();
     const wanted = pageCount + (append ? 1 : 0);
-    if (!background && !panel.hidden) status.textContent = 'Проверяем…';
+    if (!background && !panel.hidden) status.textContent = tr('notifications.checking', 'Проверяем…');
     try {
       const items = []; let cursor = null, data, fetched = 0;
       do {
@@ -281,8 +300,8 @@
       // Unverified private content never remains visible after an access/network failure.
       clear();
       if (!panel.hidden) {
-        status.textContent = 'Не удалось проверить уведомления.';
-        const retry = text('button', 'Повторить'); retry.type = 'button'; retry.className = 'button quiet notification-panel__retry'; retry.onclick = () => load(); list.append(retry);
+        status.textContent = tr('notifications.check_failed', 'Не удалось проверить уведомления.');
+        const retry = text('button', tr('common.retry', 'Повторить')); retry.type = 'button'; retry.className = 'button quiet notification-panel__retry'; retry.onclick = () => load(); list.append(retry);
         if (!panel.contains(document.activeElement)) heading.focus({ preventScroll: true });
       }
     }
@@ -299,7 +318,7 @@
         if (scope !== scopeEpoch) return;
         if (response.redirected || [401, 403, 404, 410].includes(response.status)) {
           clear();
-          status.textContent = 'Доступ изменился. Откройте уведомления заново.';
+          status.textContent = tr('notifications.access_changed', 'Доступ изменился. Откройте уведомления заново.');
           heading.focus({ preventScroll: true });
           return;
         }
@@ -308,7 +327,7 @@
         await load();
       } catch (_) {
         if (scope === scopeEpoch) {
-          status.textContent = 'Не удалось отметить все прочитанными.';
+          status.textContent = tr('notifications.mark_all_failed', 'Не удалось отметить все прочитанными.');
           readAll.disabled = false;
         }
       }

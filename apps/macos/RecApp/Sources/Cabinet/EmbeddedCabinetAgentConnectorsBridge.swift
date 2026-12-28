@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import TwoBrainRecShared
 import WebKit
 
 /// Результат запуска локальной CLI-команды без shell.
@@ -343,7 +344,7 @@ public struct AgentConnectorDescriptor: Sendable {
                     loginArgs: nil,
                     logoutArgs: nil,
                     removeArgs: ["mcp", "remove", "--scope", "user", "graf"],
-                    followupMessage: "GRAF добавлен в Gemini CLI. Откройте Gemini CLI и выполните /mcp auth graf."
+                    followupMessage: "agentBridge.followup.geminiCli"
                 )
             ),
             AgentConnectorDescriptor(
@@ -354,7 +355,7 @@ public struct AgentConnectorDescriptor: Sendable {
                     appBundleIds: ["com.google.antigravity"],
                     appNames: ["Antigravity"],
                     serverKey: "graf",
-                    followupMessage: "GRAF добавлен в Antigravity. Откройте Plugins → Installed → MCP Servers и нажмите Authenticate."
+                    followupMessage: "agentBridge.followup.antigravity"
                 )
             ),
         ]
@@ -654,24 +655,24 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             operationGeneration &+= 1
             await environment.processRunner.cancelActive()
             busyProviderId = nil
-            return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+            return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
 
         case "connect":
             guard let providerId = request.provider,
                   let descriptor = descriptors.first(where: { $0.id == providerId }) else {
-                return ["version": 1, "status": "error", "message": "Неизвестная программа."]
+                return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.unknownApp")]
             }
             return await connect(descriptor)
 
         case "disconnect_local":
             guard let providerId = request.provider,
                   let descriptor = descriptors.first(where: { $0.id == providerId }) else {
-                return ["version": 1, "status": "error", "message": "Неизвестная программа."]
+                return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.unknownApp")]
             }
             return await disconnectLocal(descriptor)
 
         default:
-            return ["version": 1, "status": "error", "message": "Неподдерживаемое действие."]
+            return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.unsupportedAction")]
         }
     }
 
@@ -684,21 +685,21 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 "version": 1,
                 "status": opened ? "opened" : "error",
                 "message": opened
-                    ? "Каталог \(descriptor.displayName) открыт в браузере."
-                    : "Не удалось открыть каталог \(descriptor.displayName).",
+                    ? GrafL10n.format("agentBridge.catalogOpened", ["app": descriptor.displayName])
+                    : GrafL10n.format("agentBridge.catalogOpenFailed", ["app": descriptor.displayName]),
             ]
 
         case .ideDeeplink(_, _, let buildURL):
             guard let deeplink = buildURL(serverURL) else {
-                return ["version": 1, "status": "error", "message": "Не удалось сформировать ссылку запуска."]
+                return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.deeplinkBuildFailed")]
             }
             let opened = environment.openURL(deeplink)
             return [
                 "version": 1,
                 "status": opened ? "opened" : "error",
                 "message": opened
-                    ? "Открыто окно подтверждения в \(descriptor.displayName)."
-                    : "Не удалось открыть \(descriptor.displayName).",
+                    ? GrafL10n.format("agentBridge.deeplinkOpened", ["app": descriptor.displayName])
+                    : GrafL10n.format("agentBridge.deeplinkOpenFailed", ["app": descriptor.displayName]),
             ]
 
         case .localCli(let binaryName, let addArgs, let loginArgs, _, let removeArgs, let followupMessage):
@@ -706,11 +707,11 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 return [
                     "version": 1,
                     "status": "error",
-                    "message": "\(descriptor.displayName) не найден на этом компьютере.",
+                    "message": GrafL10n.format("agentBridge.notFoundOnComputer", ["app": descriptor.displayName]),
                 ]
             }
             guard busyProviderId == nil else {
-                return ["version": 1, "status": "error", "message": "Уже выполняется другое подключение."]
+                return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.busy")]
             }
             operationGeneration &+= 1
             let generation = operationGeneration
@@ -730,7 +731,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 trackCancellation: true
             )
             if addResult.cancelled || operationGeneration != generation {
-                return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+                return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
             }
             if !addResult.timedOut && addResult.exitCode != 0 {
                 // Повторное подключение при уже добавленной записи `graf` (например, после отмены входа):
@@ -743,7 +744,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                     trackCancellation: true
                 )
                 if operationGeneration != generation {
-                    return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+                    return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
                 }
                 addResult = await environment.processRunner.run(
                     executablePath: binaryPath,
@@ -753,14 +754,14 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                     trackCancellation: true
                 )
                 if addResult.cancelled || operationGeneration != generation {
-                    return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+                    return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
                 }
             }
             if addResult.timedOut || addResult.exitCode != 0 {
                 return [
                     "version": 1,
                     "status": "error",
-                    "message": "Не удалось добавить GRAF в \(descriptor.displayName). Используйте команду вручную.",
+                    "message": GrafL10n.format("agentBridge.addFailed", ["app": descriptor.displayName]),
                 ]
             }
 
@@ -768,7 +769,8 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 return [
                     "version": 1,
                     "status": "configured",
-                    "message": followupMessage ?? "GRAF добавлен в \(descriptor.displayName).",
+                    "message": followupMessage.map(resolveFollowupMessage)
+                        ?? GrafL10n.format("agentBridge.added", ["app": descriptor.displayName]),
                 ]
             }
 
@@ -780,13 +782,13 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 trackCancellation: true
             )
             if loginResult.cancelled || operationGeneration != generation {
-                return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+                return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
             }
             if loginResult.timedOut {
                 return [
                     "version": 1,
                     "status": "error",
-                    "message": "Время ожидания входа истекло. Попробуйте ещё раз.",
+                    "message": GrafL10n.tr("agentBridge.loginTimedOut"),
                 ]
             }
             if loginResult.exitCode == 0 {
@@ -797,13 +799,13 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 return [
                     "version": 1,
                     "status": "connected",
-                    "message": "\(descriptor.displayName) подключён.",
+                    "message": GrafL10n.format("agentBridge.connected", ["app": descriptor.displayName]),
                 ]
             }
             return [
                 "version": 1,
                 "status": "error",
-                "message": "Вход в \(descriptor.displayName) не завершился. Попробуйте снова или выполните команду вручную.",
+                "message": GrafL10n.format("agentBridge.loginIncomplete", ["app": descriptor.displayName]),
             ]
 
         case .jsonConfigMerge(let relativePath, _, _, let serverKey, let followupMessage):
@@ -812,17 +814,21 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 "version": 1,
                 "status": ok ? "configured" : "error",
                 "message": ok
-                    ? followupMessage
-                    : "Не удалось обновить файл настроек \(descriptor.displayName).",
+                    ? resolveFollowupMessage(followupMessage)
+                    : GrafL10n.format("agentBridge.configUpdateFailed", ["app": descriptor.displayName]),
             ]
         }
+    }
+
+    private func resolveFollowupMessage(_ value: String) -> String {
+        value.hasPrefix("agentBridge.") ? GrafL10n.tr(value) : value
     }
 
     private func disconnectLocal(_ descriptor: AgentConnectorDescriptor) async -> [String: Any] {
         switch descriptor.kind {
         case .localCli(let binaryName, _, _, let logoutArgs, let removeArgs, _):
             guard let binaryPath = resolveBinaryPath(named: binaryName) else {
-                return ["version": 1, "status": "error", "message": "\(descriptor.displayName) не найден."]
+                return ["version": 1, "status": "error", "message": GrafL10n.format("agentBridge.notFound", ["app": descriptor.displayName])]
             }
             let env = cliProcessEnvironment(binaryPath: binaryPath)
             if let logoutArgs {
@@ -846,8 +852,8 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 "version": 1,
                 "status": ok ? "disconnected" : "error",
                 "message": ok
-                    ? "Запись GRAF удалена из \(descriptor.displayName)."
-                    : "Не удалось удалить запись GRAF из \(descriptor.displayName).",
+                    ? GrafL10n.format("agentBridge.removed", ["app": descriptor.displayName])
+                    : GrafL10n.format("agentBridge.removeFailed", ["app": descriptor.displayName]),
             ]
 
         case .jsonConfigMerge(let relativePath, _, _, let serverKey, _):
@@ -856,12 +862,12 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 "version": 1,
                 "status": ok ? "disconnected" : "error",
                 "message": ok
-                    ? "Запись GRAF удалена из настроек \(descriptor.displayName)."
-                    : "Не удалось удалить запись из настроек \(descriptor.displayName).",
+                    ? GrafL10n.format("agentBridge.removedFromConfig", ["app": descriptor.displayName])
+                    : GrafL10n.format("agentBridge.removeFromConfigFailed", ["app": descriptor.displayName]),
             ]
 
         case .catalogLink, .ideDeeplink:
-            return ["version": 1, "status": "error", "message": "Локальная очистка для этой программы не требуется."]
+            return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.localCleanupNotNeeded")]
         }
     }
 
@@ -885,7 +891,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 routePolicy: routePolicy,
                 validProviderIds: validIds
               ) else {
-            replyHandler(nil, "Подключение ИИ-агентов недоступно на этой странице.")
+            replyHandler(nil, GrafL10n.tr("agentBridge.unavailableHere"))
             return
         }
         Task { @MainActor in

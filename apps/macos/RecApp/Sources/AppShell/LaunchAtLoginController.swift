@@ -1,5 +1,6 @@
 import Foundation
 import ServiceManagement
+import TwoBrainRecShared
 
 public enum LaunchAtLoginState: String, Equatable, Sendable {
     case enabled
@@ -48,14 +49,14 @@ public final class LaunchAtLoginController: ObservableObject {
             }
             refresh()
             if enabled && state == .requiresApproval {
-                lastErrorMessage = "Подтвердите автозапуск GRAF в «Системных настройках → Основные → Объекты входа»."
+                lastErrorMessage = GrafL10n.tr("launchAtLogin.requiresApproval")
             }
             return true
         } catch {
             refresh()
             lastErrorMessage = enabled
-                ? "Не удалось включить автозапуск. Можно включить вручную в «Системных настройках → Объекты входа»."
-                : "Не удалось выключить автозапуск."
+                ? GrafL10n.tr("launchAtLogin.enableFailed")
+                : GrafL10n.tr("launchAtLogin.disableFailed")
             return false
         }
     }

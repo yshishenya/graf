@@ -8,6 +8,7 @@ from twobrain_rec_server.cabinet.rendering_shared import _base_path, _ui_state_t
 from twobrain_rec_server.cabinet.templates import render_icon, render_template
 from twobrain_rec_server.cabinet.user_time import format_user_datetime
 from twobrain_rec_server.deletion.report import BOUNDED_DELETE_COPY
+from twobrain_rec_server.i18n import t
 
 
 def render_meeting_share_fragment(review: MeetingReviewResponse, *, share_workspace_id=None) -> str:
@@ -53,7 +54,7 @@ def _render_delete_action(review: MeetingReviewResponse) -> str:
               role="menuitem" tabindex="-1" data-meeting-delete-dialog-open
               aria-haspopup="dialog" aria-controls="meeting-delete-dialog">
         <span class="meeting-action-item__icon">{render_icon("trash")}</span>
-        <span class="meeting-action-item__body"><strong>Удалить встречу…</strong></span>
+        <span class="meeting-action-item__body"><strong>{escape(t("Удалить встречу…", "Delete meeting…"))}</strong></span>
       </button>
     """
 
@@ -73,11 +74,11 @@ def _render_delete_confirmation(
         <form method="post" action="{escape(request_action)}" data-meeting-delete-form>
           <input type="hidden" name="{CSRF_FORM_FIELD_NAME}" value="{escape(csrf_token or "")}">
           <input type="hidden" name="confirmation_boundary" value="{escape(BOUNDED_DELETE_COPY)}">
-          <h2 id="meeting-delete-title" tabindex="-1" data-meeting-delete-dialog-title>Удалить встречу?</h2>
-          <p>Встреча будет удалена из GRAF. Восстановить ее не получится.</p>
+          <h2 id="meeting-delete-title" tabindex="-1" data-meeting-delete-dialog-title>{escape(t("Удалить встречу?", "Delete meeting?"))}</h2>
+          <p>{escape(t("Встреча будет удалена из GRAF. Восстановить ее не получится.", "This meeting will be deleted from GRAF. This action cannot be undone."))}</p>
           <div class="dialog-actions">
-            <button type="button" data-meeting-delete-dialog-cancel>Отмена</button>
-            <button type="submit" class="danger-button" data-meeting-delete-dialog-confirm>Удалить</button>
+            <button type="button" data-meeting-delete-dialog-cancel>{escape(t("Отмена", "Cancel"))}</button>
+            <button type="submit" class="danger-button" data-meeting-delete-dialog-confirm>{escape(t("Удалить", "Delete"))}</button>
           </div>
         </form>
       </dialog>

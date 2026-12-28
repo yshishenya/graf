@@ -73,10 +73,12 @@ def test_ui_transcript_and_summary_language_labels_stay_distinct() -> None:
 
 def test_capture_control_copy_is_russian_clean_room_and_keeps_escape_for_dismissal() -> None:
     source = CAPTURE_CONTROL.read_text(encoding="utf-8")
+    catalog = (REPO_ROOT / "apps/macos/Shared/Sources/GrafL10nCatalog.swift").read_text(encoding="utf-8")
+    combined = source + "\n" + catalog
     folded = source.casefold()
 
     for expected in ("Источник записи недоступен", "Остановите запись", "Настроить доступы"):
-        assert expected in source
+        assert expected in combined
     for forbidden in ("krisp", "summarize", "meeting minutes", "webview"):
         assert forbidden not in folded
     assert '.keyboardShortcut(.escape, modifiers: [])' not in source

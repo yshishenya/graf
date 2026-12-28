@@ -17,6 +17,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from twobrain_rec_server.auth.email_delivery import EmailLoginDeliveryError, PostalEmailLoginClient
+from twobrain_rec_server.i18n import t
 
 MAX_RECORD = 16 * 1024
 MAX_JOURNAL = 64 * 1024 * 1024
@@ -657,17 +658,46 @@ class AlertJournal:
             reserved = self.observed_time(now)
             self.append("reservation", {"message_key": message["message_key"], "attempt": message["attempt"] + 1,
                 "at": stamp(reserved), "next_allowed_at": stamp(reserved + timedelta(seconds=300))})
-            label = RECEIPT_SUMMARIES.get(incident["kind"], incident["kind"])
-            text = (f"GRAF: {label}\nВажность: high\nИнцидент: {incident['incident_id']}\n"
-                    f"Обнаружен: {incident['detected_at']}\nПроверить до: {incident['initial_deadline']}\n"
+            label = {
+                "receipt_canceled": t("Регистрация чека отменена.", "Receipt registration was canceled."),
+                "receipt_overdue_confirmed": t(
+                    "Подтверждено ожидание регистрации чека.",
+                    "Receipt registration pending state confirmed overdue.",
+                ),
+                "receipt_overdue_unknown": t(
+                    "Последнее подтверждённое состояние — ожидание, актуальность неизвестна.",
+                    "Last confirmed state was pending; current freshness is unknown.",
+                ),
+            }.get(incident["kind"], incident["kind"])
+            text = t(
+                (
+                    "GRAF: {label}\nВажность: high\nИнцидент: {incident_id}\n"
+                    "Обнаружен: {detected_at}\nПроверить до: {initial_deadline}\n"
                     "Подтверждения: operational_observation. Ответственный: владелец GRAF.\n"
                     "Наблюдение неполное; неизвестный исход не является финансовым отказом.\n"
-                    "Принятие риска требует отдельного явного решения владельца в чате.")
+                    "Принятие риска требует отдельного явного решения владельца в чате."
+                ),
+                (
+                    "GRAF: {label}\nSeverity: high\nIncident: {incident_id}\n"
+                    "Detected: {detected_at}\nReview by: {initial_deadline}\n"
+                    "Evidence: operational_observation. Owner: GRAF owner.\n"
+                    "Observation is partial; an unknown outcome is not a financial failure.\n"
+                    "Risk acceptance requires a separate explicit owner decision in chat."
+                ),
+                label=label,
+                incident_id=incident["incident_id"],
+                detected_at=incident["detected_at"],
+                initial_deadline=incident["initial_deadline"],
+            )
             receipt = None
             try:
                 async with asyncio.timeout(min(10, max(0, self.deadline - time.monotonic()))):
                     receipt = await client._post_message({"to": [recipient],
-                        "from": formataddr(("GRAF", client.from_address)), "subject": "GRAF: требуется проверка наблюдения",
+                        "from": formataddr(("GRAF", client.from_address)),
+                        "subject": t(
+                            "GRAF: требуется проверка наблюдения",
+                            "GRAF: billing observation review required",
+                        ),
                         "plain_body": text, "tag": "billing-observation",
                         "headers": {"X-2brain-Email-Purpose": "billing-observation",
                                     "X-2brain-Delivery-Key": message["message_key"]}})

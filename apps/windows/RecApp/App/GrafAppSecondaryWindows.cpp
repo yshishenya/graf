@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include "GrafAppWidgets.h"
+#include "../Support/AppStrings.h"
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
@@ -24,10 +25,10 @@ UpdateWindowViews buildUpdateWindowViews(bool isDark) {
     views.content.Padding(Thickness{24, 24, 24, 24});
     views.content.Background(themeBrush(L"ApplicationPageBackgroundThemeBrush"));
 
-    auto title = TextBlock();
-    title.Text(L"Обновления GRAF");
-    styleText(title, 24, FontWeights::SemiBold());
-    views.content.Children().Append(title);
+    views.title = TextBlock();
+    views.title.Text(winrt::hstring(AppStrings::Text(StringId::UpdateWindowTitle)));
+    styleText(views.title, 24, FontWeights::SemiBold());
+    views.content.Children().Append(views.title);
 
     views.detail = TextBlock();
     styleText(views.detail, 14);
@@ -36,28 +37,28 @@ UpdateWindowViews buildUpdateWindowViews(bool isDark) {
         winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationLiveSetting::Polite);
     views.content.Children().Append(views.detail);
 
-    views.checkButton = styledButton(L"Проверить снова", false);
-    setAccessible(views.checkButton, L"Проверить обновления GRAF",
-        L"Проверка не прерывает запись и не устанавливает обновление");
+    views.checkButton = styledButton(std::wstring(AppStrings::Text(StringId::UpdateCheckAgainButton)), false);
+    setAccessible(views.checkButton, std::wstring(AppStrings::Text(StringId::UpdateCheckAgainA11y)),
+        std::wstring(AppStrings::Text(StringId::UpdateCheckAgainHelp)));
     views.content.Children().Append(views.checkButton);
 
-    views.installButton = styledButton(L"Установить обновление", true);
-    setAccessible(views.installButton, L"Установить обновление GRAF",
-        L"Дождаться завершения фоновых операций и передать установку Windows. Во время записи установка недоступна");
+    views.installButton = styledButton(std::wstring(AppStrings::Text(StringId::UpdateInstallButton)), true);
+    setAccessible(views.installButton, std::wstring(AppStrings::Text(StringId::UpdateInstallA11y)),
+        std::wstring(AppStrings::Text(StringId::UpdateInstallHelp)));
     views.content.Children().Append(views.installButton);
 
-    views.storeButton = styledButton(L"Открыть в Microsoft Store", true);
-    setAccessible(views.storeButton, L"Открыть GRAF в Microsoft Store",
-        L"Открывает страницу GRAF в Microsoft Store для проверки обновлений");
+    views.storeButton = styledButton(std::wstring(AppStrings::Text(StringId::UpdateOpenStoreButton)), true);
+    setAccessible(views.storeButton, std::wstring(AppStrings::Text(StringId::UpdateOpenStoreA11y)),
+        std::wstring(AppStrings::Text(StringId::UpdateOpenStoreHelp)));
     views.storeButton.Visibility(Visibility::Collapsed);
     views.content.Children().Append(views.storeButton);
 
-    views.cancelButton = styledButton(L"Отменить обновление");
-    setAccessible(views.cancelButton, L"Отменить обновление GRAF",
-        L"После начала установки нужно дождаться подтверждения отмены от Windows");
+    views.cancelButton = styledButton(std::wstring(AppStrings::Text(StringId::UpdateCancelButton)));
+    setAccessible(views.cancelButton, std::wstring(AppStrings::Text(StringId::UpdateCancelA11y)),
+        std::wstring(AppStrings::Text(StringId::UpdateCancelHelp)));
     views.content.Children().Append(views.cancelButton);
 
-    views.closeButton = styledButton(L"Закрыть");
+    views.closeButton = styledButton(std::wstring(AppStrings::Text(StringId::CommonClose)));
     views.content.Children().Append(views.closeButton);
     return views;
 }
@@ -65,15 +66,11 @@ UpdateWindowViews buildUpdateWindowViews(bool isDark) {
 ContentDialog buildPermissionOnboardingDialog(XamlRoot const& xamlRoot) {
     ContentDialog dialog;
     dialog.XamlRoot(xamlRoot);
-    dialog.Title(box_value(L"Разрешите запись звука"));
-    dialog.Content(box_value(L"Для записи вашей речи и системного звука GRAF нужен доступ к микрофону и аудиоустройству Windows.\n\n"
-        L"1. Нажмите «Открыть настройки».\n"
-        L"2. Включите доступ к микрофону вообще и для GRAF в списке приложений.\n"
-        L"3. Вернитесь сюда и нажмите «Проверить еще раз».\n\n"
-        L"Если переключатель нельзя включить, возможно, доступ ограничил администратор компьютера."));
-    dialog.PrimaryButtonText(L"Открыть настройки");
-    dialog.SecondaryButtonText(L"Проверить еще раз");
-    dialog.CloseButtonText(L"Позже");
+    dialog.Title(box_value(winrt::hstring(AppStrings::Text(StringId::PermDialogTitle))));
+    dialog.Content(box_value(winrt::hstring(AppStrings::Text(StringId::PermDialogBody))));
+    dialog.PrimaryButtonText(winrt::hstring(AppStrings::Text(StringId::PermDialogOpenSettings)));
+    dialog.SecondaryButtonText(winrt::hstring(AppStrings::Text(StringId::PermDialogCheckAgain)));
+    dialog.CloseButtonText(winrt::hstring(AppStrings::Text(StringId::CommonLater)));
     return dialog;
 }
 

@@ -25,34 +25,38 @@
     };
   };
   const uploadFailureMessage = (code) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const limits = manualUploadLimits();
     return ({
-      empty_media_upload: "Файл пустой",
+      empty_media_upload: tr("upload.err_empty", "Файл пустой"),
       upload_part_bytes_exceeded: limits.bytesLabel
-        ? `Файл больше ${limits.bytesLabel}`
-        : "Файл слишком большой",
+        ? tr("upload.err_too_large_limit", "Файл больше {limit}", { limit: limits.bytesLabel })
+        : tr("upload.err_too_large", "Файл слишком большой"),
       recording_duration_exceeded: limits.durationLabel
-        ? `Запись длиннее ${limits.durationLabel}`
-        : "Запись слишком длинная",
-      unsafe_meeting_title: "Измените название"
-    })[code] || "Не удалось загрузить. Повторите попытку";
+        ? tr("upload.err_too_long_limit", "Запись длиннее {limit}", { limit: limits.durationLabel })
+        : tr("upload.err_too_long", "Запись слишком длинная"),
+      unsafe_meeting_title: tr("upload.err_unsafe_title", "Измените название")
+    })[code] || tr("upload.err_generic", "Не удалось загрузить. Повторите попытку");
   };
 
-  // Decimal units (base 1000) and Russian names, like the rest of the cabinet.
+  // Decimal units (base 1000) localized for RU / EN, matching the rest of the cabinet.
   const formatBytes = (value) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (!Number.isFinite(value) || value <= 0) return "";
+    const en = Boolean(globalThis.window?.GRAF_I18N?.isEnglish?.());
     const decimal = (amount, digits) => {
       const text = amount.toFixed(digits);
-      return (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text).replace(".", ",");
+      const trimmed = text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
+      return en ? trimmed : trimmed.replace(".", ",");
     };
-    if (value < 1000) return `${value} байт`;
-    if (value < 1000 * 1000) return `${Math.round(value / 1000)} КБ`;
-    if (value < 1000 * 1000 * 1000) return `${decimal(value / 1e6, value < 1e7 ? 1 : 0)} МБ`;
-    return `${decimal(value / 1e9, 2)} ГБ`;
+    if (value < 1000) return `${value} ${tr("upload.unit_bytes", "байт")}`;
+    if (value < 1000 * 1000) return `${Math.round(value / 1000)} ${tr("upload.unit_kb", "КБ")}`;
+    if (value < 1000 * 1000 * 1000) return `${decimal(value / 1e6, value < 1e7 ? 1 : 0)} ${tr("upload.unit_mb", "МБ")}`;
+    return `${decimal(value / 1e9, 2)} ${tr("upload.unit_gb", "ГБ")}`;
   };
   const formatUploadDuration = (seconds) => window.GRAFTime?.formatDuration
     ? window.GRAFTime.formatDuration(seconds)
-    : `${Math.floor(seconds / 60)} мин`;
+    : `${Math.floor(seconds / 60)} ${tr("time.minutes_short", "мин")}`;
 
   const readMediaDuration = (file) => new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -114,6 +118,7 @@
   };
 
   const initManualUpload = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const dialog = document.querySelector("[data-manual-upload-dialog]");
     if (!dialog || dialog.dataset.manualUploadReady === "true") return;
     dialog.dataset.manualUploadReady = "true";
@@ -164,10 +169,10 @@
 
     const resetFilePreview = () => {
       if (fileCard) fileCard.hidden = true;
-      if (fileName) fileName.textContent = "Файл не выбран";
+      if (fileName) fileName.textContent = tr("upload.no_file_selected", "Файл не выбран");
       if (fileMeta) fileMeta.textContent = "";
       if (fileDuration) fileDuration.textContent = "";
-      if (dropTitle) dropTitle.textContent = "Перетащите файл";
+      if (dropTitle) dropTitle.textContent = tr("upload.drop_file", "Перетащите файл");
       if (dropHint) dropHint.hidden = false;
       dropZone?.classList.remove("has-file");
     };
@@ -176,6 +181,9 @@
       selectedFile = null;
       if (fileInput) fileInput.value = "";
       if (titleInput) titleInput.value = "";
+      const languageInput = form?.querySelector("[data-manual-upload-language]")
+        || dialog.querySelector("[data-manual-upload-language]");
+      if (languageInput) languageInput.value = "";
       if (archiveInput) archiveInput.checked = true;
       if (durationInput) durationInput.value = "";
       if (localIdInput) localIdInput.value = "";
@@ -200,7 +208,7 @@
     const announceUploadActivity = (activity, message) => {
       const announcer = document.querySelector("[data-upload-activity-announcer]");
       if (!announcer || !message) return;
-      const title = activity.titleLabel?.textContent?.trim() || "Загрузка";
+      const title = activity.titleLabel?.textContent?.trim() || tr("upload.title_fallback", "Загрузка");
       announcer.textContent = `${title}: ${message}`;
     };
 
@@ -212,14 +220,15 @@
       }
       if (activity.recoverButton) {
         activity.recoverButton.hidden = state !== "failed" || activity.recoveryMode === null;
-        if (activity.recoveryMode === "auth") activity.recoverButton.textContent = "Обновить страницу";
-        if (activity.recoveryMode === "conflict") activity.recoverButton.textContent = "Выбрать другой файл";
+        if (activity.recoveryMode === "auth") activity.recoverButton.textContent = tr("common.refresh_page", "Обновить страницу");
+        if (activity.recoveryMode === "conflict") activity.recoverButton.textContent = tr("upload.choose_another_file", "Выбрать другой файл");
       }
       if (activity.resumeButton) activity.resumeButton.hidden = state !== "canceled";
       if (activity.detailLink) activity.detailLink.hidden = !activity.detailHref;
     };
 
     const setActivityProgress = (activity, value, determinate = true) => {
+      const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
       const percent = Math.max(0, Math.min(99, Number.isFinite(value) ? value : 0));
       activity.progressDeterminate = determinate;
       activity.progress?.classList.toggle("is-indeterminate", !determinate);
@@ -234,7 +243,7 @@
         const bucket = Math.floor(percent / 10) * 10;
         if (bucket >= 10 && bucket !== activity.announcedProgressBucket) {
           activity.announcedProgressBucket = bucket;
-          announceUploadActivity(activity, `Загружаем ${bucket}%`);
+          announceUploadActivity(activity, tr("upload.progress_bucket", "Загружаем {percent}%", { percent: bucket }));
         }
       } else {
         if (activity.progress) activity.progress.hidden = false;
@@ -278,6 +287,7 @@
       activity.title = "";
       activity.duration = 0;
       activity.localId = "";
+      activity.language = "";
     };
 
     const scrubUploadActivities = () => {
@@ -313,7 +323,7 @@
       }
     };
 
-    const createUploadActivity = ({ file, title, duration, localId, archiveAudio }) => {
+    const createUploadActivity = ({ file, title, duration, localId, archiveAudio, language = "" }) => {
       const host = ensureUploadHost();
       uploadCounter += 1;
       const row = document.createElement("article");
@@ -329,21 +339,33 @@
             <span data-upload-activity-status></span>
             <span class="upload-activity-percent" data-upload-activity-percent hidden></span>
           </span>
-          <span class="upload-activity-progress" role="progressbar" aria-label="Прогресс загрузки" aria-valuemin="0" aria-valuemax="100" hidden>
+          <span class="upload-activity-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden>
             <span data-upload-activity-progress-bar></span>
           </span>
         </div>
-        <div class="upload-activity-actions" aria-label="Управление загрузкой">
-          <button class="button quiet upload-activity-action" type="button" data-upload-activity-cancel>Отменить</button>
-          <button class="button quiet upload-activity-action" type="button" data-upload-activity-retry hidden>Повторить</button>
-          <button class="button quiet upload-activity-action" type="button" data-upload-activity-recover hidden>Восстановить</button>
-          <button class="button quiet upload-activity-action" type="button" data-upload-activity-resume hidden>Продолжить</button>
-          <a class="button quiet upload-activity-action" href="#" data-upload-activity-detail hidden>Открыть</a>
+        <div class="upload-activity-actions">
+          <button class="button quiet upload-activity-action" type="button" data-upload-activity-cancel></button>
+          <button class="button quiet upload-activity-action" type="button" data-upload-activity-retry hidden></button>
+          <button class="button quiet upload-activity-action" type="button" data-upload-activity-recover hidden></button>
+          <button class="button quiet upload-activity-action" type="button" data-upload-activity-resume hidden></button>
+          <a class="button quiet upload-activity-action" href="#" data-upload-activity-detail hidden></a>
         </div>
       `;
+      row.querySelector(".upload-activity-progress")?.setAttribute("aria-label", tr("upload.progress_aria", "Прогресс загрузки"));
+      row.querySelector(".upload-activity-actions")?.setAttribute("aria-label", tr("upload.controls_aria", "Управление загрузкой"));
+      const cancelBtn = row.querySelector("[data-upload-activity-cancel]");
+      const retryBtn = row.querySelector("[data-upload-activity-retry]");
+      const recoverBtn = row.querySelector("[data-upload-activity-recover]");
+      const resumeBtn = row.querySelector("[data-upload-activity-resume]");
+      const detailAnchor = row.querySelector("[data-upload-activity-detail]");
+      if (cancelBtn) cancelBtn.textContent = tr("upload.cancel", "Отменить");
+      if (retryBtn) retryBtn.textContent = tr("common.retry", "Повторить");
+      if (recoverBtn) recoverBtn.textContent = tr("upload.recover", "Восстановить");
+      if (resumeBtn) resumeBtn.textContent = tr("common.continue", "Продолжить");
+      if (detailAnchor) detailAnchor.textContent = tr("common.open", "Открыть");
       host.prepend(row);
 
-      const displayTitle = title || file.name || `Загрузка ${uploadCounter}`;
+      const displayTitle = title || file.name || tr("upload.numbered", "Загрузка {count}", { count: uploadCounter });
       const activity = {
         row,
         file,
@@ -351,6 +373,7 @@
         duration,
         localId,
         archiveAudio,
+        language,
         state: "queued",
         xhr: null,
         accepted: false,
@@ -364,15 +387,15 @@
         progress: row.querySelector(".upload-activity-progress"),
         progressBar: row.querySelector("[data-upload-activity-progress-bar]"),
         percentLabel: row.querySelector("[data-upload-activity-percent]"),
-        cancelButton: row.querySelector("[data-upload-activity-cancel]"),
-        retryButton: row.querySelector("[data-upload-activity-retry]"),
-        recoverButton: row.querySelector("[data-upload-activity-recover]"),
-        resumeButton: row.querySelector("[data-upload-activity-resume]"),
-        detailLink: row.querySelector("[data-upload-activity-detail]")
+        cancelButton: cancelBtn,
+        retryButton: retryBtn,
+        recoverButton: recoverBtn,
+        resumeButton: resumeBtn,
+        detailLink: detailAnchor
       };
       if (activity.titleLabel) activity.titleLabel.textContent = displayTitle;
       if (activity.meta) {
-        activity.meta.textContent = `${file.name || "Файл"} · ${formatBytes(file.size)} · ${formatUploadDuration(duration)}`;
+        activity.meta.textContent = `${file.name || tr("common.file", "Файл")} · ${formatBytes(file.size)} · ${formatUploadDuration(duration)}`;
       }
       activeUploadActivities.add(activity);
       row.addEventListener("click", (event) => {
@@ -409,13 +432,18 @@
       data.append("local_recording_id", activity.localId);
       data.append("archive_audio", activity.archiveAudio ? "true" : "false");
       if (activity.title) data.append("title", activity.title);
+      if (activity.language) data.append("language", activity.language);
 
       const xhr = new XMLHttpRequest();
       activity.xhr = xhr;
       activity.accepted = false;
       activity.recoveryMode = null;
       activity.announcedProgressBucket = null;
-      setActivityState(activity, "uploading", continued ? "Загрузка продолжена" : "Загрузка");
+      setActivityState(
+        activity,
+        "uploading",
+        continued ? tr("upload.status_resumed", "Загрузка продолжена") : tr("upload.status_uploading", "Загрузка"),
+      );
       setActivityProgress(activity, 0, true);
 
       xhr.upload.onprogress = (event) => {
@@ -425,7 +453,7 @@
         }
         const percent = Math.max(0, Math.min(99, Math.round((event.loaded / event.total) * 100)));
         setActivityProgress(activity, percent, true);
-        setActivityState(activity, "uploading", "Загрузка");
+        setActivityState(activity, "uploading", tr("upload.status_uploading", "Загрузка"));
       };
       xhr.onload = async () => {
         activity.xhr = null;
@@ -455,8 +483,8 @@
             activity,
             "accepted",
             workflowStarted
-              ? "Загружено · Обрабатываем"
-              : "Загружено · В очереди на обработку",
+              ? tr("upload.status_processing", "Загружено · Обрабатываем")
+              : tr("upload.status_queued", "Загружено · В очереди на обработку"),
             workflowStarted ? "success" : "warning"
           );
           clearUploadActivityPayload(activity);
@@ -481,12 +509,12 @@
       };
       xhr.onerror = () => {
         activity.xhr = null;
-        setActivityState(activity, "failed", "Нет связи с сервером. Проверьте интернет и повторите", "error");
+        setActivityState(activity, "failed", tr("upload.err_offline", "Нет связи с сервером. Проверьте интернет и повторите"), "error");
       };
       xhr.onabort = () => {
         activity.xhr = null;
         if (!activity.accepted) {
-          setActivityState(activity, "canceled", "Загрузка остановлена", "warning");
+          setActivityState(activity, "canceled", tr("upload.status_canceled", "Загрузка остановлена"), "warning");
         }
       };
       xhr.open("POST", dialog.dataset.uploadEndpoint || "/api/v1/cabinet/media-uploads");
@@ -515,10 +543,10 @@
 
       ensureLocalId();
       if (fileCard) fileCard.hidden = false;
-      if (fileName) fileName.textContent = selectedFile.name || "Файл без названия";
+      if (fileName) fileName.textContent = selectedFile.name || tr("upload.unnamed_file", "Файл без названия");
       if (fileMeta) fileMeta.textContent = formatBytes(selectedFile.size);
-      if (fileDuration) fileDuration.textContent = "Проверяем…";
-      if (dropTitle) dropTitle.textContent = "Файл выбран";
+      if (fileDuration) fileDuration.textContent = tr("upload.checking", "Проверяем…");
+      if (dropTitle) dropTitle.textContent = tr("upload.file_selected", "Файл выбран");
       if (dropHint) dropHint.hidden = true;
       dropZone?.classList.add("has-file");
       setValidation();
@@ -530,7 +558,7 @@
         syncReady();
       };
       if (!selectedFile.size) {
-        rejectFile("Файл пустой. Выберите другой аудио- или видеофайл.");
+        rejectFile(tr("upload.err_empty_detail", "Файл пустой. Выберите другой аудио- или видеофайл."));
         return;
       }
       if (!manualUploadFormatAccepted(selectedFile, fileInput?.accept || "")) {
@@ -538,15 +566,18 @@
           ? (selectedFile.name || "").split(".").pop().toUpperCase()
           : "";
         rejectFile(
-          `${extension ? `Формат ${extension} не поддерживается.` : "Этот формат не поддерживается."} `
-          + "Выберите WAV, MP3, M4A, MP4 или другой аудио- или видеофайл."
+          extension
+            ? tr("upload.err_format_ext", "Формат {ext} не поддерживается. Выберите WAV, MP3, M4A, MP4 или другой аудио- или видеофайл.", { ext: extension })
+            : tr("upload.err_format_generic", "Этот формат не поддерживается. Выберите WAV, MP3, M4A, MP4 или другой аудио- или видеофайл.")
         );
         return;
       }
       if (limits.bytes && selectedFile.size > limits.bytes) {
         rejectFile(
-          `Файл больше допустимого: ${formatBytes(selectedFile.size)}, максимум ${limits.bytesLabel}. `
-          + "Сожмите запись или разделите на части."
+          tr("upload.err_size_exceeded", "Файл больше допустимого: {size}, максимум {limit}. Сожмите запись или разделите на части.", {
+            size: formatBytes(selectedFile.size),
+            limit: limits.bytesLabel,
+          })
         );
         return;
       }
@@ -556,7 +587,10 @@
       if (activeFile !== selectedFile) return;
       if (duration && limits.duration && duration > limits.duration) {
         rejectFile(
-          `Запись длиннее допустимого: ${formatUploadDuration(duration)}, максимум ${limits.durationLabel}.`
+          tr("upload.err_duration_exceeded", "Запись длиннее допустимого: {duration}, максимум {limit}.", {
+            duration: formatUploadDuration(duration),
+            limit: limits.durationLabel,
+          })
         );
         return;
       }
@@ -565,9 +599,9 @@
         if (fileDuration) fileDuration.textContent = formatUploadDuration(duration);
         setValidation();
       } else {
-        if (fileDuration) fileDuration.textContent = "Длительность не прочитана";
+        if (fileDuration) fileDuration.textContent = tr("upload.duration_unreadable_short", "Длительность не прочитана");
         setValidation(
-          "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV.",
+          tr("upload.err_duration_unreadable", "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV."),
           "error"
         );
       }
@@ -579,7 +613,7 @@
     const openDialog = (trigger) => {
       lastTrigger = trigger;
       if (dialog.dataset.uploadAvailable !== "true" || !csrfToken) {
-        setValidation("Войдите снова, чтобы загрузить файл.", "error");
+        setValidation(tr("upload.err_sign_in", "Войдите снова, чтобы загрузить файл."), "error");
       }
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
@@ -605,7 +639,7 @@
           if (trigger instanceof HTMLButtonElement) trigger.disabled = true;
           trigger.setAttribute(
             "aria-label",
-            "Загрузить запись — недоступно. Войдите снова.",
+            tr("upload.unavailable_aria", "Загрузить запись — недоступно. Войдите снова."),
           );
         });
       }
@@ -670,7 +704,7 @@
           if (durationInput) durationInput.value = "";
           if (localIdInput) localIdInput.value = "";
           resetFilePreview();
-          setValidation("Можно загрузить только один файл.", "error");
+          setValidation(tr("upload.err_single_file_only", "Можно загрузить только один файл."), "error");
           syncReady();
           return;
         }
@@ -680,15 +714,15 @@
 
     submit?.addEventListener("click", () => {
       if (!selectedFile || !durationInput || !localIdInput || !csrfToken) {
-        if (!selectedFile) setValidation("Выберите один файл.", "error");
-        else if (!csrfToken) setValidation("Войдите снова, чтобы загрузить файл.", "error");
+        if (!selectedFile) setValidation(tr("upload.err_choose_one", "Выберите один файл."), "error");
+        else if (!csrfToken) setValidation(tr("upload.err_sign_in", "Войдите снова, чтобы загрузить файл."), "error");
         syncReady();
         return;
       }
       const duration = Number.parseInt(durationInput.value || "0", 10);
       if (!Number.isFinite(duration) || duration <= 0) {
         setValidation(
-          "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV.",
+          tr("upload.err_duration_unreadable", "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV."),
           "error"
         );
         syncReady();
@@ -696,12 +730,16 @@
       }
       ensureLocalId();
       const title = titleInput?.value?.trim();
+      const languageInput = form?.querySelector("[data-manual-upload-language]")
+        || dialog.querySelector("[data-manual-upload-language]");
+      const language = languageInput?.value?.trim() || "";
       const activity = createUploadActivity({
         file: selectedFile,
         title,
         duration,
         localId: localIdInput.value,
         archiveAudio: archiveInput?.checked !== false,
+        language,
       });
       startActivityUpload(activity);
       closeDialog();

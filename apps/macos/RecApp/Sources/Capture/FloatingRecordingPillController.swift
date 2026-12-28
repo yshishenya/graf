@@ -233,6 +233,12 @@ public final class FloatingRecordingPillController: NSObject {
         }
     }
 
+    public func refreshLocale() {
+        if panel?.isVisible == true {
+            pillView?.update(snapshot: currentSnapshot, elapsedText: elapsedText(for: currentSnapshot))
+        }
+    }
+
     public func resetPosition() {
         preferences.saveFloatingPillOrigin(nil)
         guard let panel, let screen = targetScreen(for: nil) else { return }
@@ -470,13 +476,13 @@ public final class FloatingRecordingPillController: NSObject {
         let titleText: String
         switch currentSnapshot.session?.state {
         case .paused:
-            titleText = "Микрофон выключен · \(elapsed)"
+            titleText = GrafL10n.format("pill.menu.paused", ["elapsed": elapsed])
         case .degraded:
-            titleText = "Запись с ограничением · \(elapsed)"
+            titleText = GrafL10n.format("pill.menu.degraded", ["elapsed": elapsed])
         case .starting:
-            titleText = "Начинаем запись…"
+            titleText = GrafL10n.tr("pill.menu.starting")
         default:
-            titleText = "Идет запись · \(elapsed)"
+            titleText = GrafL10n.format("pill.menu.recording", ["elapsed": elapsed])
         }
         let header = menu.addItem(withTitle: titleText, action: nil, keyEquivalent: "")
         header.isEnabled = false
@@ -484,15 +490,15 @@ public final class FloatingRecordingPillController: NSObject {
             let scopeText: String
             switch currentSnapshot.microphoneMuteScope {
             case .systemAndRecording:
-                scopeText = "Не слышно во встрече и в записи"
+                scopeText = GrafL10n.tr("pill.scope.systemAndRecording")
             case .recordingOnly:
-                scopeText = "Выключен только в записи GRAF"
+                scopeText = GrafL10n.tr("pill.scope.recordingOnly")
             case .externalSystem:
-                scopeText = "Выключен на устройстве или в системе"
+                scopeText = GrafL10n.tr("pill.scope.externalSystem")
             case .externalUnmuteConflict:
-                scopeText = "Включён вне GRAF · в записи пауза"
+                scopeText = GrafL10n.tr("pill.scope.externalUnmuteConflict")
             case .none:
-                scopeText = "Системный звук записывается"
+                scopeText = GrafL10n.tr("pill.scope.none")
             }
             let scopeItem = menu.addItem(withTitle: scopeText, action: nil, keyEquivalent: "")
             scopeItem.isEnabled = false
@@ -512,12 +518,12 @@ public final class FloatingRecordingPillController: NSObject {
         stopItem.isEnabled = !currentSnapshot.stopping && currentSnapshot.session?.stopActionAvailable == true
 
         menu.addItem(.separator())
-        let openItem = menu.addItem(withTitle: "Открыть GRAF", action: #selector(contextOpen), keyEquivalent: "")
+        let openItem = menu.addItem(withTitle: GrafL10n.tr("tray.openGraf"), action: #selector(contextOpen), keyEquivalent: "")
         openItem.target = self
-        let resetItem = menu.addItem(withTitle: "Сбросить положение", action: #selector(contextReset), keyEquivalent: "")
+        let resetItem = menu.addItem(withTitle: GrafL10n.tr("pill.menu.resetPosition"), action: #selector(contextReset), keyEquivalent: "")
         resetItem.target = self
         if canHideForSession {
-            let hideItem = menu.addItem(withTitle: "Скрыть до следующей записи", action: #selector(contextHide), keyEquivalent: "")
+            let hideItem = menu.addItem(withTitle: GrafL10n.tr("pill.menu.hideUntilNext"), action: #selector(contextHide), keyEquivalent: "")
             hideItem.target = self
         }
         return menu
@@ -702,11 +708,15 @@ private final class FloatingPillContentView: NSView {
         }
         logoView.tintColor = dotColor
         let statusDescription = isPaused
-            ? "GRAF · запись, микрофон выключен · \(elapsedText)"
-            : (isDegraded ? "GRAF · запись с ограничением · \(elapsedText)" : (isStarting ? "GRAF · запуск записи…" : "GRAF · идет запись · \(elapsedText)"))
+            ? GrafL10n.format("pill.status.paused", ["elapsed": elapsedText])
+            : (isDegraded
+                ? GrafL10n.format("pill.status.degraded", ["elapsed": elapsedText])
+                : (isStarting
+                    ? GrafL10n.tr("pill.status.starting")
+                    : GrafL10n.format("pill.status.recording", ["elapsed": elapsedText])))
         logoView.toolTip = statusDescription
         logoView.setAccessibilityLabel(statusDescription)
-        self.toolTip = "\(statusDescription). Правая кнопка — меню."
+        self.toolTip = GrafL10n.format("pill.tooltipWithMenuHint", ["status": statusDescription])
 
         let shouldPulse = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && (state == .active || isPaused || isDegraded)
         if shouldPulse && !pulseInstalled {
@@ -738,10 +748,10 @@ private final class FloatingPillContentView: NSView {
                 borderColor: isConflict ? .white : nil
             )
             let micTooltip = isConflict
-                ? "Включён вне GRAF · нажмите для записи\(hotkeyHint)"
+                ? GrafL10n.format("pill.micTooltip.conflict", ["hotkey": hotkeyHint])
                 : isPartial
-                    ? "Выключен только в записи\(hotkeyHint)"
-                    : "Включить микрофон\(hotkeyHint)"
+                    ? GrafL10n.format("pill.micTooltip.partial", ["hotkey": hotkeyHint])
+                    : GrafL10n.format("pill.micTooltip.unmute", ["hotkey": hotkeyHint])
             micButton.toolTip = micTooltip
             micButton.setAccessibilityLabel(SystemAudioStatusLabels.resumeButtonTitle)
             micButton.setAccessibilityHelp(micTooltip)
@@ -752,8 +762,8 @@ private final class FloatingPillContentView: NSView {
                 iconColor: NSColor(srgbRed: 0.941, green: 0.655, blue: 0.259, alpha: 1),
                 borderColor: nil
             )
-            micButton.toolTip = "Микрофон недоступен. Продолжается запись системного звука."
-            micButton.setAccessibilityLabel("Микрофон недоступен")
+            micButton.toolTip = GrafL10n.tr("pill.micTooltip.degraded")
+            micButton.setAccessibilityLabel(GrafL10n.tr("pill.micA11y.unavailable"))
         } else {
             micButton.configure(
                 symbolName: "mic.fill",
@@ -761,7 +771,7 @@ private final class FloatingPillContentView: NSView {
                 iconColor: isDark ? .white : NSColor(srgbRed: 0.110, green: 0.122, blue: 0.125, alpha: 1),
                 borderColor: nil
             )
-            let micTooltip = "Выключить микрофон везде\(hotkeyHint)"
+            let micTooltip = GrafL10n.format("pill.micTooltip.muteEverywhere", ["hotkey": hotkeyHint])
             micButton.toolTip = micTooltip
             micButton.setAccessibilityLabel(SystemAudioStatusLabels.pauseButtonTitle)
             micButton.setAccessibilityHelp(micTooltip)

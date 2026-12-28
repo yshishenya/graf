@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import TwoBrainRecShared
 import WebKit
 
 public extension Notification.Name {
@@ -117,7 +118,7 @@ public final class DesktopBrowserAuthController {
     public func submitManualCode(_ rawCode: String) {
         let digits = rawCode.filter(\.isNumber)
         guard digits.count == 6 else {
-            postFailure("Введите 6 цифр кода из браузера.")
+            postFailure(GrafL10n.tr("browserAuth.invalidManualCode"))
             return
         }
         Task { @MainActor in
@@ -129,7 +130,7 @@ public final class DesktopBrowserAuthController {
         guard !isExchanging else { return }
         guard let attempt = pending, Date().timeIntervalSince(attempt.createdAt) < attemptTTLSeconds else {
             pending = nil
-            postFailure("Время ожидания входа истекло. Нажмите способ входа ещё раз.")
+            postFailure(GrafL10n.tr("browserAuth.expired"))
             return
         }
         isExchanging = true
@@ -152,7 +153,7 @@ public final class DesktopBrowserAuthController {
                   json["ok"] as? Bool == true,
                   let sessionToken = json["session_token"] as? String,
                   let cookieName = json["cookie_name"] as? String else {
-                postFailure("Код не подошёл или истёк. Запросите вход в браузере ещё раз.")
+                postFailure(GrafL10n.tr("browserAuth.codeRejected"))
                 return
             }
             let cookieSecure = (json["cookie_secure"] as? Bool) ?? (attempt.baseURL.scheme?.lowercased() == "https")
@@ -172,7 +173,7 @@ public final class DesktopBrowserAuthController {
                 props[.secure] = "TRUE"
             }
             guard let cookie = HTTPCookie(properties: props) else {
-                postFailure("Не удалось сохранить сессию входа.")
+                postFailure(GrafL10n.tr("browserAuth.sessionSaveFailed"))
                 return
             }
             pending = nil
@@ -186,7 +187,7 @@ public final class DesktopBrowserAuthController {
                 userInfo: ["nextPath": nextPath]
             )
         } catch {
-            postFailure("Не удалось связаться с сервером GRAF. Проверьте подключение и попробуйте снова.")
+            postFailure(GrafL10n.tr("browserAuth.networkFailed"))
         }
     }
 

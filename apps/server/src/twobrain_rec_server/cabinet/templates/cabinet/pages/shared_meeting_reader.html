@@ -1,45 +1,45 @@
 {% import "cabinet/components/icons.html" as icons %}
 <div class="public-reader" data-public-sharing data-media-version="{{ meeting.media_version|default('') }}" data-authenticated="{{ 'true' if authenticated else 'false' }}" data-source-changed="{{ 'true' if source_changed else 'false' }}">
-  <a class="skip-link" href="#cabinet-main">К содержимому</a>
+  <a class="skip-link" href="#cabinet-main">{{ _("К содержимому", "Skip to content") }}</a>
   <header class="public-reader__header">
-    <a href="{{ '/desktop/meetings' if embedded else '/' }}" class="public-reader__brand" aria-label="GRAF — главная"><img src="{{ cabinet_static_url }}/graf-icon.png" width="32" height="32" alt=""><strong>GRAF</strong><span>Запись, расшифровка и итоги встреч</span></a>
-    <nav aria-label="Начать пользоваться GRAF">{% if authenticated %}<a class="button primary" href="{{ '/desktop/meetings' if embedded else '/meetings' }}">Мои встречи</a>{% else %}<a data-public-auth="sign-in" href="{{ continue_url }}&amp;action=sign-in">Войти</a><a class="button primary" data-public-auth="sign-up" href="{{ continue_url }}&amp;action=sign-up">Попробовать GRAF</a>{% endif %}</nav>
+    <a href="{{ '/desktop/meetings' if embedded else '/' }}" class="public-reader__brand" aria-label="{{ _('GRAF — главная', 'GRAF — home') }}"><img src="{{ cabinet_static_url }}/graf-icon.png" width="32" height="32" alt=""><strong>GRAF</strong><span>{{ _("Запись, расшифровка и итоги встреч", "Meeting recording, transcripts, and AI Notes") }}</span></a>
+    <nav aria-label="{{ _('Начать пользоваться GRAF', 'Get started with GRAF') }}">{% if not authenticated %}<form class="public-locale-switch" method="post" action="/locale" style="display:inline"><button class="mini-link" type="submit" name="locale" value="{{ 'ru-RU' if current_lang() == 'en' else 'en-US' }}">{{ 'Русский' if current_lang() == 'en' else 'English' }}</button></form>{% endif %}{% if authenticated %}<a class="button primary" href="{{ '/desktop/meetings' if embedded else '/meetings' }}">{{ _("Мои встречи", "My meetings") }}</a>{% else %}<a data-public-auth="sign-in" href="{{ continue_url }}&amp;action=sign-in">{{ _("Войти", "Sign in") }}</a><a class="button primary" data-public-auth="sign-up" href="{{ continue_url }}&amp;action=sign-up">{{ _("Попробовать GRAF", "Try GRAF") }}</a>{% endif %}</nav>
   </header>
   <p class="sr-only" id="playback-live-status" role="status" aria-live="polite"></p>
   <main id="cabinet-main" class="public-reader__main" tabindex="-1">
-    <p class="eyebrow">С вами поделились встречей</p>
+    <p class="eyebrow">{{ _("С вами поделились встречей", "A meeting was shared with you") }}</p>
     <h1>{{ meeting.meeting_label }}</h1>
-    <p class="muted">{% if meeting.time_is_upload|default(false) %}Загружено {% endif %}{{ user_time_element(meeting.occurred_at, show_zone=True) }} · {{ meeting_duration }}</p>
+    <p class="muted">{% if meeting.time_is_upload|default(false) %}{{ _("Загружено ", "Uploaded ") }}{% endif %}{{ user_time_element(meeting.occurred_at, show_zone=True) }} · {{ meeting_duration }}</p>
     <div class="public-reader__toolbar">
-      <div class="public-reader__tabs" aria-label="Материалы встречи">
-        <a href="#outcomes" data-public-tab="outcomes">Итоги</a>
-        {% if full_meeting %}<a href="#recording" data-public-tab="recording">Расшифровка</a>{% endif %}
+      <div class="public-reader__tabs" aria-label="{{ _('Материалы встречи', 'Meeting materials') }}">
+        <a href="#outcomes" data-public-tab="outcomes">{{ _("Итоги", "AI Notes") }}</a>
+        {% if full_meeting %}<a href="#recording" data-public-tab="recording">{{ _("Расшифровка", "Transcript") }}</a>{% endif %}
       </div>
-      <button type="button" class="button quiet" data-public-copy hidden>Копировать</button>
-      <details class="public-reader__more"><summary aria-label="Действия со встречей">Еще</summary><div><button type="button" data-public-copy-link>Скопировать ссылку</button><a href="{{ native_url }}" data-public-native{% if embedded %} hidden{% endif %}>Открыть в GRAF</a>{% if not embedded %}<a href="/download">Установить GRAF</a>{% endif %}</div></details>
+      <button type="button" class="button quiet" data-public-copy hidden>{{ _("Копировать", "Copy") }}</button>
+      <details class="public-reader__more"><summary aria-label="{{ _('Действия со встречей', 'Meeting actions') }}">{{ _("Еще", "More") }}</summary><div><button type="button" data-public-copy-link>{{ _("Скопировать ссылку", "Copy link") }}</button><a href="{{ native_url }}" data-public-native{% if embedded %} hidden{% endif %}>{{ _("Открыть в GRAF", "Open in GRAF") }}</a>{% if not embedded %}<a href="/download">{{ _("Установить GRAF", "Install GRAF") }}</a>{% endif %}</div></details>
     </div>
     <aside class="public-reader__app-help" data-public-app-help hidden aria-labelledby="public-app-help-title">
-      <h2 id="public-app-help-title" tabindex="-1">GRAF не открылся?</h2>
-      <p>Разрешите открытие в браузере. Если GRAF не установлен, скачайте его или продолжите просмотр здесь.</p>
+      <h2 id="public-app-help-title" tabindex="-1">{{ _("GRAF не открылся?", "GRAF didn't open?") }}</h2>
+      <p>{{ _("Разрешите открытие в браузере. Если GRAF не установлен, скачайте его или продолжите просмотр здесь.", "Allow your browser to open the app. If GRAF is not installed, download it or continue viewing here.") }}</p>
       <div class="public-reader__help-actions">
-        <button type="button" class="button quiet" data-public-app-dismiss>Продолжить в браузере</button>
-        <a class="button quiet" href="/download">Установить GRAF</a>
+        <button type="button" class="button quiet" data-public-app-dismiss>{{ _("Продолжить в браузере", "Continue in browser") }}</button>
+        <a class="button quiet" href="/download">{{ _("Установить GRAF", "Install GRAF") }}</a>
       </div>
     </aside>
     <p role="status" aria-live="polite" data-public-status></p>
-    {% if source_changed %}<aside class="public-reader__notice" role="status">Запись обновилась. Старая позиция не применена. <button type="button" data-public-refresh>Слушать новую запись с начала</button></aside>{% endif %}
-    <section id="outcomes" data-public-panel="outcomes" aria-label="Итоги встречи">
-      {% if meeting.summary_source_stale|default(false) %}<p class="muted" role="status">По предыдущей версии расшифровки</p>{% endif %}
+    {% if source_changed %}<aside class="public-reader__notice" role="status">{{ _("Запись обновилась. Старая позиция не применена.", "The recording has been updated. Your previous playback position was not applied.") }} <button type="button" data-public-refresh>{{ _("Слушать новую запись с начала", "Play updated recording from start") }}</button></aside>{% endif %}
+    <section id="outcomes" data-public-panel="outcomes" aria-label="{{ _('Итоги встречи', 'Meeting AI Notes') }}">
+      {% if meeting.summary_source_stale|default(false) %}<p class="muted" role="status">{{ _("По предыдущей версии расшифровки", "Based on a previous transcript version") }}</p>{% endif %}
       {% if protocol_html %}{{ protocol_html | safe }}{% elif summary_sections %}
         {% for section in summary_sections %}<article><h2>{{ section.label }}</h2>{% for item in section['items'] %}<p>{{ item.text }}{% for source in item.sources|default([]) %} <a href="#recording?position_ms={{ source.start_ms }}" data-public-seek="{{ source.start_ms }}">{{ source.time }}</a>{% endfor %}</p>{% endfor %}</article>{% endfor %}
-      {% else %}<div class="public-reader__empty"><h2>Итоги пока не подготовлены</h2><p>Расшифровка и запись доступны на соседней вкладке, если владелец уже подготовил их.</p></div>{% endif %}
+      {% else %}<div class="public-reader__empty"><h2>{{ _("Итоги пока не подготовлены", "AI Notes are not ready yet") }}</h2><p>{{ _("Расшифровка и запись доступны на соседней вкладке, если владелец уже подготовил их.", "The transcript and recording are available on the next tab if the owner has made them available.") }}</p></div>{% endif %}
     </section>
-    {% if full_meeting %}<section id="recording" data-public-panel="recording" aria-label="Расшифровка встречи">
-      <label class="public-reader__search" data-public-search-label hidden>Найти в расшифровке<input type="search" placeholder="Поиск по словам" data-public-search><span role="status" data-public-search-count></span></label>
-      <div class="transcript" data-public-transcript>{% if transcript_html %}{{ transcript_html }}{% else %}<div class="public-reader__empty"><h2>Расшифровка пока недоступна</h2><p>Владелец встречи сможет поделиться ей после обработки.</p></div>{% endif %}</div>
+    {% if full_meeting %}<section id="recording" data-public-panel="recording" aria-label="{{ _('Расшифровка встречи', 'Meeting transcript') }}">
+      <label class="public-reader__search" data-public-search-label hidden>{{ _("Найти в расшифровке", "Search transcript") }}<input type="search" placeholder="{{ _('Поиск по словам', 'Search words') }}" data-public-search><span role="status" data-public-search-count></span></label>
+      <div class="transcript" data-public-transcript>{% if transcript_html %}{{ transcript_html }}{% else %}<div class="public-reader__empty"><h2>{{ _("Расшифровка пока недоступна", "Transcript is not available yet") }}</h2><p>{{ _("Владелец встречи сможет поделиться ей после обработки.", "The meeting owner can share it once processing finishes.") }}</p></div>{% endif %}</div>
     </section>
-    {% endif %}<aside class="public-reader__cta"><strong>Следующая встреча — с GRAF</strong><p>Сохраняйте запись, находите нужные слова и делитесь решениями с коллегами.</p><a class="button primary" href="{{ '/desktop/meetings' if embedded else '/meetings' if authenticated else '/sign-up?next=%2Fmeetings' }}">Начать со своей встречи</a></aside>
+    {% endif %}<aside class="public-reader__cta"><strong>{{ _("Следующая встреча — с GRAF", "Record your next meeting with GRAF") }}</strong><p>{{ _("Сохраняйте запись, находите нужные слова и делитесь решениями с коллегами.", "Keep recordings, find exact moments, and share decisions with your team.") }}</p><a class="button primary" href="{{ '/desktop/meetings' if embedded else '/meetings' if authenticated else '/sign-up?next=%2Fmeetings' }}">{{ _("Начать со своей встречи", "Record your own meeting") }}</a></aside>
   </main>
-  {% if playback_html %}<footer class="public-reader__player" aria-label="Запись встречи">{{ playback_html }}</footer>{% elif full_meeting %}<p class="public-reader__audio-empty muted">Аудиозапись пока недоступна.</p>{% endif %}
-  <dialog class="public-reader__welcome" data-public-welcome aria-labelledby="public-welcome-title"><button type="button" class="icon-button" data-public-welcome-close aria-label="Закрыть приглашение">{{ icons.icon("x") }}</button><img src="{{ cabinet_static_url }}/graf-icon.png" width="48" height="48" alt=""><p class="eyebrow">GRAF</p><h2 id="public-welcome-title">С вами поделились встречей</h2><p>{% if full_meeting %}Прочитайте итоги, найдите нужный момент в расшифровке и послушайте запись.{% else %}Прочитайте решения и задачи. В GRAF вы сможете сохранять итоги и своих встреч.{% endif %}</p><a class="button primary" data-public-auth="sign-up" href="{{ continue_url }}&amp;action=sign-up">Начать пользоваться GRAF</a><button type="button" class="button quiet" data-public-welcome-close>Посмотреть встречу</button></dialog>
+  {% if playback_html %}<footer class="public-reader__player" aria-label="{{ _('Запись встречи', 'Meeting recording') }}">{{ playback_html }}</footer>{% elif full_meeting %}<p class="public-reader__audio-empty muted">{{ _("Аудиозапись пока недоступна.", "Audio recording is not available yet.") }}</p>{% endif %}
+  <dialog class="public-reader__welcome" data-public-welcome aria-labelledby="public-welcome-title"><button type="button" class="icon-button" data-public-welcome-close aria-label="{{ _('Закрыть приглашение', 'Close invitation') }}">{{ icons.icon("x") }}</button><img src="{{ cabinet_static_url }}/graf-icon.png" width="48" height="48" alt=""><p class="eyebrow">GRAF</p><h2 id="public-welcome-title">{{ _("С вами поделились встречей", "A meeting was shared with you") }}</h2><p>{% if full_meeting %}{{ _("Прочитайте итоги, найдите нужный момент в расшифровке и послушайте запись.", "Read the AI Notes, find key moments in the transcript, and listen to the recording.") }}{% else %}{{ _("Прочитайте решения и задачи. В GRAF вы сможете сохранять итоги и своих встреч.", "Review decisions and action items. With GRAF, you can save AI Notes for your own meetings too.") }}{% endif %}</p><a class="button primary" data-public-auth="sign-up" href="{{ continue_url }}&amp;action=sign-up">{{ _("Начать пользоваться GRAF", "Get started with GRAF") }}</a><button type="button" class="button quiet" data-public-welcome-close>{{ _("Посмотреть встречу", "View meeting") }}</button></dialog>
 </div>

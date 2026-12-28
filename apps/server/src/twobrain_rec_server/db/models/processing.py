@@ -102,6 +102,7 @@ class ProcessingWorkflow(Base):
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), nullable=False)
     workflow_id: Mapped[str] = mapped_column(String(240), nullable=False)
     purpose: Mapped[str] = mapped_column(String(64), nullable=False, default="transcription")
+    requested_language: Mapped[str | None] = mapped_column(String(64))
     # ``archive_audio=False`` is the persisted no-archive admission.  The
     # transient timestamps live on the workflow row so maintenance can purge
     # deterministically after worker crashes without a second entity.
@@ -189,6 +190,7 @@ class MediaScribeJob(Base):
     summarize: Mapped[bool] = mapped_column(Boolean, default=False)
     speaker_count_mode: Mapped[str | None] = mapped_column(String(32))
     num_speakers: Mapped[int | None] = mapped_column(Integer)
+    requested_language: Mapped[str | None] = mapped_column(String(64))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -250,6 +252,7 @@ class ProcessingResult(Base):
     diarization_status: Mapped[str] = mapped_column(String(64), default="unavailable")
     summary_status: Mapped[str] = mapped_column(String(64), default="not_requested")
     language: Mapped[str | None] = mapped_column(String(32))
+    detected_languages_json: Mapped[dict | None] = mapped_column(JSON)
     segment_count: Mapped[int] = mapped_column(Integer, default=0)
     diarization_segment_count: Mapped[int] = mapped_column(Integer, default=0)
     failure_reason: Mapped[str | None] = mapped_column(String(240))

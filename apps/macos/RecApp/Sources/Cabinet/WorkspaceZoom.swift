@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import TwoBrainRecShared
 
 public enum WorkspaceZoomCommand: String, CaseIterable, Equatable, Sendable {
     case increase
@@ -52,11 +53,13 @@ public struct WorkspaceZoomMenuItem: Equatable, Sendable {
 }
 
 public enum WorkspaceZoomMenu {
-    public static let items: [WorkspaceZoomMenuItem] = [
-        WorkspaceZoomMenuItem(command: .increase, title: "Увеличить масштаб кабинета", keyEquivalent: "="),
-        WorkspaceZoomMenuItem(command: .decrease, title: "Уменьшить масштаб кабинета", keyEquivalent: "-"),
-        WorkspaceZoomMenuItem(command: .reset, title: "Сбросить масштаб кабинета", keyEquivalent: "0")
-    ]
+    public static var items: [WorkspaceZoomMenuItem] {
+        [
+            WorkspaceZoomMenuItem(command: .increase, title: GrafL10n.tr("menu.zoom.increase"), keyEquivalent: "="),
+            WorkspaceZoomMenuItem(command: .decrease, title: GrafL10n.tr("menu.zoom.decrease"), keyEquivalent: "-"),
+            WorkspaceZoomMenuItem(command: .reset, title: GrafL10n.tr("menu.zoom.reset"), keyEquivalent: "0")
+        ]
+    }
 }
 
 public final class WorkspaceZoomStore: ObservableObject {

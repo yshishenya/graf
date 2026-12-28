@@ -39,7 +39,9 @@
     <ClCompile Include="NativeCalendarDialogTests.cpp" />
     <ClCompile Include="..\..\RecApp\Shell\CalendarJoinOperation.cpp" />
     <ClCompile Include="..\..\RecApp\Upload\DesktopApiClient.cpp" />
+    <ClCompile Include="..\..\RecApp\Storage\AtomicFileStore.cpp" />
     <ClCompile Include="..\..\RecApp\Storage\Sha256.cpp" />
+    <ClCompile Include="..\..\RecApp\Support\AppStrings.cpp" />
     <PackageReference Include="Microsoft.WindowsAppSDK" />
     <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="Microsoft.Windows.CppWinRT" />

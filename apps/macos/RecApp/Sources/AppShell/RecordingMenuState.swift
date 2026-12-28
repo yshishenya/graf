@@ -5,10 +5,10 @@ import TwoBrainRecShared
 /// Правила повторяют каноническую матрицу F294: остановка доступна, пока запись
 /// идёт или начинается, и недоступна при сохранении и без записи.
 struct RecordingMenuState: Equatable {
-    static let startTitle = SystemAudioStatusLabels.recordButtonTitle
-    static let stopTitle = SystemAudioStatusLabels.stopButtonTitle
-    static let muteTitle = SystemAudioStatusLabels.pauseButtonTitle
-    static let unmuteTitle = SystemAudioStatusLabels.resumeButtonTitle
+    static var startTitle: String { SystemAudioStatusLabels.recordButtonTitle }
+    static var stopTitle: String { SystemAudioStatusLabels.stopButtonTitle }
+    static var muteTitle: String { SystemAudioStatusLabels.pauseButtonTitle }
+    static var unmuteTitle: String { SystemAudioStatusLabels.resumeButtonTitle }
 
     var canStart: Bool
     var canStop: Bool

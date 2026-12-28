@@ -1,6 +1,7 @@
 import Foundation
 import WebKit
 import XCTest
+import TwoBrainRecShared
 @testable import TwoBrainRecAppCore
 
 @MainActor
@@ -177,8 +178,13 @@ final class EmbeddedCabinetNotificationSettingsBridgeTests: XCTestCase {
         for field in ["reminders", "offsetMinutes", "showTitles", "showShortRecordings", "showSummaryReady", "sound", "quiet"] {
             XCTAssertTrue(fallback.contains(".\(field)"), "Native fallback must expose \(field)")
         }
-        for label in ["Тихий режим", "Проверить уведомление", "Когда напоминать"] {
-            XCTAssertTrue(fallback.contains(label), "Native fallback must retain \(label)")
+        for (key, label) in [
+            ("notif.settings.quietMode", "Тихий режим"),
+            ("notif.settings.testButton", "Проверить уведомление"),
+            ("notif.settings.whenToRemind", "Когда напоминать"),
+        ] {
+            XCTAssertTrue(fallback.contains(key), "Native fallback must retain key \(key)")
+            XCTAssertEqual(GrafL10n.tr(key), label, "Native fallback must retain \(label)")
         }
         for api in ["saveDraft", "testNotification", "canEdit"] {
             XCTAssertTrue(fallback.contains(api), "Native fallback must use \(api)")

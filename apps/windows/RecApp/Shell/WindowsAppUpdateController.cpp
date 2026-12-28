@@ -1,5 +1,7 @@
 #include "WindowsAppUpdateController.h"
 
+#include "../Support/AppStrings.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -368,38 +370,38 @@ void WindowsAppUpdateController::close() noexcept {
 
 std::wstring appUpdateDetail(AppUpdateResult result, bool operationPending) {
     if (result.state == AppUpdateState::idle && operationPending)
-        return L"Завершаем предыдущую проверку… После этого можно будет проверить обновления снова.";
+        return std::wstring(AppStrings::Text(StringId::UpdateDetailFinishingPrevious));
     if (result.state == AppUpdateState::error && result.reason == AppUpdateReason::none && operationPending)
-        return L"Не удалось получить состояние проверки. Ожидаем завершения запроса Windows; затем можно будет повторить.";
+        return std::wstring(AppStrings::Text(StringId::UpdateDetailWaitingWindows));
     switch (result.reason) {
-    case AppUpdateReason::noPackage: return L"Проверка работает только в установленном приложении GRAF. Запустите установленную версию и повторите проверку.";
-    case AppUpdateReason::noAssociation: return L"Эта сборка не проверяет обновления автоматически. Обновите GRAF обычным способом установки.";
-    case AppUpdateReason::invalidSource: return L"Источник обновлений не прошел проверку безопасности. Обновите GRAF вручную из проверенного источника.";
-    case AppUpdateReason::unsupported: return L"Windows не позволяет проверить обновления на этом компьютере. Обновите GRAF вручную.";
-    case AppUpdateReason::timeout: return L"Проверка или подготовка обновления не завершилась вовремя. Повторите попытку.";
-    case AppUpdateReason::noApprovedRelease: return L"Установить обновление из приложения пока нельзя. Обновите GRAF вручную.";
-    case AppUpdateReason::captureActive: return L"Обновление не начато: сначала остановите запись и дождитесь ее сохранения.";
-    case AppUpdateReason::custodyUnhealthy: return L"Обновление не начато: сначала устраните ошибку локального хранилища.";
-    case AppUpdateReason::notReady: return L"Условия установки изменились или приложение еще не готово. Обновление не начато.";
-    case AppUpdateReason::restartFailed: return L"Не удалось подготовить перезапуск приложения. Обновление не начато.";
-    case AppUpdateReason::storeManaged: return L"Обновления GRAF приходят автоматически через Microsoft Store. Вы можете открыть страницу приложения в Microsoft Store, чтобы проверить новую версию.";
+    case AppUpdateReason::noPackage: return std::wstring(AppStrings::Text(StringId::UpdateDetailNoPackage));
+    case AppUpdateReason::noAssociation: return std::wstring(AppStrings::Text(StringId::UpdateDetailNoAssociation));
+    case AppUpdateReason::invalidSource: return std::wstring(AppStrings::Text(StringId::UpdateDetailInvalidSource));
+    case AppUpdateReason::unsupported: return std::wstring(AppStrings::Text(StringId::UpdateDetailUnsupported));
+    case AppUpdateReason::timeout: return std::wstring(AppStrings::Text(StringId::UpdateDetailTimeout));
+    case AppUpdateReason::noApprovedRelease: return std::wstring(AppStrings::Text(StringId::UpdateDetailNoApprovedRelease));
+    case AppUpdateReason::captureActive: return std::wstring(AppStrings::Text(StringId::UpdateDetailCaptureActive));
+    case AppUpdateReason::custodyUnhealthy: return std::wstring(AppStrings::Text(StringId::UpdateDetailCustodyUnhealthy));
+    case AppUpdateReason::notReady: return std::wstring(AppStrings::Text(StringId::UpdateDetailNotReady));
+    case AppUpdateReason::restartFailed: return std::wstring(AppStrings::Text(StringId::UpdateDetailRestartFailed));
+    case AppUpdateReason::storeManaged: return std::wstring(AppStrings::Text(StringId::UpdateDetailStoreManaged));
     case AppUpdateReason::none: break;
     }
     switch (result.state) {
-    case AppUpdateState::idle: return L"Проверьте, есть ли обновление GRAF.";
-    case AppUpdateState::checking: return L"Проверяем обновления через Windows… Запись продолжает работать.";
-    case AppUpdateState::current: return L"Обновлений нет: у вас последняя версия GRAF.";
-    case AppUpdateState::available: return L"Доступна новая версия GRAF. Запись не прерывается. Если в окне нет кнопки «Установить обновление», установите новую версию так же, как вы ставили GRAF.";
-    case AppUpdateState::required: return L"Вышло обязательное обновление GRAF. Запись не прерывается. Если в окне нет кнопки «Установить обновление», установите новую версию так же, как вы ставили GRAF.";
-    case AppUpdateState::unknown: return L"Windows не смогла определить наличие обновлений. Повторите проверку позже.";
-    case AppUpdateState::unavailable: return L"Проверка обновлений сейчас недоступна. Повторите ее позже.";
-    case AppUpdateState::error: return L"Не удалось выполнить операцию обновления. Проверьте подключение к интернету и повторите попытку.";
-    case AppUpdateState::preparing: return L"Готовимся к обновлению: завершаем операции с файлами. Новая запись временно недоступна. Подготовку можно отменить.";
-    case AppUpdateState::installing: return L"Windows выполняет обновление или завершает его отмену. Новая запись недоступна до завершения операции. Перезапуск приложения не гарантирован.";
-    case AppUpdateState::installed: return L"Windows завершила операцию обновления. Если приложение не перезапустилось, откройте его снова.";
-    case AppUpdateState::cancelled: return L"Операция обновления отменена. Можно проверить обновления снова.";
+    case AppUpdateState::idle: return std::wstring(AppStrings::Text(StringId::UpdateDetailIdle));
+    case AppUpdateState::checking: return std::wstring(AppStrings::Text(StringId::UpdateDetailChecking));
+    case AppUpdateState::current: return std::wstring(AppStrings::Text(StringId::UpdateDetailCurrent));
+    case AppUpdateState::available: return std::wstring(AppStrings::Text(StringId::UpdateDetailAvailable));
+    case AppUpdateState::required: return std::wstring(AppStrings::Text(StringId::UpdateDetailRequired));
+    case AppUpdateState::unknown: return std::wstring(AppStrings::Text(StringId::UpdateDetailUnknown));
+    case AppUpdateState::unavailable: return std::wstring(AppStrings::Text(StringId::UpdateDetailUnavailable));
+    case AppUpdateState::error: return std::wstring(AppStrings::Text(StringId::UpdateDetailError));
+    case AppUpdateState::preparing: return std::wstring(AppStrings::Text(StringId::UpdateDetailPreparing));
+    case AppUpdateState::installing: return std::wstring(AppStrings::Text(StringId::UpdateDetailInstalling));
+    case AppUpdateState::installed: return std::wstring(AppStrings::Text(StringId::UpdateDetailInstalled));
+    case AppUpdateState::cancelled: return std::wstring(AppStrings::Text(StringId::UpdateDetailCancelled));
     }
-    return L"Повторите проверку обновлений.";
+    return std::wstring(AppStrings::Text(StringId::UpdateDetailFallback));
 }
 
 } // namespace graf::windows

@@ -5,6 +5,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from twobrain_rec_server.config import Settings
+from twobrain_rec_server.i18n import t
 
 
 class OperationOutcome(StrEnum):
@@ -54,7 +55,9 @@ def billing_checkout_allowed(settings: Settings, workspace_id: UUID) -> bool:
 
 def require_billing_enabled(*, checkout_enabled: bool) -> None:
     if not checkout_enabled:
-        raise BillingCheckoutDisabled("Оплата временно недоступна")
+        raise BillingCheckoutDisabled(
+            t("Оплата временно недоступна", "Billing is temporarily unavailable")
+        )
 
 
 def classify_provider_outcome(

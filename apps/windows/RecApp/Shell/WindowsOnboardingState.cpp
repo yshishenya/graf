@@ -3,6 +3,7 @@
 #include "../Contracts/JsonReader.h"
 #include "../Contracts/JsonString.h"
 #include "../Storage/Sha256.h"
+#include "../Support/AppStrings.h"
 
 #include <algorithm>
 #include <array>
@@ -210,24 +211,21 @@ WindowsWebViewFailureGuidance WindowsOnboardingState::classifyWebViewFailure(std
         lower.find("0x80070002") != std::string::npos ||
         lower.find("webview2") != std::string::npos) {
         guidance.isMissingWebViewRuntime = true;
-        guidance.title = "Нужен компонент Microsoft Edge WebView2";
-        guidance.detail =
-            "Для отображения кабинета GRAF требуется стандартный компонент Windows — Microsoft Edge WebView2. "
-            "Запись и локальное сохранение работают отдельно. Установите WebView2 и нажмите «Проверить снова».";
-        guidance.actionLabel = "Скачать WebView2";
+        guidance.title = std::string(AppStrings::TextUtf8(StringId::OnboardingWebView2MissingTitle));
+        guidance.detail = std::string(AppStrings::TextUtf8(StringId::OnboardingWebView2MissingDetail));
+        guidance.actionLabel = std::string(AppStrings::TextUtf8(StringId::OnboardingWebView2DownloadAction));
         guidance.downloadUrl = std::string(kWebView2DownloadUrl);
         return guidance;
     }
-    guidance.title = "Не удалось открыть кабинет";
-    guidance.detail = "Запись на этом компьютере остается доступной. Проверьте интернет и повторите загрузку.";
-    guidance.actionLabel = "Повторить загрузку";
+    guidance.title = std::string(AppStrings::TextUtf8(StringId::FallbackOpenFailedTitle));
+    guidance.detail = std::string(AppStrings::TextUtf8(StringId::OnboardingCabinetLoadFailedDetail));
+    guidance.actionLabel = std::string(AppStrings::TextUtf8(StringId::FallbackRetryLoad));
     return guidance;
 }
 
 std::string WindowsOnboardingState::formatMicrophoneGuide(std::string_view appDisplayName) {
     const std::string name = appDisplayName.empty() ? "GRAF" : std::string(appDisplayName);
-    return "Параметры Windows → Конфиденциальность → Микрофон: включите доступ для «" + name +
-           "». Мы определим разрешение автоматически.";
+    return AppStrings::FormatUtf8(StringId::OnboardingMicrophoneGuide, {name});
 }
 
 std::string WindowsOnboardingState::readinessBridgeJson(

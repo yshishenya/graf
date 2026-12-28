@@ -1,9 +1,10 @@
   const setRailPinned = (shell, toggle, pinned) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     shell.classList.toggle("is-rail-pinned", pinned);
     toggle.setAttribute("aria-expanded", pinned ? "true" : "false");
     const label = shell.dataset.activeNav === "settings"
-      ? (pinned ? "Скрыть разделы настроек" : "Показать разделы настроек")
-      : (pinned ? "Скрыть боковую панель" : "Показать боковую панель");
+      ? (pinned ? tr("chrome.hide_settings_nav", "Скрыть разделы настроек") : tr("chrome.show_settings_nav", "Показать разделы настроек"))
+      : (pinned ? tr("chrome.hide_sidebar", "Скрыть боковую панель") : tr("chrome.show_sidebar", "Показать боковую панель"));
     toggle.setAttribute("aria-label", label);
     toggle.setAttribute("title", label);
     shell.setAttribute("data-rail-tooltip", label);

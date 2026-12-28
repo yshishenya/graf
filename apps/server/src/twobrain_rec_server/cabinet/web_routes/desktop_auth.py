@@ -69,6 +69,7 @@ from twobrain_rec_server.db.tenant_context import (
     WorkspaceAuthContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.i18n import t
 
 router = APIRouter(tags=["cabinet-web"])
 
@@ -192,7 +193,10 @@ async def desktop_browser_auth_complete(
         raise ProblemDetail(
             status=400,
             code="desktop_auth_handoff_unavailable",
-            title="Не удалось завершить передачу входа в приложение",
+            title=t(
+                "Не удалось завершить передачу входа в приложение",
+                "Could not complete sign-in handoff to the app",
+            ),
         )
     # Защита от login-fixation по чужой ссылке: завершить передачу можно только
     # в том же браузере, который начал вход через /desktop/auth/start.
@@ -202,7 +206,10 @@ async def desktop_browser_auth_complete(
         raise ProblemDetail(
             status=400,
             code="desktop_auth_binding_invalid",
-            title="Сеанс передачи входа устарел. Начните вход из приложения GRAF заново.",
+            title=t(
+                "Сеанс передачи входа устарел. Начните вход из приложения GRAF заново.",
+                "Sign-in handoff session expired. Please start signing in from the GRAF app again.",
+            ),
         )
 
     await apply_tenant_context(
@@ -223,7 +230,7 @@ async def desktop_browser_auth_complete(
         raise ProblemDetail(
             status=401,
             code="auth_session_invalid",
-            title="Сессия входа недействительна",
+            title=t("Сессия входа недействительна", "Sign-in session is invalid"),
         )
     real_provider = (source_session.provider or "browser").strip().lower()
 
@@ -274,7 +281,7 @@ async def desktop_browser_auth_complete(
     )
     html = render_template(
         "cabinet/base.html",
-        title="Вход выполнен — GRAF",
+        title=t("Вход выполнен — GRAF", "Signed in — GRAF"),
         surface_mode="auth",
         csrf_token=None,
         product_analytics_provider=None,

@@ -164,10 +164,9 @@ for (const scale of [1,2]) for (const [width,height] of [[360,640],[980,600],[14
 def test_notification_entry_is_in_persistent_menu_for_web_and_embedded():
     from types import SimpleNamespace
 
-    from jinja2 import Environment, FileSystemLoader
+    from twobrain_rec_server.cabinet.templates import get_cabinet_templates
 
-    root = Path(__file__).resolve().parents[2] / 'src/twobrain_rec_server/cabinet/templates'
-    env = Environment(loader=FileSystemLoader(root), autoescape=True)
+    env = get_cabinet_templates()
     navigation = SimpleNamespace(active='meetings', items=[])
     for embedded in (False, True):
         html = env.get_template('cabinet/pages/shell.html').render(

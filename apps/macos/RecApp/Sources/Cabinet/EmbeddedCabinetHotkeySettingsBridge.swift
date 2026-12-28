@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 import WebKit
 
 extension Notification.Name {
@@ -207,7 +208,7 @@ final class EmbeddedCabinetHotkeySettingsBridge: NSObject, @preconcurrency WKScr
                 nonce: nonce,
                 routePolicy: routePolicy
               ) else {
-            replyHandler(nil, "Настройки клавиши недоступны на этой странице.")
+            replyHandler(nil, GrafL10n.tr("hotkey.bridge.unavailableHere"))
             return
         }
         replyHandler(response(to: request), nil)
@@ -237,7 +238,7 @@ public final class GlobalHotkeyCoordinator {
                 configuredBinding: .primary,
                 activeBinding: .primary,
                 tone: .ok,
-                message: "Будет активно во всех приложениях во время записи."
+                message: GrafL10n.tr("hotkey.status.readyForRecording")
             )
         }
         return controller.inspectCurrentStatus()

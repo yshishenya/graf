@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 
 /// Страницы справки, которые уже есть на публичном сайте GRAF.
 /// Адрес берется из настроек кабинета, чтобы стенд открывал справку своего сервера.
@@ -8,8 +9,8 @@ enum HelpDestination: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .help: return "Справка GRAF"
-        case .oneSidedAudio: return "Если слышна только одна сторона"
+        case .help: return GrafL10n.tr("help.main")
+        case .oneSidedAudio: return GrafL10n.tr("help.oneSidedAudio")
         }
     }
 

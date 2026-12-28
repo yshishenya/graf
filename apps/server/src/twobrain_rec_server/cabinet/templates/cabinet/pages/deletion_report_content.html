@@ -1,17 +1,17 @@
 <main id="cabinet-main" class="main deletion-report" tabindex="-1">
   <div class="topline">
     <div class="crumbs">
-      <a href="{{ base_path }}">Мои встречи</a>
+      <a href="{{ base_path }}">{{ _("Мои встречи", "My meetings") }}</a>
       <span>/</span>
       <strong>{{ meeting_title }}</strong>
-      <span>Отчет удаления</span>
+      <span>{{ _("Отчет удаления", "Deletion report") }}</span>
     </div>
-    <div class="action-row"><a class="cabinet-link cabinet-link--quiet" href="{{ base_path }}">Назад</a></div>
+    <div class="action-row"><a class="cabinet-link cabinet-link--quiet" href="{{ base_path }}">{{ _("Назад", "Back") }}</a></div>
   </div>
-  <section class="report-layout" aria-label="Отчет удаления">
+  <section class="report-layout" aria-label="{{ _('Отчет удаления', 'Deletion report') }}">
     <div class="report-band">
-      <h3>Жизненный цикл</h3>
-      <div class="state-row"><strong>{{ overall_state_label }}</strong><span class="chip deleted_future">только метаданные</span></div>
+      <h3>{{ _("Жизненный цикл", "Lifecycle") }}</h3>
+      <div class="state-row"><strong>{{ overall_state_label }}</strong><span class="chip deleted_future">{{ _("только метаданные", "metadata only") }}</span></div>
       <div class="truth-copy" data-boundary-copy="{{ bounded_copy }}">{{ bounded_copy_text }}</div>
     </div>
     <div class="report-grid">
@@ -21,15 +21,15 @@
       {{ egress_limits_band }}
     </div>
     <div class="report-band" data-graf-analytics-private="true" data-ph-no-capture="true" data-ph-mask="true" data-ym-hide-content="true" data-ym-disable-keys="true">
-      <h3>Границы аналитики</h3>
+      <h3>{{ _("Границы аналитики", "Analytics boundaries") }}</h3>
       <div class="truth-copy">{{ analytics_limits }}</div>
     </div>
     <div class="report-band">
-      <h3>Очистка на устройстве</h3>
+      <h3>{{ _("Очистка на устройстве", "Device cleanup") }}</h3>
       {{ local_purge }}
     </div>
     <div class="report-band">
-      <h3>События удаления</h3>
+      <h3>{{ _("События удаления", "Deletion events") }}</h3>
       {{ activity }}
     </div>
   </section>

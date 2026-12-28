@@ -1,39 +1,39 @@
 {% import "cabinet/components/sections.html" as sections %}
 {% if not invitation_available %}
-{{ sections.full_page_state("Приглашение недоступно", "Ссылка отозвана или срок ее действия истек.", "Открыть GRAF", meeting_list_href, heading_id="share-invitation-title") }}
+{{ sections.full_page_state(_("Приглашение недоступно", "Invitation unavailable"), _("Ссылка отозвана или срок ее действия истек.", "This link has been revoked or has expired."), _("Открыть GRAF", "Open GRAF"), meeting_list_href, heading_id="share-invitation-title") }}
 {% else %}
 <main id="cabinet-main" class="main" tabindex="-1">
   <section class="panel compact-panel" aria-labelledby="share-invitation-title">
-    <h1 id="share-invitation-title">{% if content_scope == "full_meeting" %}Запись встречи доступна{% else %}Итоги встречи доступны{% endif %}</h1>
-    <div class="panel compact-panel" aria-label="Сведения о встрече">
+    <h1 id="share-invitation-title">{% if content_scope == "full_meeting" %}{{ _("Запись встречи доступна", "Meeting recording available") }}{% else %}{{ _("Итоги встречи доступны", "AI Notes available") }}{% endif %}</h1>
+    <div class="panel compact-panel" aria-label="{{ _('Сведения о встрече', 'Meeting details') }}">
       <strong>{{ meeting_title }}</strong>
-      <p class="muted">{% if meeting_time_is_upload %}Загружено {% endif %}{{ user_time_element(meeting_occurred_at, show_zone=True) }}{% if meeting_duration_seconds is not none %} · {{ format_duration(meeting_duration_seconds) }}{% endif %} · Приглашение до {{ user_time_element(invitation_expires_at, show_zone=True) }}</p>
+      <p class="muted">{% if meeting_time_is_upload %}{{ _("Загружено ", "Uploaded ") }}{% endif %}{{ user_time_element(meeting_occurred_at, show_zone=True) }}{% if meeting_duration_seconds is not none %} · {{ format_duration(meeting_duration_seconds) }}{% endif %} · {{ _("Приглашение до", "Invitation valid until") }} {{ user_time_element(invitation_expires_at, show_zone=True) }}</p>
     </div>
     {% if content_scope == "full_meeting" %}
-    <p class="muted">Доступные материалы встречи можно посмотреть в GRAF.</p>
+    <p class="muted">{{ _("Доступные материалы встречи можно посмотреть в GRAF.", "You can view the shared meeting materials in GRAF.") }}</p>
     {% else %}
-    <p class="muted">Откроются только итоги. Запись и расшифровка останутся закрыты.</p>
+    <p class="muted">{{ _("Откроются только итоги. Запись и расшифровка останутся закрыты.", "Only AI Notes will be visible. The recording and transcript remain private.") }}</p>
     {% endif %}
     {% if email_mismatch %}
     <aside class="email-mismatch-bar" role="status" data-email-mismatch-banner>
       <span class="email-mismatch-bar__icon" aria-hidden="true">i</span>
       <div class="email-mismatch-bar__body">
-        <p class="email-mismatch-bar__text">Вы вошли как <strong>{{ current_email or 'другой аккаунт' }}</strong>, а приглашение отправлено на <strong>{{ invited_email or 'другую почту' }}</strong>.</p>
+        <p class="email-mismatch-bar__text">{{ _("Вы вошли как", "You are signed in as") }} <strong>{{ current_email or _('другой аккаунт', 'another account') }}</strong>{{ _(", а приглашение отправлено на", ", while the invitation was sent to") }} <strong>{{ invited_email or _('другую почту', 'a different email') }}</strong>.</p>
         <div class="email-mismatch-bar__actions">
           {% if invited_email %}
           <form method="post" action="/settings/account/email-link/start" class="inline-action-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
             <input type="hidden" name="email" value="{{ invited_email }}">
             <input type="hidden" name="next" value="{{ current_share_path or '' }}">
-            <button type="submit" class="email-mismatch-bar__primary" title="Привязать {{ invited_email }} к аккаунту" aria-label="Привязать {{ invited_email }} к аккаунту">Привязать почту</button>
+            <button type="submit" class="email-mismatch-bar__primary" title="{{ _('Привязать {email} к аккаунту', 'Link {email} to account', email=invited_email) }}" aria-label="{{ _('Привязать {email} к аккаунту', 'Link {email} to account', email=invited_email) }}">{{ _("Привязать почту", "Link email") }}</button>
           </form>
           {% else %}
-          <a class="email-mismatch-bar__primary" href="{{ link_email_href }}">Привязать почту</a>
+          <a class="email-mismatch-bar__primary" href="{{ link_email_href }}">{{ _("Привязать почту", "Link email") }}</a>
           {% endif %}
           {% if request_access_action and current_email %}
-          <button type="button" class="email-mismatch-bar__link" data-share-request-access="{{ request_access_action }}" title="Запросить доступ для {{ current_email }}" aria-label="Запросить доступ для {{ current_email }}">Запросить доступ</button>
+          <button type="button" class="email-mismatch-bar__link" data-share-request-access="{{ request_access_action }}" title="{{ _('Запросить доступ для {email}', 'Request access for {email}', email=current_email) }}" aria-label="{{ _('Запросить доступ для {email}', 'Request access for {email}', email=current_email) }}">{{ _("Запросить доступ", "Request access") }}</button>
           {% endif %}
-          <a class="email-mismatch-bar__link" href="{{ login_href }}">Сменить аккаунт</a>
+          <a class="email-mismatch-bar__link" href="{{ login_href }}">{{ _("Сменить аккаунт", "Switch account") }}</a>
         </div>
         <p class="muted email-mismatch-bar__status" data-share-request-access-status role="status" aria-live="polite" hidden></p>
       </div>
@@ -41,11 +41,11 @@
     {% elif authenticated %}
     <form method="post" action="{{ accept_action }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
-      <button type="submit" class="button">{% if content_scope == "full_meeting" %}Открыть запись{% else %}Открыть итоги{% endif %}</button>
+      <button type="submit" class="button">{% if content_scope == "full_meeting" %}{{ _("Открыть запись", "Open recording") }}{% else %}{{ _("Открыть итоги", "Open AI Notes") }}{% endif %}</button>
     </form>
     {% else %}
-    <p>Войдите с почтой, на которую пришло приглашение.</p>
-    <a class="button" href="{{ login_href }}">{% if content_scope == "full_meeting" %}Войти и открыть запись{% else %}Войти и открыть итоги{% endif %}</a>
+    <p>{{ _("Войдите с почтой, на которую пришло приглашение.", "Sign in with the email address that received this invitation.") }}</p>
+    <a class="button" href="{{ login_href }}">{% if content_scope == "full_meeting" %}{{ _("Войти и открыть запись", "Sign in and open recording") }}{% else %}{{ _("Войти и открыть итоги", "Sign in and open AI Notes") }}{% endif %}</a>
     {% endif %}
   </section>
 </main>

@@ -1,5 +1,7 @@
 #include "WindowsBrowserExtensionBridge.h"
 
+#include "../Support/AppStrings.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -555,13 +557,14 @@ const std::vector<WindowsBrowserDescriptor>& WindowsBrowserDescriptor::defaultBr
 
 std::string WindowsBrowserBridgeStatus::summaryUtf8() const {
     if (!error.empty()) return error;
-    if (detectedBrowsers.empty()) return "Поддерживаемые браузеры не найдены.";
+    if (detectedBrowsers.empty()) return std::string(AppStrings::TextUtf8(StringId::BrowserBridgeNoBrowsers));
     if (registeredBrowsers.empty() && waitingForStoreIds) {
-        return "Найдено браузеров: " + std::to_string(detectedBrowsers.size()) +
-            ". Автоподключение Chromium включится сразу после публикации ID в магазинах.";
+        const auto count = std::to_string(detectedBrowsers.size());
+        return AppStrings::FormatUtf8(StringId::BrowserBridgeWaitingStoreIds, {count});
     }
-    return "Мост настроен для " + std::to_string(registeredBrowsers.size()) +
-        " из " + std::to_string(detectedBrowsers.size()) + " браузеров.";
+    const auto registered = std::to_string(registeredBrowsers.size());
+    const auto detected = std::to_string(detectedBrowsers.size());
+    return AppStrings::FormatUtf8(StringId::BrowserBridgeConfiguredCount, {registered, detected});
 }
 
 std::string buildChromiumNativeHostManifestJson(
@@ -805,7 +808,7 @@ WindowsBrowserBridgeStatus WindowsBrowserExtensionBridgeInstaller::provisionIfNe
     const auto stateFile = installDir / "browser-bridge-install-state.txt";
 
     if (bundledHelperPath.empty() || !std::filesystem::exists(std::filesystem::u8path(bundledHelperPath))) {
-        status.error = "В этой сборке приложения отсутствует помощник graf-browser-bridge-host.exe.";
+        status.error = std::string(AppStrings::TextUtf8(StringId::BrowserBridgeHelperMissing));
         std::lock_guard<std::mutex> lock(mutex_);
         lastStatus_ = status;
         return status;
@@ -838,7 +841,7 @@ WindowsBrowserBridgeStatus WindowsBrowserExtensionBridgeInstaller::provisionIfNe
     }
 
     if (!copyFileIfChanged(std::filesystem::u8path(bundledHelperPath), stableHelper)) {
-        status.error = "Не удалось скопировать помощник graf-browser-bridge-host.exe.";
+        status.error = std::string(AppStrings::TextUtf8(StringId::BrowserBridgeHelperCopyFailed));
         std::lock_guard<std::mutex> lock(mutex_);
         lastStatus_ = status;
         return status;
@@ -848,13 +851,13 @@ WindowsBrowserBridgeStatus WindowsBrowserExtensionBridgeInstaller::provisionIfNe
     if (!chromiumIds.empty()) {
         const auto json = buildChromiumNativeHostManifestJson(config_.nativeHostName, stableHelper.u8string(), chromiumIds);
         if (!writeFileAtomicIfChanged(chromiumManifest, json)) {
-            status.error = "Не удалось записать манифест Chromium для Native Messaging.";
+            status.error = std::string(AppStrings::TextUtf8(StringId::BrowserBridgeChromiumManifestFailed));
         }
     }
     if (BrowserExtensionDistributionConfig::isValidFirefoxExtensionId(config_.firefoxExtensionId)) {
         const auto json = buildFirefoxNativeHostManifestJson(config_.nativeHostName, stableHelper.u8string(), config_.firefoxExtensionId);
         if (!writeFileAtomicIfChanged(firefoxManifest, json)) {
-            status.error = "Не удалось записать манифест Firefox для Native Messaging.";
+            status.error = std::string(AppStrings::TextUtf8(StringId::BrowserBridgeFirefoxManifestFailed));
         }
     }
 

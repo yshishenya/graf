@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import TwoBrainRecShared
 
 /// Эфемерная 10-секундная проверка звука в мастере онбординга.
 /// Никогда не создаёт файл записи, не ставит ничего в очередь загрузки
@@ -22,14 +23,14 @@ public final class OnboardingSoundTestService: ObservableObject {
     public func startMicrophoneCheck() {
         stopMicrophoneCheck()
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            statusNote = "Сначала разрешите доступ к микрофону."
+            statusNote = GrafL10n.tr("soundTest.needMicPermission")
             return
         }
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else {
-            statusNote = "Не удалось открыть микрофон. Проверьте выбранное устройство."
+            statusNote = GrafL10n.tr("soundTest.micOpenFailed")
             return
         }
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
@@ -66,7 +67,7 @@ public final class OnboardingSoundTestService: ObservableObject {
             }
         } catch {
             inputNode.removeTap(onBus: 0)
-            statusNote = "Не удалось запустить проверку микрофона."
+            statusNote = GrafL10n.tr("soundTest.micStartFailed")
         }
     }
 
@@ -95,13 +96,13 @@ public final class OnboardingSoundTestService: ObservableObject {
         try? await Task.sleep(for: .milliseconds(900))
         if verified == .granted {
             systemAudioDetected = true
-            statusNote = "Системный звук готов к записи."
+            statusNote = GrafL10n.tr("soundTest.systemAudioReady")
         } else if verified == .stale {
             systemAudioDetected = false
-            statusNote = "Доступ выдан, но нужен перезапуск приложения."
+            statusNote = GrafL10n.tr("soundTest.systemAudioStale")
         } else {
             systemAudioDetected = false
-            statusNote = "Нет подтвержденного доступа к системному звуку."
+            statusNote = GrafL10n.tr("soundTest.systemAudioUnavailable")
         }
     }
 

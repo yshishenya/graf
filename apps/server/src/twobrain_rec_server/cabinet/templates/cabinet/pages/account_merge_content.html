@@ -1,24 +1,25 @@
-{% import "cabinet/components/sections.html" as sections %}
+{% import "cabinet/components/sections.html" as sections with context %}
+{% set display_provider_sentence = {'Этот способ входа': 'This sign-in method', 'Яндекс ID': 'Yandex ID'}.get(provider_sentence_label, provider_sentence_label) if current_lang() == 'en' else provider_sentence_label %}
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
   <div class="cabinet-workspace settings-page account-linking-page">
     <div class="settings-page__content">
       <header class="cabinet-topbar settings-page__topbar">
         <div class="page-title">
-          <h1>Один профиль — все способы входа</h1>
+          <h1>{{ _("Один профиль — все способы входа", "One profile — all sign-in methods") }}</h1>
           {% if blockers %}
-          <p class="page-subtitle">{{ provider_sentence_label }} уже связан с другим профилем. Выберите доступное действие ниже.</p>
+          <p class="page-subtitle">{{ _("{provider} уже связан с другим профилем. Выберите доступное действие ниже.", "{provider} is already linked to another profile. Choose an available action below.", provider=display_provider_sentence) }}</p>
           {% elif presentation %}
-          <p class="page-subtitle">{{ provider_sentence_label }} уже связан с другим профилем. Вы подтвердили доступ к обоим профилям — проверьте результат.</p>
+          <p class="page-subtitle">{{ _("{provider} уже связан с другим профилем. Вы подтвердили доступ к обоим профилям — проверьте результат.", "{provider} is already linked to another profile. You confirmed access to both profiles — review what will happen.", provider=display_provider_sentence) }}</p>
           {% else %}
-          <p class="page-subtitle">Подтверждение завершилось без изменений профилей.</p>
+          <p class="page-subtitle">{{ _("Подтверждение завершилось без изменений профилей.", "Confirmation ended without changing your profiles.") }}</p>
           {% endif %}
         </div>
       </header>
-      {% if billing_return_path %}<p><a class="button quiet" href="{{ billing_return_path }}">Вернуться к оплате</a></p>{% endif %}
+      {% if billing_return_path %}<p><a class="button quiet" href="{{ billing_return_path }}">{{ _("Вернуться к оплате", "Back to billing") }}</a></p>{% endif %}
 
       {% if error_message and presentation and not blockers %}
       <section class="account-linking-alert account-linking-alert--error" role="alert" tabindex="-1" data-outcome-focus aria-labelledby="account-linking-error-title">
-        <h2 id="account-linking-error-title">Подключение не завершено</h2>
+        <h2 id="account-linking-error-title">{{ _("Подключение не завершено", "Linking not completed") }}</h2>
         <p>{{ error_message }}</p>
       </section>
       {% endif %}
@@ -27,15 +28,15 @@
       {% if blockers %}
       <section class="settings-section" aria-labelledby="account-linking-blockers-title" role="alert" tabindex="-1" data-outcome-focus>
         <div class="settings-section__heading"><div>
-          <h2 id="account-linking-blockers-title">Что нужно сделать</h2>
-          <p class="muted">{{ provider_sentence_label }} пока не подключен. Данные не изменены.</p>
+          <h2 id="account-linking-blockers-title">{{ _("Что нужно сделать", "What to do next") }}</h2>
+          <p class="muted">{{ _("{provider} пока не подключен. Данные не изменены.", "{provider} has not been connected yet. No data was changed.", provider=display_provider_sentence) }}</p>
         </div></div>
         <div class="account-linking-blockers">
           {% for blocker in blockers %}
           <article class="account-linking-alert account-linking-alert--error">
             <strong>{{ blocker.title }}</strong>
             <p>{{ blocker.detail }}</p>
-            {% if blocker.support_reference %}<p>Номер для поддержки: <code>{{ blocker.support_reference }}</code></p>{% endif %}
+            {% if blocker.support_reference %}<p>{{ _("Номер для поддержки:", "Support reference:") }} <code>{{ blocker.support_reference }}</code></p>{% endif %}
             {% if blocker.action_next %}
             <form action="{{ blocker.action_href }}" method="post">
               {{ sections.csrf_field(csrf_token) }}
@@ -52,60 +53,60 @@
       {% else %}
       <section class="settings-section account-linking-summary" aria-labelledby="account-linking-result-title">
         <div class="settings-section__heading"><div>
-          <h2 id="account-linking-result-title">Что изменится</h2>
-          <p class="muted">Текущий профиль останется основным, а способы входа из обоих профилей сохранятся.</p>
+          <h2 id="account-linking-result-title">{{ _("Что изменится", "What will change") }}</h2>
+          <p class="muted">{{ _("Текущий профиль останется основным, а способы входа из обоих профилей сохранятся.", "Your current profile will remain primary, and sign-in methods from both profiles will be kept.") }}</p>
         </div></div>
-        <div class="account-linking-comparison" aria-label="Способы входа сейчас и после подключения">
+        <div class="account-linking-comparison" aria-label="{{ _('Способы входа сейчас и после подключения', 'Sign-in methods before and after linking') }}">
           <article class="account-linking-comparison__card">
-            <h3>Сейчас</h3>
+            <h3>{{ _("Сейчас", "Now") }}</h3>
             <div class="account-linking-provider-group">
-              <strong>Текущий профиль</strong>
-              <ul aria-label="Способы входа текущего профиля">
-                {% for label in presentation.current_provider_labels %}<li>{{ label }}</li>{% else %}<li>Подтвержденный способ входа</li>{% endfor %}
+              <strong>{{ _("Текущий профиль", "Current profile") }}</strong>
+              <ul aria-label="{{ _('Способы входа текущего профиля', 'Current profile sign-in methods') }}">
+                {% for label in presentation.current_provider_labels %}<li>{{ {'Яндекс ID': 'Yandex ID'}.get(label, label) if current_lang() == 'en' else label }}</li>{% else %}<li>{{ _("Подтвержденный способ входа", "Verified sign-in method") }}</li>{% endfor %}
               </ul>
             </div>
             <div class="account-linking-provider-group">
-              <strong>Другой профиль</strong>
-              <ul aria-label="Способы входа другого профиля">
-                {% for label in presentation.other_provider_labels %}<li>{{ label }}</li>{% else %}<li>Подтвержденный способ входа</li>{% endfor %}
+              <strong>{{ _("Другой профиль", "Other profile") }}</strong>
+              <ul aria-label="{{ _('Способы входа другого профиля', 'Other profile sign-in methods') }}">
+                {% for label in presentation.other_provider_labels %}<li>{{ {'Яндекс ID': 'Yandex ID'}.get(label, label) if current_lang() == 'en' else label }}</li>{% else %}<li>{{ _("Подтвержденный способ входа", "Verified sign-in method") }}</li>{% endfor %}
               </ul>
             </div>
           </article>
           <article class="account-linking-comparison__card">
-            <h3>После подключения</h3>
-            <p>Один основной профиль со всеми способами входа:</p>
-            <ul aria-label="Сохраненные способы входа">
-              {% for label in presentation.connected_provider_labels %}<li>{{ label }}</li>{% else %}<li>Все подтвержденные способы входа</li>{% endfor %}
+            <h3>{{ _("После подключения", "After linking") }}</h3>
+            <p>{{ _("Один основной профиль со всеми способами входа:", "One primary profile with all sign-in methods:") }}</p>
+            <ul aria-label="{{ _('Сохраненные способы входа', 'Kept sign-in methods') }}">
+              {% for label in presentation.connected_provider_labels %}<li>{{ {'Яндекс ID': 'Yandex ID'}.get(label, label) if current_lang() == 'en' else label }}</li>{% else %}<li>{{ _("Все подтвержденные способы входа", "All verified sign-in methods") }}</li>{% endfor %}
             </ul>
           </article>
         </div>
-        <ul class="settings-list account-linking-results" aria-label="Что сохранится">
+        <ul class="settings-list account-linking-results" aria-label="{{ _('Что сохранится', 'What will be preserved') }}">
           <li class="settings-list-item"><div class="settings-list-item__content">
             <span class="settings-list-item__title">{{ presentation.workspace_summary }}</span>
-            <span class="settings-list-item__desc">Личные встречи объединятся в одном списке. Корпоративные пространства останутся отдельными.</span>
+            <span class="settings-list-item__desc">{{ _("Личные встречи объединятся в одном списке. Корпоративные пространства останутся отдельными.", "Personal meetings will be combined into one list. Corporate workspaces will remain separate.") }}</span>
           </div></li>
           <li class="settings-list-item"><div class="settings-list-item__content">
             <span class="settings-list-item__title">{{ presentation.data_summary }}</span>
-            <span class="settings-list-item__desc">Ничего не удаляется.</span>
+            <span class="settings-list-item__desc">{{ _("Ничего не удаляется.", "Nothing is deleted.") }}</span>
           </div></li>
         </ul>
-        <p class="account-linking-alert account-linking-alert--warning"><strong>После подключения потребуется войти снова.</strong> Все активные сессии завершатся. Войти можно будет любым сохраненным способом.</p>
+        <p class="account-linking-alert account-linking-alert--warning"><strong>{{ _("После подключения потребуется войти снова.", "You will need to sign in again after linking.") }}</strong> {{ _("Все активные сессии завершатся. Войти можно будет любым сохраненным способом.", "All active sessions will end. You can sign back in with any connected method.") }}</p>
         <details class="account-linking-details">
-          <summary>Настройки, устройства и сессии</summary>
+          <summary>{{ _("Настройки, устройства и сессии", "Settings, devices & sessions") }}</summary>
           <div>
-            <p>Настройки основного профиля сохранятся.</p>
-            <p>Активные сессии завершатся, а доверие устройств будет отозвано. После входа устройство можно подтвердить заново.</p>
+            <p>{{ _("Настройки основного профиля сохранятся.", "Your primary profile settings will be preserved.") }}</p>
+            <p>{{ _("Активные сессии завершатся, а доверие устройств будет отозвано. После входа устройство можно подтвердить заново.", "Active sessions will end and device trust will be revoked. After signing in, you can trust your device again.") }}</p>
           </div>
         </details>
       </section>
       {% endif %}
 
-      <div class="settings-actions account-linking-actions" aria-label="Действия с профилями">
+      <div class="settings-actions account-linking-actions" aria-label="{{ _('Действия с профилями', 'Profile actions') }}">
         {% if requires_reauth and not blockers %}
         <form action="{{ reauth_action }}" method="post">
           {{ sections.csrf_field(csrf_token) }}
           <input type="hidden" name="next" value="{{ reauth_next }}">
-          <button class="button primary" type="submit">Войти снова</button>
+          <button class="button primary" type="submit">{{ _("Войти снова", "Sign in again") }}</button>
         </form>
         {% elif requires_restart and not blockers %}
           {% if restart_action %}
@@ -118,7 +119,7 @@
             <button class="button primary" type="submit">{{ restart_label }}</button>
           </form>
           {% else %}
-          <a class="button primary" href="{{ settings_href }}">Начать заново</a>
+          <a class="button primary" href="{{ settings_href }}">{{ _("Начать заново", "Start over") }}</a>
           {% endif %}
         {% elif not blockers %}
         <form action="{{ confirm_action }}" method="post">
@@ -130,13 +131,13 @@
         {% endif %}
         <form action="{{ cancel_action }}" method="post">
           {{ sections.csrf_field(csrf_token) }}
-          <button class="button quiet" data-account-linking-secondary type="submit">Оставить профили раздельными</button>
+          <button class="button quiet" data-account-linking-secondary type="submit">{{ _("Оставить профили раздельными", "Keep profiles separate") }}</button>
         </form>
       </div>
       {% else %}
       <section class="settings-section account-linking-alert account-linking-alert--error" role="alert" tabindex="-1" data-outcome-focus aria-labelledby="account-linking-unavailable-title">
-        <h2 id="account-linking-unavailable-title">Подтверждение больше недоступно</h2>
-        <p>{{ error_message or "Данные не изменены. Начните подключение заново." }}</p>
+        <h2 id="account-linking-unavailable-title">{{ _("Подтверждение больше недоступно", "Confirmation is no longer available") }}</h2>
+        <p>{{ error_message or _("Данные не изменены. Начните подключение заново.", "No data was changed. Please start linking again.") }}</p>
         {% if requires_restart and restart_action %}
         <form action="{{ restart_action }}" method="post">
           {{ sections.csrf_field(csrf_token) }}
@@ -147,7 +148,7 @@
           <button class="button primary" type="submit">{{ restart_label }}</button>
         </form>
         {% else %}
-        <a class="button primary" href="{{ settings_href }}">Вернуться к способам входа</a>
+        <a class="button primary" href="{{ settings_href }}">{{ _("Вернуться к способам входа", "Back to sign-in methods") }}</a>
         {% endif %}
       </section>
       {% endif %}

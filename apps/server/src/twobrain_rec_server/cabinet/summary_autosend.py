@@ -45,6 +45,7 @@ from twobrain_rec_server.db.models.summary_autosend import (
     SummaryAutoSendRule,
     SummarySharingPreference,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.processing.results import (
     effective_processing_result_query,
     result_is_complete,
@@ -83,7 +84,11 @@ def _review(reason: str) -> AutoSendGuard:
 
 
 def _problem(code: str, *, status: int = 422) -> ProblemDetail:
-    return ProblemDetail(status=status, code=code, title="Проверьте настройку отправки итогов")
+    return ProblemDetail(
+        status=status,
+        code=code,
+        title=t("Проверьте настройку отправки итогов", "Check AI Notes sharing settings"),
+    )
 
 
 def evaluate_google_roster(event, source, content: dict, *, now=None) -> AutoSendGuard:

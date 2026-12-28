@@ -3,6 +3,7 @@
 #ifdef _WIN32
 
 #include "ShellPalette.h"
+#include "../Support/AppStrings.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -507,40 +508,42 @@ struct WindowsTray::Impl {
         // тёмном окне GRAF выглядит светлым чужеродным пятном.
         addItem(menu, data.szTip, 0, false, true);
         addItem(menu, L"", 0, true);
-        addItem(menu, L"Открыть GRAF", kOpenCommand, false);
+        addItem(menu, std::wstring(AppStrings::Text(StringId::CommonOpenGraf)), kOpenCommand, false);
         SetMenuDefaultItem(menu, kOpenCommand, FALSE);
-        addItem(menu, snapshot.state == SessionState::failed ? L"Повторить запись" : L"Начать запись", kStartCommand, false, !actions.start || !startHandler);
+        addItem(menu, std::wstring(AppStrings::Text(snapshot.state == SessionState::failed
+            ? StringId::TrayRetryRecording : StringId::CommonStartRecording)), kStartCommand, false, !actions.start || !startHandler);
         if (pauseResumeHandler && (snapshot.state == SessionState::recording || snapshot.state == SessionState::paused)) {
-            addItem(menu, snapshot.state == SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон",
+            addItem(menu, std::wstring(AppStrings::Text(snapshot.state == SessionState::paused
+                ? StringId::CommonUnmuteMicrophone : StringId::CommonMuteMicrophone)),
                     kPauseResumeCommand, false, !actions.pauseResume);
         }
         if (actions.stop && stopHandler) {
-            addItem(menu, L"Остановить запись", kStopCommand, false);
+            addItem(menu, std::wstring(AppStrings::Text(StringId::CommonStopRecording)), kStopCommand, false);
         }
         if (rows) {
             addItem(menu, L"", 0, true);
-            addItem(menu, L"Ближайшие встречи", 0, false, true);
+            addItem(menu, std::wstring(AppStrings::Text(StringId::TrayUpcomingMeetings)), 0, false, true);
             for (std::size_t index = 0; index < rows->size(); ++index) {
                 const auto& row = (*rows)[index];
                 addItem(menu, row.label, kCalendarCommand + index, false, !row.enabled || !calendar || !actions.settings);
             }
         }
         addItem(menu, L"", 0, true);
-        addItem(menu, L"Настройки", kSettingsCommand, false, !actions.settings || !settingsHandler);
-        addItem(menu, L"Проверить обновления…", kUpdateCommand, false, !actions.settings || !updateHandler);
+        addItem(menu, std::wstring(AppStrings::Text(StringId::CommonSettings)), kSettingsCommand, false, !actions.settings || !settingsHandler);
+        addItem(menu, std::wstring(AppStrings::Text(StringId::TrayCheckForUpdates)), kUpdateCommand, false, !actions.settings || !updateHandler);
         if (actions.settings && notificationVisible && focusNotificationHandler) {
-            addItem(menu, L"Перейти к уведомлению", kFocusNotificationCommand, false);
+            addItem(menu, std::wstring(AppStrings::Text(StringId::TrayFocusNotification)), kFocusNotificationCommand, false);
         }
         MenuScope historyScope{CreatePopupMenu(), nullptr};
         const auto historyMenu = historyScope.menu;
         if (historyMenu) {
-            if (notificationHistory.empty()) addItem(historyMenu, L"Уведомлений пока нет", 0, false, true);
+            if (notificationHistory.empty()) addItem(historyMenu, std::wstring(AppStrings::Text(StringId::TrayNoNotifications)), 0, false, true);
             else for (const auto& entry : notificationHistory) addItem(historyMenu, entry, 0, false, true);
-            addItem(menu, L"История уведомлений", reinterpret_cast<UINT_PTR>(historyMenu), false, false, true);
+            addItem(menu, std::wstring(AppStrings::Text(StringId::TrayNotificationHistory)), reinterpret_cast<UINT_PTR>(historyMenu), false, false, true);
             historyScope.menu = nullptr; // the parent menu now owns this submenu
         }
         addItem(menu, L"", 0, true);
-        addItem(menu, L"Закрыть GRAF", kQuitCommand, false);
+        addItem(menu, std::wstring(AppStrings::Text(StringId::CommonQuitGraf)), kQuitCommand, false);
         MENUINFO info{};
         info.cbSize = sizeof(info);
         info.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
@@ -575,6 +578,19 @@ struct WindowsTray::Impl {
         }
     }
 
+    static void copyToTipBuffer(wchar_t (&dest)[128], std::wstring_view first, std::wstring_view second = {}) noexcept {
+        std::size_t out = 0;
+        const auto append = [&](std::wstring_view part) noexcept {
+            for (const wchar_t ch : part) {
+                if (out >= _countof(dest) - 1) break;
+                dest[out++] = ch;
+            }
+        };
+        append(first);
+        append(second);
+        dest[out] = L'\0';
+    }
+
     NOTIFYICONDATAW iconData() const noexcept {
         NOTIFYICONDATAW data{};
         data.cbSize = sizeof(data);
@@ -584,17 +600,16 @@ struct WindowsTray::Impl {
         data.uCallbackMessage = kTrayMessage;
         data.hIcon = icon;
         if (snapshot.state == SessionState::paused) {
-            wcsncpy_s(data.szTip, L"GRAF — микрофон выключен, системный звук записывается", _TRUNCATE);
+            copyToTipBuffer(data.szTip, AppStrings::Text(StringId::TrayTooltipMuted));
         } else if (snapshot.statusText.empty()) {
-            wcsncpy_s(data.szTip, L"GRAF", _TRUNCATE);
+            copyToTipBuffer(data.szTip, L"GRAF");
         } else {
             wchar_t status[128]{};
             if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, snapshot.statusText.c_str(), -1,
                                     status, static_cast<int>(_countof(status))) == 0) {
-                wcsncpy_s(status, L"Статус недоступен", _TRUNCATE);
+                copyToTipBuffer(status, AppStrings::Text(StringId::TrayStatusUnavailable));
             }
-            wcscpy_s(data.szTip, L"GRAF — ");
-            wcsncat_s(data.szTip, status, _TRUNCATE);
+            copyToTipBuffer(data.szTip, L"GRAF — ", status);
         }
         return data;
     }
@@ -704,6 +719,12 @@ void WindowsTray::setTheme(bool isDark) {
     impl_->isDark = isDark;
 }
 
+void WindowsTray::refreshLocalization() {
+    if (!impl_) return;
+    impl_->invalidateMenu();
+    impl_->updateIcon();
+}
+
 void WindowsTray::setUpdateHandler(Handler handler) {
     if (!impl_) return;
     impl_->invalidateMenu();
@@ -758,6 +779,7 @@ bool WindowsTray::available() noexcept { return false; }
 InteractionPermit WindowsTray::interactionPermit() noexcept { return {}; }
 
 void WindowsTray::setTheme(bool) {}
+void WindowsTray::refreshLocalization() {}
 void WindowsTray::setUpdateHandler(Handler) {}
 
 void WindowsTray::setNotificationState(bool, std::vector<std::wstring>) {}

@@ -27,6 +27,7 @@ from twobrain_rec_server.db.models import (
     WorkspaceMembership,
     WorkspaceSubscription,
 )
+from twobrain_rec_server.domain.languages import current_ui_locale, locale_to_lang
 
 
 def _integer(value: object, maximum: int = 9223372036854775807, *, minimum: int = 1) -> bool:
@@ -165,7 +166,12 @@ async def _recipient(db: AsyncSession, workspace_id: UUID, owner: UUID) -> str |
     return addresses[0].email
 
 
-async def enqueue_storage_selection_notice(db: AsyncSession, operation: BillingOperation) -> None:
+async def enqueue_storage_selection_notice(
+    db: AsyncSession,
+    operation: BillingOperation,
+    *,
+    locale: str | None = None,
+) -> None:
     try:
         source = await _source(db, operation.id)
         if source is None:
@@ -176,7 +182,13 @@ async def enqueue_storage_selection_notice(db: AsyncSession, operation: BillingO
     except DBAPIError as exc:
         if exc.connection_invalidated or getattr(exc.orig, "sqlstate", None) != "55P03":
             raise
-        raise PurchaseError("Выбор объёма не изменён. Повторите действие.") from exc
+        resolved = locale if isinstance(locale, str) and locale.strip() else current_ui_locale()
+        message = (
+            "Storage selection was not changed. Please try again."
+            if locale_to_lang(resolved) == "en"
+            else "Выбор объема не изменен. Повторите действие."
+        )
+        raise PurchaseError(message) from exc
     await enqueue_billing_notification(db, workspace_id=workspace, recipient_id=owner,
                                        event_id=event_id, kind=BillingNotification.STORAGE_SELECTION_CHANGED,
                                        channel=STORAGE_SELECTION_EMAIL_CHANNEL,

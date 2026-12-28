@@ -23,6 +23,7 @@ public:
     explicit RecordingIndicator(StopHandler stopHandler = {});
 
     void publish(SessionState state, ReasonCode reason = ReasonCode::none);
+    void refreshLocalization();
     void hide() noexcept;
     void clickStop();
 

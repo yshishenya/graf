@@ -1,5 +1,6 @@
 #include "RecordingNoticePresenter.h"
 #include "ShellPalette.h"
+#include "../Support/AppStrings.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -190,9 +191,9 @@ bool RecordingNoticePresenter::requireInteraction() {
 }
 
 std::wstring_view RecordingNoticePresenter::historyMessage(NoticeKind kind) noexcept {
-    if (kind == NoticeKind::summaryReady) return L"Итоги встречи готовы";
+    if (kind == NoticeKind::summaryReady) return AppStrings::Text(StringId::NoticeSummaryReadyHistory);
     if (kind == NoticeKind::shortRecording) return message();
-    if (kind == NoticeKind::problem) return L"Запись требует вашего внимания";
+    if (kind == NoticeKind::problem) return AppStrings::Text(StringId::NoticeProblemHistory);
     return {};
 }
 
@@ -217,9 +218,9 @@ bool RecordingNoticePresenter::present(NoticeContent content, Clock::time_point 
     tick(now);
     if (content.kind == NoticeKind::preview && occupied()) return false;
     if (content.kind == NoticeKind::shortRecording) {
-        content.title = L"Запись не сохранена";
+        content.title = std::wstring(AppStrings::Text(StringId::NoticeShortTitle));
         content.body = shortBody();
-        content.buttons = {{L"Не показывать", NoticeAction::hideShortRecordings}};
+        content.buttons = {{std::wstring(AppStrings::Text(StringId::NoticeShortDontShow)), NoticeAction::hideShortRecordings}};
         content.checkboxTitle.clear();
     }
     std::stable_sort(content.buttons.begin(), content.buttons.end(), [](const auto& a, const auto& b) {
@@ -315,8 +316,8 @@ bool RecordingNoticePresenter::present(NoticeContent content, Clock::time_point 
 void RecordingNoticePresenter::queueShortRecordingDiscarded(Clock::time_point now, std::function<void()> onPresented) {
     tick(now);
     NoticeContent content{NoticeKind::shortRecording, "short-recording-" + std::to_string(++shortSequence_),
-                          L"Запись не сохранена", std::wstring(shortBody()),
-                          {{L"Не показывать", NoticeAction::hideShortRecordings}}};
+                          std::wstring(AppStrings::Text(StringId::NoticeShortTitle)), std::wstring(shortBody()),
+                          {{std::wstring(AppStrings::Text(StringId::NoticeShortDontShow)), NoticeAction::hideShortRecordings}}};
     const auto until = now + std::chrono::milliseconds(durationMilliseconds);
     const auto key = identity(content);
     recordHistory(content, until);
@@ -498,7 +499,7 @@ void RecordingNoticePresenter::invoke(NoticeAction action, std::uint64_t token, 
         // A click is not handoff. Keep close/expiry available, block every action
         // before native layout/callback can reenter, and preserve this deadline.
         actionPending_ = true;
-        content_.body += L"\nОткрываем…";
+        content_.body += AppStrings::Text(StringId::NoticeOpeningSuffix);
 #ifdef _WIN32
         try { if (!updateWindow()) { invalidate(); return; } }
         catch (...) { invalidate(); return; }
@@ -1004,8 +1005,9 @@ bool RecordingNoticePresenter::createWindow() {
     MONITORINFO info{}; info.cbSize = sizeof(info);
     if (!monitor || !GetMonitorInfoW(monitor, &info)) return false;
     selectedMonitor_ = monitor;
+    const std::wstring windowTitle(AppStrings::Text(StringId::NoticeWindowTitle));
     auto window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT,
-        kClass, L"Уведомление GRAF", WS_POPUP | WS_CLIPCHILDREN, info.rcWork.left, info.rcWork.top,
+        kClass, windowTitle.c_str(), WS_POPUP | WS_CLIPCHILDREN, info.rcWork.left, info.rcWork.top,
         1, 1, nullptr, nullptr, cls.hInstance, this);
     if (!window) return false;
     window_ = window;
@@ -1017,7 +1019,8 @@ bool RecordingNoticePresenter::createWindow() {
     };
     // Create once, initially hidden. Native controls retain accessible names,
     // roles, checkbox state, selection and keyboard scroll support.
-    bool ok = control(L"BUTTON", L"Закрыть уведомление", WS_TABSTOP | BS_OWNERDRAW, 100) &&
+    const std::wstring closeButtonText(AppStrings::Text(StringId::NoticeCloseButtonA11y));
+    bool ok = control(L"BUTTON", closeButtonText.c_str(), WS_TABSTOP | BS_OWNERDRAW, 100) &&
         control(L"EDIT", L"", WS_TABSTOP | ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL, 200) &&
         control(L"BUTTON", L"", WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 201);
     for (int id = 101; ok && id <= 106; ++id) ok = control(L"BUTTON", L"", WS_TABSTOP | BS_OWNERDRAW, id);

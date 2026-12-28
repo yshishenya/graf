@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import QuartzCore
+import TwoBrainRecShared
 
 public enum DesktopNotificationCardAction: Equatable, Sendable {
     case join, joinAndRecord, record
@@ -46,10 +47,10 @@ public enum DesktopMeetingService: String, Equatable, Sendable {
         case .googleMeet: return "Google Meet"
         case .zoom: return "Zoom"
         case .teams: return "Microsoft Teams"
-        case .telemost: return "Яндекс Телемост"
-        case .konturTalk: return "Контур.Толк"
+        case .telemost: return GrafL10n.tr("notif.service.telemost")
+        case .konturTalk: return GrafL10n.tr("notif.service.konturTalk")
         case .telegram: return "Telegram"
-        case .mtsLink: return "МТС Линк"
+        case .mtsLink: return GrafL10n.tr("notif.service.mtsLink")
         case .saluteJazz: return "SaluteJazz"
         }
     }
@@ -83,7 +84,7 @@ public enum DesktopMeetingService: String, Equatable, Sendable {
 }
 
 public enum DesktopNotificationCardContent: Equatable, Sendable {
-    case meeting(title: String, startText: String, hasJoinLink: Bool, joinState: DesktopNotificationJoinState = .idle, service: DesktopMeetingService = .generic)
+    case meeting(title: String, startText: String, hasJoinLink: Bool, joinState: DesktopNotificationJoinState = .idle, service: DesktopMeetingService = .generic, isLiveNow: Bool = false)
     case recordingPrompt(displayName: String, remainingSeconds: Int, rememberChoice: Bool)
     case problem(title: String, message: String, actionTitle: String, sessionID: String?)
     case summaryReady(title: String, sessionID: String)
@@ -100,58 +101,56 @@ public enum DesktopNotificationCardContent: Equatable, Sendable {
         case .shortRecording: return "graf.card.short-recording"
         }
     }
-    fileprivate var text: (title: String, message: String) {
+    var text: (title: String, message: String) {
         switch self {
-        case let .meeting(title, startText, _, state, _):
+        case let .meeting(title, startText, _, state, _, _):
             switch state {
             case .idle: return (title, startText)
-            case .opening: return (title, "Открываем встречу…")
-            case .failed: return (title, "Не удалось открыть встречу. Повторите подключение.")
+            case .opening: return (title, GrafL10n.tr("calendar.openingMeeting"))
+            case .failed: return (title, GrafL10n.tr("notif.card.joinFailed"))
             }
         case let .recordingPrompt(name, seconds, _):
-            let count = max(0, seconds)
-            let ending: String
-            if (11...14).contains(count % 100) { ending = "секунд" }
-            else if count % 10 == 1 { ending = "секунду" }
-            else if (2...4).contains(count % 10) { ending = "секунды" }
-            else { ending = "секунд" }
-            return ("Встреча в \(name)", "Запись начнется через \(count) \(ending). \(Self.recordingPromptHoldHint)")
+            let duration = GrafL10n.secondsInDuration(max(0, seconds))
+            return (
+                GrafL10n.format("notif.card.promptTitle", ["app": name]),
+                GrafL10n.format("notif.card.promptMessage", ["duration": duration, "hint": Self.recordingPromptHoldHint])
+            )
         case let .problem(title, message, _, _), let .preview(title, message): return (title, message)
-        case let .summaryReady(title, _): return ("Итоги готовы", title)
-        case .shortRecording: return ("Запись не сохранена", "Записи короче 30 секунд не сохраняются.")
+        case let .summaryReady(title, _): return (GrafL10n.tr("notif.card.summaryReadyTitle"), title)
+        case .shortRecording: return (GrafL10n.tr("notif.card.shortRecordingTitle"), GrafL10n.tr("notif.card.shortRecordingMessage"))
         }
     }
     public var accessibilitySummary: String {
         [text.title, text.message].filter { !$0.isEmpty }
             .map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
     }
-    fileprivate var actions: [(title: String, action: DesktopNotificationCardAction, primary: Bool)] {
+    var actions: [(title: String, action: DesktopNotificationCardAction, primary: Bool)] {
         switch self {
-        case let .meeting(_, _, linked, state, _):
+        case let .meeting(_, _, linked, state, _, _):
             if state == .opening { return [] }
             if linked && state == .failed {
-                return [("Повторить", .join, false), ("Открыть и записать", .joinAndRecord, true)]
+                return [(GrafL10n.tr("common.retry"), .join, false), (GrafL10n.tr("notif.card.openAndRecord"), .joinAndRecord, true)]
             }
-            return linked ? [("Открыть", .join, false), ("Открыть и записать", .joinAndRecord, true)]
-                : [("Начать запись", .record, true)]
-        case .recordingPrompt: return [("Не записывать", .skipRecordingPrompt, false), ("Записать", .record, true)]
+            return linked ? [(GrafL10n.tr("notif.card.open"), .join, false), (GrafL10n.tr("notif.card.openAndRecord"), .joinAndRecord, true)]
+                : [(GrafL10n.tr("capture.recordButton"), .record, true)]
+        case .recordingPrompt: return [(GrafL10n.tr("notif.card.dontRecord"), .skipRecordingPrompt, false), (GrafL10n.tr("notif.card.record"), .record, true)]
         case let .problem(_, _, title, session):
             guard !title.isEmpty, let session else { return [] }
             return [(title, .openRecording(session), true)]
         case let .summaryReady(_, session):
-            return [("Открыть запись", .openRecording(session), true)]
-        case .shortRecording: return [("Не показывать", .hideShortRecordings, false)]
+            return [(GrafL10n.tr("notif.action.openRecording"), .openRecording(session), true)]
+        case .shortRecording: return [(GrafL10n.tr("notif.card.dontShow"), .hideShortRecordings, false)]
         case .preview: return []
         }
     }
-    fileprivate var checkboxTitle: String? {
-        if case .recordingPrompt = self { return "Запомнить выбор" }
+    var checkboxTitle: String? {
+        if case .recordingPrompt = self { return GrafL10n.tr("notif.card.rememberChoice") }
         return nil
     }
     /// Что именно запомнится: зависит от кнопки, которую нажмут.
-    fileprivate var checkboxHelp: String? {
+    var checkboxHelp: String? {
         if case let .recordingPrompt(name, _, _) = self {
-            return "Если нажать «Записать», GRAF будет записывать встречи в \(name) всегда. Если «Не записывать» — никогда. Изменить можно в настройках."
+            return GrafL10n.format("notif.card.rememberChoiceHelp", ["app": name])
         }
         return nil
     }
@@ -169,20 +168,20 @@ public enum DesktopNotificationCardContent: Equatable, Sendable {
         }
     }
     /// Короткая подсказка в тексте карточки: почему отсчёт может стоять.
-    static let recordingPromptHoldHint = "Отсчет стоит, пока вы на карточке."
+    static var recordingPromptHoldHint: String { GrafL10n.tr("notif.card.promptHoldHint") }
     fileprivate var meetingService: DesktopMeetingService? {
-        if case let .meeting(_, _, _, _, service) = self { return service }
+        if case let .meeting(_, _, _, _, service, _) = self { return service }
         return nil
     }
-    fileprivate var isMeetingInProgress: Bool {
-        if case let .meeting(_, startText, _, state, _) = self, state == .idle {
-            return startText.hasPrefix("Идет сейчас")
+    var isMeetingInProgress: Bool {
+        if case let .meeting(_, _, _, state, _, isLiveNow) = self, state == .idle {
+            return isLiveNow
         }
         return false
     }
     fileprivate var iconName: String? {
         switch self {
-        case let .meeting(_, _, _, _, service): return service.symbolName
+        case let .meeting(_, _, _, _, service, _): return service.symbolName
         case .recordingPrompt: return "record.circle.fill"
         case .problem: return "exclamationmark.triangle.fill"
         case .summaryReady: return "checkmark.circle.fill"
@@ -931,7 +930,7 @@ public final class DesktopNotificationCardView: NSView {
         update(content, width: width, height: height)
     }
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) не поддерживается") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func prepareSlideIn(offset: CGFloat) {
         wantsLayer = true
@@ -1026,12 +1025,13 @@ public final class DesktopNotificationCardView: NSView {
     }
     static func countdownPillReservedWidth(scale: CGFloat) -> CGFloat {
         let font = countdownPillFont(scale: scale)
-        let maxTextWidth = ceil(("⏸ 8 с" as NSString).size(withAttributes: [.font: font]).width)
+        let sample = countdownPillText(seconds: Int(DesktopNotificationCardPresenter.recordingPromptDisplayDuration), held: true)
+        let maxTextWidth = ceil((sample as NSString).size(withAttributes: [.font: font]).width)
         return maxTextWidth + 16 + 8
     }
-    private static func countdownPillText(seconds: Int, held: Bool) -> String {
-        let count = max(0, seconds)
-        return held ? "⏸ \(count) с" : "\(count) с"
+    static func countdownPillText(seconds: Int, held: Bool) -> String {
+        let compact = GrafL10n.compactSeconds(max(0, seconds))
+        return held ? "⏸ \(compact)" : compact
     }
     static func scaled(_ font: NSFont, by scale: CGFloat) -> NSFont {
         NSFontManager.shared.convert(font, toSize: font.pointSize * max(1, scale))
@@ -1104,6 +1104,7 @@ public final class DesktopNotificationCardView: NSView {
         slideContainer.frame = bounds
         card.frame = NSRect(x: 14, y: 14, width: width, height: height)
         close.frame = NSRect(x: 0, y: 0, width: 28, height: 28)
+        close.refreshLocale()
         let visibleTextHeight = max(1, height - 24 - measured.controlsHeight)
         let scrolls = measured.textHeight > visibleTextHeight + 0.5
         let scrollWidth = max(1, width - 24 - (measured.inlineAction ? measured.inlineActionWidth + 12 : 0))
@@ -1112,7 +1113,7 @@ public final class DesktopNotificationCardView: NSView {
         textScroll.frame = NSRect(x: 12, y: 12 + textTopInset, width: scrollWidth, height: max(1, visibleTextHeight - textTopInset))
         textScroll.hasVerticalScroller = scrolls
         textScroll.scrollerStyle = .overlay
-        textScroll.setAccessibilityLabel("Текст уведомления")
+        textScroll.setAccessibilityLabel(GrafL10n.tr("notif.card.textScrollA11y"))
         let documentWidth = max(1, scrollWidth - (scrolls ? 16 : 0))
         let hasVisualSlot = next.iconName != nil || next.isShortRecording
         let textX: CGFloat = hasVisualSlot ? 38 : 4
@@ -1188,7 +1189,7 @@ public final class DesktopNotificationCardView: NSView {
                 }
             }
         }
-        if case let .meeting(_, _, _, _, service) = next {
+        if case let .meeting(_, _, _, _, service, _) = next {
             let stripeHeight = min(32, max(16, visibleTextHeight - 4))
             let centeredY = 12 + (visibleTextHeight - stripeHeight) / 2
             let maxY = max(16, height - 16 - stripeHeight)
@@ -1295,7 +1296,7 @@ public final class DesktopNotificationCardView: NSView {
     }
     private static func iconTileColors(for content: DesktopNotificationCardContent, dark: Bool) -> (background: NSColor, foreground: NSColor) {
         switch content {
-        case let .meeting(_, _, _, _, service) where service != .generic:
+        case let .meeting(_, _, _, _, service, _) where service != .generic:
             return (service.badgeColor, service.glyphForeground)
         case .meeting, .preview:
             let bg = accent(dark: dark).withAlphaComponent(dark ? 0.16 : 0.12)
@@ -1380,7 +1381,7 @@ private final class NotificationCardShortCallIcon: NSView {
         setAccessibilityElement(false)
     }
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) не поддерживается") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func isAccessibilityElement() -> Bool { false }
     override func viewDidChangeEffectiveAppearance() {
@@ -1477,7 +1478,7 @@ final class CardBackgroundView: NSView {
         applyStyle()
     }
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) не поддерживается") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     func configureMeetingAccent(visible: Bool, y: CGFloat, height: CGFloat, color: NSColor? = nil) {
         meetingAccent.isHidden = !visible
         meetingAccentY = y
@@ -1590,7 +1591,7 @@ private final class NotificationCardDecorativeView: NSView {
         setAccessibilityElement(false)
     }
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) не поддерживается") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func isAccessibilityElement() -> Bool { false }
 }
@@ -1628,16 +1629,20 @@ private final class NotificationCardCloseButton: NSButton {
         imagePosition = .imageOnly
         image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 9.5, weight: .medium))
-        setAccessibilityLabel("Закрыть уведомление")
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        toolTip = "Закрыть уведомление"
+        refreshLocale()
         focusRingType = .exterior
         wantsLayer = true
         applyTint()
     }
+    func refreshLocale() {
+        let label = GrafL10n.tr("notif.card.closeA11y")
+        setAccessibilityLabel(label)
+        toolTip = label
+    }
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) не поддерживается") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     func setRevealed(_ revealed: Bool, animated: Bool) {
         let target: CGFloat = revealed ? 1 : 0
         guard targetRevealed != revealed || (!animated && abs(alphaValue - target) > 0.01) else { return }
@@ -1716,7 +1721,7 @@ final class NotificationCardButton: NSButton {
         applyStyle()
     }
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) не поддерживается") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var needsPanelToBecomeKey: Bool { false }

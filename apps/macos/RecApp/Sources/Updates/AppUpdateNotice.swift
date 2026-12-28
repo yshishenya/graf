@@ -1,7 +1,9 @@
 import SwiftUI
+import TwoBrainRecShared
 
 /// The persistent reminder is native so it remains available without a cabinet connection.
 public struct AppUpdateNotice: View {
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     private let presentation: AppUpdatePresentation
     private let isActionEnabled: Bool
     private let onUpdate: () -> Void
@@ -13,6 +15,7 @@ public struct AppUpdateNotice: View {
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         if presentation.showsActionBanner {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) {
@@ -37,7 +40,7 @@ public struct AppUpdateNotice: View {
         VStack(alignment: .leading, spacing: 4) {
             Label(presentation.bannerTitle, systemImage: "arrow.down.circle")
                 .font(.callout.weight(.semibold))
-            Text(presentation.message ?? "Обновите GRAF, чтобы получить последние улучшения.")
+            Text(presentation.message ?? GrafL10n.tr("update.noticeDefaultMessage"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -55,8 +58,8 @@ public struct AppUpdateNotice: View {
         .tint(DesktopDesignTokens.accentSolid)
         .disabled(!isActionEnabled)
         .keyboardShortcut("u", modifiers: [.command, .shift])
-        .help("Проверить и открыть обновление (⇧⌘U)")
-        .accessibilityLabel("Открыть обновление GRAF")
+        .help(GrafL10n.tr("update.noticeButtonHelp"))
+        .accessibilityLabel(GrafL10n.tr("update.noticeButtonA11y"))
         .accessibilityIdentifier("graf.appUpdate.open")
     }
 }

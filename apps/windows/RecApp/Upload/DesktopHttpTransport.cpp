@@ -5,6 +5,7 @@
 #include "../Storage/Sha256.h"
 #include "../Storage/CalendarMatchEnvelope.h"
 #include "../Contracts/JsonReader.h"
+#include "../Support/AppStrings.h"
 
 #include <algorithm>
 #include <array>
@@ -421,6 +422,9 @@ Response request(const Config& config, const CustodyWideString& method, const Cu
         headers.append(wide.data(), wide.size()); headers.append(L"\r\n");
     };
     appendHeader(L"X-Client-Version", config.clientVersion);
+    const auto effectiveLocale = AppStrings::EffectiveLocaleTagUtf8();
+    appendHeader(L"Accept-Language", effectiveLocale);
+    appendHeader(L"X-GRAF-Locale", effectiveLocale);
     if (!config.workspaceId.empty()) {
         appendHeader(L"X-Workspace-Id", config.workspaceId);
     }
@@ -2384,7 +2388,7 @@ DesktopHttpTransport::DesktopAuthExchangeResult DesktopHttpTransport::exchangeDe
     DesktopAuthExchangeResult out;
     if (!DesktopUploadQueueService::validServerOrigin(origin) || codeVerifier.size() < 43 ||
         codeVerifier.size() > 128 || (code.empty() && manualCode.empty())) {
-        out.error = "Некорректные параметры подтверждения входа.";
+        out.error = std::string(AppStrings::TextUtf8(StringId::DesktopAuthInvalidParams));
         return out;
     }
     const auto safeToken = [](std::string_view value) {
@@ -2395,7 +2399,7 @@ DesktopHttpTransport::DesktopAuthExchangeResult DesktopHttpTransport::exchangeDe
     };
     if (!safeToken(codeVerifier) || (!code.empty() && (code.size() > 256 || !safeToken(code))) ||
         (!manualCode.empty() && (manualCode.size() != 6 || !safeToken(manualCode)))) {
-        out.error = "Некорректный формат кода подтверждения.";
+        out.error = std::string(AppStrings::TextUtf8(StringId::DesktopAuthInvalidCodeFormat));
         return out;
     }
     std::string body = "{\"code_verifier\":\"";
@@ -2428,18 +2432,18 @@ DesktopHttpTransport::DesktopAuthExchangeResult DesktopHttpTransport::exchangeDe
     }
     out.status = response.status;
     if (response.transportFailed || response.nativeError) {
-        out.error = "Не удалось связаться с сервером GRAF. Проверьте интернет и попробуйте ещё раз.";
+        out.error = std::string(AppStrings::TextUtf8(StringId::DesktopAuthServerUnreachable));
         return out;
     }
     if (response.status != 200 || response.body.empty() || response.body.size() > 16384) {
-        out.error = response.status == 429
-            ? "Слишком много попыток. Подождите минуту и попробуйте снова."
-            : "Код недействителен или уже истёк. Начните вход в браузере заново.";
+        out.error = std::string(AppStrings::TextUtf8(response.status == 429
+            ? StringId::DesktopAuthTooManyAttempts
+            : StringId::DesktopAuthCodeExpired));
         return out;
     }
     const auto token = jsonStringField<std::string>(response.body, "session_token");
     if (!token || token->empty() || token->size() > 4096) {
-        out.error = "Сервер не вернул подтверждение сессии. Попробуйте войти снова.";
+        out.error = std::string(AppStrings::TextUtf8(StringId::DesktopAuthNoSessionConfirmation));
         return out;
     }
     out.sessionToken = *token;

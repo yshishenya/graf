@@ -1,4 +1,5 @@
   const initSummaryFormats = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     document.querySelectorAll("[data-summary-format-controls]").forEach((controls) => {
       if (controls.dataset.summaryFormatReady === "true") return;
       const button = controls.querySelector("[data-summary-format-button]");
@@ -83,8 +84,17 @@
       const setBusy = (busy) => {
         if (busy) close({ restoreFocus: false });
         button.disabled = busy;
-        if (refreshButton) refreshButton.disabled = busy;
+        controls.querySelectorAll("[data-summary-refresh-button], [data-summary-output-language]").forEach((control) => {
+          control.disabled = busy;
+        });
         controls.setAttribute("aria-busy", busy ? "true" : "false");
+      };
+      const selectedOutputLanguage = (trigger = null) => {
+        const buttonLang = trigger?.dataset?.outputLanguage?.trim?.() || "";
+        if (buttonLang) return buttonLang;
+        const select = controls.querySelector("[data-summary-output-language]")
+          || document.querySelector("[data-summary-output-language]");
+        return select?.value?.trim?.() || "";
       };
       const reloadAfterSummaryChange = (template = activeTemplate) => {
         const templateKey = typeof template === "string" ? template : template?.key;
@@ -118,62 +128,62 @@
         });
       };
       const candidateErrorCopy = (code) => ({
-        summary_transcript_too_large: "Расшифровка слишком большая для этого действия.",
-        summary_transcript_unavailable: "Расшифровка пока недоступна. Обновите страницу и попробуйте снова.",
-        summary_source_unavailable: "Источник итогов пока недоступен. Обновите страницу и попробуйте снова.",
-        transcript_unavailable: "Расшифровка пока недоступна. Обновите страницу и попробуйте снова.",
-        source_unavailable: "Источник итогов пока недоступен. Обновите страницу и попробуйте снова.",
-        summary_transcript_snapshot_invalid: "Расшифровка изменилась. Обновите страницу и попробуйте снова.",
-        summary_transcript_changed: "Расшифровка изменилась. Обновите страницу и запросите новый вариант.",
-        outcome_transcript_changed: "Расшифровка изменилась. Обновите страницу и запросите новый вариант.",
-        summary_dependency_unavailable: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
-        summary_generation_unavailable: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
-        summary_generation_deferred: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
-        summary_generation_retries_exhausted: "Не удалось завершить подготовку с нескольких попыток. Текущие итоги сохранены.",
-        summary_generation_ambiguous: "Не удалось подтвердить ответ модели. Обновите статус и повторите позже.",
-        summary_generation_blocked: "Это действие сейчас недоступно для выбранных итогов. Обновите страницу.",
-        summary_prompt_resolution_conflict: "Настройки формата изменились. Обновите страницу и попробуйте снова.",
-        summary_prompt_invalid: "Настройки выбранного формата недоступны. Выберите другой формат.",
-        summary_prompt_revoked: "Настройки выбранного формата обновились или недоступны. Выберите формат еще раз.",
-        summary_prompt_snapshot_corrupt: "Настройки выбранного формата недоступны. Выберите другой формат.",
-        summary_prompt_not_selected: "Не удалось определить настройки формата. Выберите формат еще раз.",
-        prompt_invalid: "Настройки выбранного формата недоступны. Выберите другой формат.",
-        summary_generation_in_progress: "Другой вариант уже готовится. Обновите статус через несколько секунд.",
-        generation_in_progress: "Другой вариант уже готовится. Обновите статус через несколько секунд.",
-        generation_call_not_completed: "Ответ модели не был сохранен полностью. Обновите статус.",
-        generation_call_content_incomplete: "Ответ модели не был сохранен полностью. Обновите статус.",
-        generation_call_content_hash_mismatch: "Не удалось проверить сохраненный ответ. Обновите статус.",
-        content_unavailable: "Ответ модели не был сохранен полностью. Обновите статус.",
-        input_too_large: "Расшифровка слишком большая для генерации итогов. Расшифровка и текущие итоги сохранены.",
-        summary_revision_conflict: "Итоги уже изменились. Обновите страницу.",
-        revision_changed: "Итоги уже изменились. Обновите страницу.",
-        summary_result_invalid: "Модель вернула неподтвержденный результат. Можно попробовать другой вариант.",
-        result_invalid: "Модель вернула неподтвержденный результат. Можно попробовать другой вариант.",
-        source_changed: "Расшифровка изменилась. Обновите страницу и запросите новый вариант.",
-        template_unavailable: "Этот формат больше недоступен. Выберите другой формат.",
-        summary_type_not_found: "Выбранный формат не найден. Выберите другой активный формат.",
-        summary_type_unavailable: "Выбранный формат больше недоступен. Выберите другой активный формат.",
-        summary_type_retired: "Этот формат больше не поддерживается. Выберите другой активный формат.",
-        provider_outcome_unknown: "Не удалось подтвердить ответ модели. Проверьте статус и повторите позже.",
-        temporary_unavailable: "Сервис временно недоступен. Текущие итоги сохранены.",
-        prompt_unavailable: "Настройки формата временно недоступны. Текущие итоги сохранены.",
-        provider_unavailable: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
-        summary_request_unavailable: "Не удалось связаться с сервисом итогов. Текущие итоги сохранены.",
-        summary_poll_unavailable: "Не удалось обновить статус нового варианта. Текущие итоги сохранены.",
-        summary_candidate_not_found: "Новый вариант больше недоступен. Обновите страницу.",
-        summary_generation_forbidden: "У вас больше нет доступа к созданию итогов.",
-        generation_failed: "Не удалось проверить новый вариант. Обновите страницу.",
-        meeting_deleting: "Встреча удаляется. Новый вариант создать нельзя.",
-        meeting_deleted: "Встреча удалена.",
-        cancelled: "Подготовка нового варианта отменена.",
-        dismissed: "Вариант закрыт. Текущие итоги сохранены.",
-        meeting_deletion_active: "Встреча удаляется. Новый вариант больше недоступен.",
-        summary_candidate_expired: "Вариант устарел. Текущие итоги сохранены.",
-        summary_same_format_noop: "Этот формат уже выбран. Нажмите «Обновить итоги», чтобы создать новый вариант.",
-        summary_template_unavailable: "Выбранный формат больше недоступен. Выберите другой активный формат.",
-        summary_refresh_intent_missing: "Не удалось подтвердить обновление. Выберите «Обновить итоги» еще раз.",
-        summary_source_revision_stale: "Расшифровка изменилась. Текущие итоги сохранены."
-      }[code] || "Не удалось подготовить новый вариант. Текущие итоги сохранены.");
+        summary_transcript_too_large: tr("summary.err.transcript_too_large", "Расшифровка слишком большая для этого действия."),
+        summary_transcript_unavailable: tr("summary.err.transcript_unavailable", "Расшифровка пока недоступна. Обновите страницу и попробуйте снова."),
+        summary_source_unavailable: tr("summary.err.source_unavailable", "Источник итогов пока недоступен. Обновите страницу и попробуйте снова."),
+        transcript_unavailable: tr("summary.err.transcript_unavailable", "Расшифровка пока недоступна. Обновите страницу и попробуйте снова."),
+        source_unavailable: tr("summary.err.source_unavailable", "Источник итогов пока недоступен. Обновите страницу и попробуйте снова."),
+        summary_transcript_snapshot_invalid: tr("summary.err.transcript_snapshot_invalid", "Расшифровка изменилась. Обновите страницу и попробуйте снова."),
+        summary_transcript_changed: tr("summary.err.transcript_changed", "Расшифровка изменилась. Обновите страницу и запросите новый вариант."),
+        outcome_transcript_changed: tr("summary.err.transcript_changed", "Расшифровка изменилась. Обновите страницу и запросите новый вариант."),
+        summary_dependency_unavailable: tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."),
+        summary_generation_unavailable: tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."),
+        summary_generation_deferred: tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."),
+        summary_generation_retries_exhausted: tr("summary.err.retries_exhausted", "Не удалось завершить подготовку с нескольких попыток. Текущие итоги сохранены."),
+        summary_generation_ambiguous: tr("summary.err.ambiguous", "Не удалось подтвердить ответ модели. Обновите статус и повторите позже."),
+        summary_generation_blocked: tr("summary.err.blocked", "Это действие сейчас недоступно для выбранных итогов. Обновите страницу."),
+        summary_prompt_resolution_conflict: tr("summary.err.prompt_conflict", "Настройки формата изменились. Обновите страницу и попробуйте снова."),
+        summary_prompt_invalid: tr("summary.err.prompt_invalid", "Настройки выбранного формата недоступны. Выберите другой формат."),
+        summary_prompt_revoked: tr("summary.err.prompt_revoked", "Настройки выбранного формата обновились или недоступны. Выберите формат еще раз."),
+        summary_prompt_snapshot_corrupt: tr("summary.err.prompt_invalid", "Настройки выбранного формата недоступны. Выберите другой формат."),
+        summary_prompt_not_selected: tr("summary.err.prompt_not_selected", "Не удалось определить настройки формата. Выберите формат еще раз."),
+        prompt_invalid: tr("summary.err.prompt_invalid", "Настройки выбранного формата недоступны. Выберите другой формат."),
+        summary_generation_in_progress: tr("summary.err.in_progress", "Другой вариант уже готовится. Обновите статус через несколько секунд."),
+        generation_in_progress: tr("summary.err.in_progress", "Другой вариант уже готовится. Обновите статус через несколько секунд."),
+        generation_call_not_completed: tr("summary.err.call_incomplete", "Ответ модели не был сохранен полностью. Обновите статус."),
+        generation_call_content_incomplete: tr("summary.err.call_incomplete", "Ответ модели не был сохранен полностью. Обновите статус."),
+        generation_call_content_hash_mismatch: tr("summary.err.hash_mismatch", "Не удалось проверить сохраненный ответ. Обновите статус."),
+        content_unavailable: tr("summary.err.call_incomplete", "Ответ модели не был сохранен полностью. Обновите статус."),
+        input_too_large: tr("summary.err.input_too_large", "Расшифровка слишком большая для генерации итогов. Расшифровка и текущие итоги сохранены."),
+        summary_revision_conflict: tr("summary.err.revision_conflict", "Итоги уже изменились. Обновите страницу."),
+        revision_changed: tr("summary.err.revision_conflict", "Итоги уже изменились. Обновите страницу."),
+        summary_result_invalid: tr("summary.err.result_invalid", "Модель вернула неподтвержденный результат. Можно попробовать другой вариант."),
+        result_invalid: tr("summary.err.result_invalid", "Модель вернула неподтвержденный результат. Можно попробовать другой вариант."),
+        source_changed: tr("summary.err.transcript_changed", "Расшифровка изменилась. Обновите страницу и запросите новый вариант."),
+        template_unavailable: tr("summary.err.template_unavailable", "Этот формат больше недоступен. Выберите другой формат."),
+        summary_type_not_found: tr("summary.err.type_not_found", "Выбранный формат не найден. Выберите другой активный формат."),
+        summary_type_unavailable: tr("summary.err.type_unavailable", "Выбранный формат больше недоступен. Выберите другой активный формат."),
+        summary_type_retired: tr("summary.err.type_retired", "Этот формат больше не поддерживается. Выберите другой активный формат."),
+        provider_outcome_unknown: tr("summary.err.provider_unknown", "Не удалось подтвердить ответ модели. Проверьте статус и повторите позже."),
+        temporary_unavailable: tr("summary.err.temporary_unavailable", "Сервис временно недоступен. Текущие итоги сохранены."),
+        prompt_unavailable: tr("summary.err.prompt_unavailable", "Настройки формата временно недоступны. Текущие итоги сохранены."),
+        provider_unavailable: tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."),
+        summary_request_unavailable: tr("summary.err.request_unavailable", "Не удалось связаться с сервисом итогов. Текущие итоги сохранены."),
+        summary_poll_unavailable: tr("summary.err.poll_unavailable", "Не удалось обновить статус нового варианта. Текущие итоги сохранены."),
+        summary_candidate_not_found: tr("summary.err.candidate_not_found", "Новый вариант больше недоступен. Обновите страницу."),
+        summary_generation_forbidden: tr("summary.err.forbidden", "У вас больше нет доступа к созданию итогов."),
+        generation_failed: tr("summary.err.generation_failed", "Не удалось проверить новый вариант. Обновите страницу."),
+        meeting_deleting: tr("summary.err.meeting_deleting", "Встреча удаляется. Новый вариант создать нельзя."),
+        meeting_deleted: tr("summary.err.meeting_deleted", "Встреча удалена."),
+        cancelled: tr("summary.err.cancelled", "Подготовка нового варианта отменена."),
+        dismissed: tr("summary.err.dismissed", "Вариант закрыт. Текущие итоги сохранены."),
+        meeting_deletion_active: tr("summary.err.meeting_deletion_active", "Встреча удаляется. Новый вариант больше недоступен."),
+        summary_candidate_expired: tr("summary.err.candidate_expired", "Вариант устарел. Текущие итоги сохранены."),
+        summary_same_format_noop: tr("summary.err.same_format_noop", "Этот формат уже выбран. Нажмите «Обновить итоги», чтобы создать новый вариант."),
+        summary_template_unavailable: tr("summary.err.type_unavailable", "Выбранный формат больше недоступен. Выберите другой активный формат."),
+        summary_refresh_intent_missing: tr("summary.err.refresh_intent_missing", "Не удалось подтвердить обновление. Выберите «Обновить итоги» еще раз."),
+        summary_source_revision_stale: tr("summary.err.source_revision_stale", "Расшифровка изменилась. Текущие итоги сохранены.")
+      }[code] || tr("summary.err.generic", "Не удалось подготовить новый вариант. Текущие итоги сохранены."));
       const retryCandidateAction = (candidate = {}) => {
         if (typeof candidate === "string") {
           if ([
@@ -184,17 +194,17 @@
             "summary_same_format_noop", "summary_source_revision_stale",
             "summary_generation_in_progress"
           ].includes(candidate)) {
-            return { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
+            return { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true };
           }
           if (candidate === "summary_template_unavailable") {
-            return { text: "Выбрать формат", action: openFormatPicker, primary: true };
+            return { text: tr("summary.action.choose_format", "Выбрать формат"), action: openFormatPicker, primary: true };
           }
-          return { text: "Обновить итоги", action: requestCurrentRefresh, primary: true };
+          return { text: tr("summary.action.refresh_notes", "Обновить итоги"), action: () => requestCurrentRefresh(), primary: true };
         }
         if (candidate.next_action === "new_candidate") {
           const template = templateFromCandidate(candidate) || activeTemplate;
           return {
-            text: "Создать новый вариант",
+            text: tr("summary.action.create_new_variant", "Создать новый вариант"),
             action: () => template && requestCandidate(template, {
               requestIntent: "manual_refresh",
               requestIntentId: newRequestIntentId()
@@ -205,7 +215,7 @@
         if (candidate.retryable) {
           const template = templateFromCandidate(candidate) || activeTemplate;
           return {
-            text: "Попробовать еще раз",
+            text: tr("summary.action.try_again", "Попробовать еще раз"),
             action: () => template && requestCandidate(template, {
               requestIntent: "manual_refresh",
               requestIntentId: newRequestIntentId()
@@ -214,7 +224,7 @@
           };
         }
         if (candidate.next_action === "refresh" || candidate.next_action === "refresh_status") {
-          return { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
+          return { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true };
         }
         return null;
       };
@@ -225,7 +235,7 @@
           || [408, 425, 429].includes(error?.status);
         if (transientTransportFailure) {
           return {
-            text: "Попробовать еще раз",
+            text: tr("summary.action.try_again", "Попробовать еще раз"),
             action: () => template && requestCandidate(template, {
               requestIntent: "manual_refresh",
               requestIntentId: newRequestIntentId()
@@ -257,7 +267,7 @@
           "summary_candidate_not_found",
           "summary_generation_forbidden"
         ].includes(code)) {
-          return { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
+          return { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true };
         }
         if ([
           "summary_dependency_unavailable",
@@ -277,7 +287,7 @@
           "litellm_retryable_response"
         ].includes(code)) {
           return {
-            text: "Попробовать еще раз",
+            text: tr("summary.action.try_again", "Попробовать еще раз"),
             action: () => template && requestCandidate(template, {
               requestIntent: "manual_refresh",
               requestIntentId: newRequestIntentId()
@@ -319,7 +329,7 @@
         pollDeadline = Date.now() + 5 * 60 * 1000;
         pollDelay = 1500;
         setBusy(true);
-        showStatus("Проверяем новую версию. Текущие итоги остаются доступны.");
+        showStatus(tr("summary.status.checking_version", "Проверяем новую версию. Текущие итоги остаются доступны."));
         schedulePoll(candidate, generation);
       };
       const mutate = async (url, method, body) => {
@@ -371,10 +381,12 @@
           if (pendingLabel) {
             pendingLabel.hidden = false;
             pendingLabel.textContent = activeTemplate?.name
-              ? `Готовим вариант: ${activeTemplate.name}`
-              : "Готовим новый вариант";
+              ? tr("summary.pending_named", "Готовим вариант: {name}", { name: activeTemplate.name })
+              : tr("summary.pending_generic", "Готовим новый вариант");
           }
-          showStatus(`Готовим формат «${candidate.format_name || activeTemplate?.name || "итогов"}». Текущие итоги остаются доступны.`);
+          showStatus(tr("summary.status.preparing_format", "Готовим формат «{name}». Текущие итоги остаются доступны.", {
+            name: candidate.format_name || activeTemplate?.name || tr("summary.notes_genitive", "итогов"),
+          }));
           return;
         }
         window.clearTimeout(pollingTimer);
@@ -384,73 +396,76 @@
         if (pendingLabel) pendingLabel.hidden = true;
         if (candidate.state === "ready") {
           showStatus(
-            `Новая версия «${candidate.format_name || activeTemplate?.name || "итогов"}» проверена. Обновите экран, чтобы увидеть результат.`,
+            tr("summary.status.ready_reload", "Новая версия «{name}» проверена. Обновите экран, чтобы увидеть результат.", {
+              name: candidate.format_name || activeTemplate?.name || tr("summary.notes_genitive", "итогов"),
+            }),
             "ready",
-            [{ text: "Обновить экран", action: reloadAfterSummaryChange, primary: true }],
+            [{ text: tr("summary.action.refresh_view", "Обновить экран"), action: reloadAfterSummaryChange, primary: true }],
           );
           return;
         }
         if (candidate.state === "accepted") {
-          showStatus("Итоги обновлены. Обновляем экран.", "ready");
+          showStatus(tr("summary.status.accepted", "Итоги обновлены. Обновляем экран."), "ready");
           window.setTimeout(reloadAfterSummaryChange, 0);
           return;
         }
         if (candidate.state === "expired") {
           const retry = retryCandidateAction(candidate) || {
-            text: "Обновить страницу", action: () => window.location.reload(), primary: true
+            text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
           };
-          showStatus("Новая версия устарела. Текущие итоги сохранены — запустите обновление еще раз.", "failed", [
+          showStatus(tr("summary.status.expired", "Новая версия устарела. Текущие итоги сохранены — запустите обновление еще раз."), "failed", [
             retry
           ]);
           return;
         }
         if (candidate.state === "stale") {
           const retry = retryCandidateAction(candidate) || {
-            text: "Обновить страницу", action: () => window.location.reload(), primary: true
+            text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
           };
-          showStatus("Расшифровка изменилась, поэтому новая версия закрыта. Текущие итоги сохранены.", "failed", [
+          showStatus(tr("summary.status.stale", "Расшифровка изменилась, поэтому новая версия закрыта. Текущие итоги сохранены."), "failed", [
             retry
           ]);
           return;
         }
         if (candidate.state === "blocked") {
           const retry = retryCandidateAction(candidate) || {
-            text: "Обновить страницу", action: () => window.location.reload(), primary: true
+            text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
           };
-          showStatus("Сервис генерации временно недоступен. Текущие итоги сохранены.", "failed", [
+          showStatus(tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."), "failed", [
             retry
           ]);
           return;
         }
         if (candidate.state === "closed") {
           const retry = retryCandidateAction(candidate) || {
-            text: "Обновить страницу", action: () => window.location.reload(), primary: true
+            text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
           };
-          showStatus("Вариант закрыт, текущие итоги сохранены.", "failed", [
+          showStatus(tr("summary.status.closed", "Вариант закрыт, текущие итоги сохранены."), "failed", [
             retry
           ]);
           return;
         }
         const retry = retryCandidateAction(candidate) || {
-          text: "Обновить страницу", action: () => window.location.reload(), primary: true
+          text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
         };
-        showStatus("Не удалось подготовить новый вариант. Текущие итоги сохранены.", "failed", [retry]);
+        showStatus(tr("summary.err.generic", "Не удалось подготовить новый вариант. Текущие итоги сохранены."), "failed", [retry]);
         return true;
       };
       const schedulePoll = (candidate, generation = candidateRequestGeneration) => {
+        const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
         if (generation !== candidateRequestGeneration || !controls.isConnected) return;
         window.clearTimeout(pollingTimer);
         pollingTimer = null;
         if (document.hidden) {
           setBusy(false);
-          showStatus("Проверка приостановлена в фоне. Она продолжится при возвращении.", "generating", [
-            { text: "Продолжить", action: () => resumeCandidatePolling(candidate, generation), primary: true }
+          showStatus(tr("summary.status.paused_background", "Проверка приостановлена в фоне. Она продолжится при возвращении."), "generating", [
+            { text: tr("common.continue", "Продолжить"), action: () => resumeCandidatePolling(candidate, generation), primary: true }
           ]);
           return;
         }
         if (pollAttempts >= 40 || (pollDeadline && Date.now() >= pollDeadline)) {
           pollDelay = 15000;
-          showStatus("Подготовка занимает больше обычного. Продолжим проверять автоматически.", "slow");
+          showStatus(tr("summary.status.slow", "Подготовка занимает больше обычного. Продолжим проверять автоматически."), "slow");
         }
         pollingTimer = window.setTimeout(() => {
           pollingTimer = null;
@@ -462,8 +477,8 @@
         if (document.hidden) {
           pollingTimer = null;
           setBusy(false);
-          showStatus("Проверка приостановлена в фоне. Она продолжится при возвращении.", "generating", [
-            { text: "Продолжить", action: () => resumeCandidatePolling(candidate, generation), primary: true }
+          showStatus(tr("summary.status.paused_background", "Проверка приостановлена в фоне. Она продолжится при возвращении."), "generating", [
+            { text: tr("common.continue", "Продолжить"), action: () => resumeCandidatePolling(candidate, generation), primary: true }
           ]);
           return;
         }
@@ -504,14 +519,14 @@
             || [408, 425, 429].includes(error?.status);
           const retry = transientPollFailure
             ? {
-                text: "Проверить снова",
+                text: tr("summary.action.check_again", "Проверить снова"),
                 action: () => resumeCandidatePolling(candidate, generation),
                 primary: true
               }
             : retryTerminalCandidateAction(code);
           showStatus(
             transientPollFailure
-              ? "Не удалось обновить новый вариант. Текущие итоги сохранены."
+              ? tr("summary.status.poll_failed", "Не удалось обновить новый вариант. Текущие итоги сохранены.")
               : candidateErrorCopy(code),
             "failed",
             retry ? [retry] : []
@@ -524,7 +539,8 @@
       };
       const requestCandidate = async (template, {
         requestIntent = "manual_format",
-        requestIntentId = null
+        requestIntentId = null,
+        outputLanguage = null
       } = {}) => {
         if (!template || !meetingId) return;
         const generation = ++candidateRequestGeneration;
@@ -534,18 +550,20 @@
         activeRequestIntentId = requestIntentId;
         const currentTemplateKey = controls.dataset.currentTemplateKey || "";
         const currentTemplateVersion = Number(controls.dataset.currentTemplateVersion || "1");
+        const resolvedOutputLanguage = outputLanguage || selectedOutputLanguage();
         if (
           requestIntent === "manual_format"
+          && (!resolvedOutputLanguage || resolvedOutputLanguage === "auto")
           && template.key === currentTemplateKey
           && template.version === currentTemplateVersion
         ) {
           candidateRequestInFlightGeneration = null;
           setBusy(false);
           showStatus(
-            "Этот формат уже выбран. Нажмите «Обновить итоги», чтобы создать новый вариант.",
+            tr("summary.err.same_format_noop", "Этот формат уже выбран. Нажмите «Обновить итоги», чтобы создать новый вариант."),
             "ready",
             [{
-              text: "Обновить итоги",
+              text: tr("summary.action.refresh_notes", "Обновить итоги"),
               action: () => requestCurrentRefresh(),
               primary: true
             }]
@@ -555,9 +573,9 @@
         setBusy(true);
         if (pendingLabel) {
           pendingLabel.hidden = false;
-          pendingLabel.textContent = `Готовим вариант: ${template.name}`;
+          pendingLabel.textContent = tr("summary.pending_named", "Готовим вариант: {name}", { name: template.name });
         }
-        showStatus(`Готовим формат «${template.name}». Текущие итоги остаются доступны.`);
+        showStatus(tr("summary.status.preparing_format", "Готовим формат «{name}». Текущие итоги остаются доступны.", { name: template.name }));
         try {
           const expectedCurrentOutcomeSetId = await currentOutcomeSetIdForTemplate(template);
           const body = {
@@ -568,6 +586,7 @@
             request_intent: requestIntent
           };
           if (requestIntentId) body.request_intent_id = requestIntentId;
+          if (resolvedOutputLanguage) body.output_language = resolvedOutputLanguage;
           const candidate = await mutate(
             `/api/v1/cabinet/meetings/${meetingId}/summary-candidates`,
             "POST",
@@ -590,7 +609,7 @@
           const retry = code === "summary_template_unavailable"
             ? retryCandidateAction(code)
             : candidateErrorAction(code, activeTemplate, error)
-              || { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
+              || { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true };
           showStatus(candidateErrorCopy(code), "failed", [retry]);
         } finally {
           if (generation === candidateRequestGeneration) candidateRequestInFlightGeneration = null;
@@ -599,7 +618,7 @@
       const currentTemplate = async () => {
         const key = controls.dataset.currentTemplateKey || "";
         const version = Number(controls.dataset.currentTemplateVersion || "1");
-        const name = controls.dataset.currentTemplateName || "итогов";
+        const name = controls.dataset.currentTemplateName || tr("summary.notes_genitive", "итогов");
         const local = options().find((option) => option.dataset.templateKey === key);
         if (local) return templateFrom(local);
         try {
@@ -645,6 +664,7 @@
         return payload.current_outcome_set_id || null;
       };
        const pollSummaryRefresh = async (template, generation) => {
+        const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
         if (generation !== candidateRequestGeneration || !controls.isConnected) return;
         if (document.hidden) {
           pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), 15000);
@@ -671,7 +691,7 @@
           const retryWaiting = ["blocked", "deferred"].includes(state)
             && Boolean(payload.attempt?.poll_after_ms);
           if (["preparing", "updating"].includes(state) || retryWaiting) {
-            showStatus("Обновляем итоги. Текущие итоги остаются доступны.");
+            showStatus(tr("summary.status.refreshing", "Обновляем итоги. Текущие итоги остаются доступны."));
             pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), Date.now() > pollDeadline ? 15000 : 3000);
             return;
           }
@@ -679,17 +699,17 @@
           candidateRequestInFlightGeneration = null;
           setBusy(false);
           if (payload.current_outcome_set_id && payload.current_outcome_set_id !== refreshBaselineOutcomeSetId && state === "idle") {
-            showStatus("Итоги обновлены. Обновляем экран.", "ready");
+            showStatus(tr("summary.status.accepted", "Итоги обновлены. Обновляем экран."), "ready");
             window.setTimeout(() => reloadAfterSummaryChange(template), 0);
           } else {
-            showStatus("Обновление не завершено. Текущие итоги сохранены.", "failed", [
-              { text: "Обновить страницу", action: () => window.location.reload(), primary: true }
+            showStatus(tr("summary.status.refresh_incomplete", "Обновление не завершено. Текущие итоги сохранены."), "failed", [
+              { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true }
             ]);
           }
         } catch (error) {
           if (isMeetingDetailRecoveredError(error) || generation !== candidateRequestGeneration || !controls.isConnected) return;
           if (error instanceof TypeError || !error.status || error.status >= 500 || [408, 425, 429].includes(error.status)) {
-            showStatus("Связь временно недоступна. Продолжим проверять автоматически.", "slow");
+            showStatus(tr("summary.status.offline_retry", "Связь временно недоступна. Продолжим проверять автоматически."), "slow");
             pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), 15000);
             return;
           }
@@ -698,38 +718,41 @@
           setBusy(false);
           const code = error instanceof Error ? error.message : "summary_poll_unavailable";
           showStatus(candidateErrorCopy(code), "failed", [
-            { text: "Обновить страницу", action: () => window.location.reload(), primary: true }
+            { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true }
           ]);
         }
       };
-      const requestSummaryRefresh = async (template, requestIntentId, generation) => {
+      const requestSummaryRefresh = async (template, requestIntentId, generation, outputLanguage = "") => {
         if (!template?.key || generation !== candidateRequestGeneration) return;
         activeTemplate = template;
         activeRequestIntent = "manual_refresh";
         activeRequestIntentId = requestIntentId;
         setBusy(true);
-        showStatus("Обновляем итоги. Текущие итоги остаются доступны.");
+        showStatus(tr("summary.status.refreshing", "Обновляем итоги. Текущие итоги остаются доступны."));
         try {
           refreshBaselineOutcomeSetId = await currentOutcomeSetIdForTemplate(template);
           if (generation !== candidateRequestGeneration || !controls.isConnected) return;
+          const resolvedOutputLanguage = outputLanguage || selectedOutputLanguage();
+          const refreshBody = {
+            schema_version: 1,
+            idempotency_key: requestIntentId,
+            expected_current_outcome_set_id: refreshBaselineOutcomeSetId,
+            template_id: template.id || null,
+            template_version: template.version,
+            generation_options: resolvedOutputLanguage ? { output_language: resolvedOutputLanguage } : {}
+          };
+          if (resolvedOutputLanguage) refreshBody.output_language = resolvedOutputLanguage;
           const payload = await mutate(
             `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}/refresh`,
             "POST",
-            {
-              schema_version: 1,
-              idempotency_key: requestIntentId,
-              expected_current_outcome_set_id: refreshBaselineOutcomeSetId,
-              template_id: template.id || null,
-              template_version: template.version,
-              generation_options: {}
-            }
+            refreshBody
           );
           if (generation !== candidateRequestGeneration) return;
           currentOutcomeSetId = payload.current_outcome_set_id || currentOutcomeSetId;
           pollAttempts = 0;
           pollDeadline = Date.now() + 5 * 60 * 1000;
           pollDelay = 1200;
-          showStatus("Обновляем итоги. Текущие итоги остаются доступны.");
+          showStatus(tr("summary.status.refreshing", "Обновляем итоги. Текущие итоги остаются доступны."));
           pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), pollDelay);
         } catch (error) {
           if (isMeetingDetailRecoveredError(error) || generation !== candidateRequestGeneration) return;
@@ -737,14 +760,15 @@
           candidateRequestInFlightGeneration = null;
           const code = error instanceof Error ? error.message : "summary_request_unavailable";
           showStatus(candidateErrorCopy(code), "failed", [
-            { text: "Обновить страницу", action: () => window.location.reload(), primary: true }
+            { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true }
           ]);
         }
        };
-      const requestCurrentRefresh = async () => {
+      const requestCurrentRefresh = async (trigger = null) => {
         // Invalidate an in-flight history load before resolving the current template.
         const refreshGeneration = ++candidateRequestGeneration;
         candidateRequestInFlightGeneration = refreshGeneration;
+        const outputLanguage = selectedOutputLanguage(trigger instanceof Element ? trigger : null);
         const template = await currentTemplate();
         if (refreshGeneration !== candidateRequestGeneration) return;
         if (!template.key) {
@@ -752,7 +776,7 @@
           openFormatPicker();
           return;
         }
-        await requestSummaryRefresh(template, newRequestIntentId(), refreshGeneration);
+        await requestSummaryRefresh(template, newRequestIntentId(), refreshGeneration, outputLanguage);
       };
       const newRequestIntentId = () => typeof window.crypto?.randomUUID === "function"
           ? window.crypto.randomUUID()
@@ -770,37 +794,46 @@
               const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
               return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
             })();
-      const requestTemplateVariant = async (template) => {
+      const requestTemplateVariant = async (template, outputLanguage = "") => {
         if (!template?.key || !meetingId) return;
         const generation = ++candidateRequestGeneration;
         candidateRequestInFlightGeneration = generation;
         setBusy(true);
+        const resolvedOutputLanguage = outputLanguage || selectedOutputLanguage();
         try {
-          const response = await fetch(
-            `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}`,
-            { credentials: "same-origin", cache: "no-store" }
-          );
-          if (generation !== candidateRequestGeneration || !controls.isConnected) return;
-          if (response.ok) {
-            const payload = await response.json().catch(() => ({}));
+          if (!resolvedOutputLanguage || resolvedOutputLanguage === "auto") {
+            const response = await fetch(
+              `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}`,
+              { credentials: "same-origin", cache: "no-store" }
+            );
             if (generation !== candidateRequestGeneration || !controls.isConnected) return;
-            if (
-              payload?.current_outcome_set_id
-              && (!payload?.catalog_entry || payload.catalog_entry.result_state === "ready")
-            ) {
-              activeTemplate = template;
-              if (candidateRequestInFlightGeneration === generation) candidateRequestInFlightGeneration = null;
-              setBusy(false);
-              reloadAfterSummaryChange(template);
-              return;
+            if (response.ok) {
+              const payload = await response.json().catch(() => ({}));
+              if (generation !== candidateRequestGeneration || !controls.isConnected) return;
+              if (
+                payload?.current_outcome_set_id
+                && (!payload?.catalog_entry || payload.catalog_entry.result_state === "ready")
+              ) {
+                activeTemplate = template;
+                if (candidateRequestInFlightGeneration === generation) candidateRequestInFlightGeneration = null;
+                setBusy(false);
+                reloadAfterSummaryChange(template);
+                return;
+              }
             }
           }
         } catch (_error) {
           if (generation !== candidateRequestGeneration || !controls.isConnected) return;
         }
-        await requestCandidate(template, { requestIntent: "manual_format" });
+        await requestCandidate(template, { requestIntent: "manual_format", outputLanguage: resolvedOutputLanguage });
       };
-      refreshButton?.addEventListener("click", requestCurrentRefresh);
+      const refreshButtons = controls.querySelectorAll("[data-summary-refresh-button]");
+      refreshButtons.forEach((btn) => {
+        btn.addEventListener("click", () => requestCurrentRefresh(btn));
+      });
+      if (!refreshButtons.length && refreshButton) {
+        refreshButton.addEventListener("click", () => requestCurrentRefresh(refreshButton));
+      }
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden && pollingTimer === null && candidateRequestInFlightGeneration === null) {
           const stored = window.sessionStorage.getItem(candidateStorageKey);
@@ -840,10 +873,10 @@
       const showCurrentFormatAction = (template) => {
         activeTemplate = template;
         showStatus(
-          "Этот формат уже выбран. Если хотите обновить итоги, создайте новый вариант.",
+          tr("summary.status.already_selected", "Этот формат уже выбран. Если хотите обновить итоги, создайте новый вариант."),
           "ready",
           [{
-            text: "Создать новый вариант",
+            text: tr("summary.action.create_new_variant", "Создать новый вариант"),
             action: () => requestCurrentRefresh(),
             primary: true
           }]
@@ -859,7 +892,7 @@
         const option = document.createElement("button");
         const safeName = typeof template.name === "string" && template.name.trim()
           ? template.name.trim()
-          : "Личный формат";
+          : tr("summary.personal_format", "Личный формат");
         option.type = "button";
         option.tabIndex = -1;
         option.setAttribute("role", "option");
@@ -870,7 +903,7 @@
         option.dataset.templateVersion = String(Number(template.version) || 1);
         option.dataset.templateName = safeName;
         option.dataset.templatePurpose = typeof template.purpose === "string" && template.purpose.trim()
-          ? template.purpose.trim() : "Личный формат итогов";
+          ? template.purpose.trim() : tr("summary.personal_format_purpose", "Личный формат итогов");
         const icon = document.createElement("span");
         icon.className = "summary-format-icon";
         icon.setAttribute("aria-hidden", "true");
@@ -905,7 +938,7 @@
         if (!personalHost || personalLoading || personalLoaded) return;
         personalLoading = true;
         if (loadStatus) {
-          loadStatus.textContent = "Загружаем личные форматы…";
+          loadStatus.textContent = tr("summary.loading_personal", "Загружаем личные форматы…");
           loadStatus.hidden = false;
         }
         try {
@@ -920,7 +953,7 @@
           if (loadStatus) { loadStatus.textContent = ""; loadStatus.hidden = true; }
         } catch (_error) {
           if (!controls.isConnected || !loadStatus) return;
-          loadStatus.textContent = "Личные форматы не загрузились. Откройте «Все форматы» еще раз или перейдите в настройки.";
+          loadStatus.textContent = tr("summary.personal_load_failed_picker", "Личные форматы не загрузились. Откройте «Все форматы» еще раз или перейдите в настройки.");
           loadStatus.hidden = !back || back.hidden;
         } finally {
           personalLoading = false;
@@ -979,11 +1012,12 @@
         if (!option || option.disabled || button.disabled || option.closest("[hidden]")) return;
         close();
         const template = templateFrom(option);
-        if (isCurrentFormat(template)) {
+        const optionLang = selectedOutputLanguage(option);
+        if (isCurrentFormat(template) && (!optionLang || optionLang === "auto")) {
           showCurrentFormatAction(template);
           return;
         }
-        requestTemplateVariant(template);
+        requestTemplateVariant(template, optionLang);
       });
       popover.addEventListener("pointerdown", (event) => {
         const target = event.target.closest?.("button, a");
@@ -997,7 +1031,7 @@
       const describeOption = (event) => {
         const option = event.target.closest?.("[data-summary-format-option]");
         if (!option || !description) return;
-        description.textContent = option.dataset.templatePurpose || "Личный формат итогов";
+        description.textContent = option.dataset.templatePurpose || tr("summary.personal_format_purpose", "Личный формат итогов");
         if (event.type === "focusin") {
           options().forEach((item) => { item.tabIndex = item === option ? 0 : -1; });
         }
@@ -1034,15 +1068,15 @@
         pollDeadline = Number(resumed.pollDeadline || (Date.now() + 5 * 60 * 1000));
         pollDelay = Number(resumed.pollDelay || 1500);
         setBusy(true);
-        showStatus("Проверяем новую версию. Текущие итоги остаются доступны.");
+        showStatus(tr("summary.status.checking_version", "Проверяем новую версию. Текущие итоги остаются доступны."));
         pollCandidate({ poll_url: resumed.poll_url });
         return true;
       };
       const initialCandidateLoadGeneration = candidateRequestGeneration;
       const showCandidateHistoryFailure = () => showStatus(
-        "Не удалось проверить сохраненные варианты. Текущие итоги доступны.",
+        tr("summary.status.history_failed", "Не удалось проверить сохраненные варианты. Текущие итоги доступны."),
         "attention",
-        [{ text: "Повторить", action: () => window.location.reload(), primary: true }]
+        [{ text: tr("common.retry", "Повторить"), action: () => window.location.reload(), primary: true }]
       );
       fetch(`/api/v1/cabinet/meetings/${meetingId}/summary-candidates`, {
         credentials: "same-origin",
@@ -1090,6 +1124,7 @@
   };
 
   const initSummaryTemplateSettings = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     document.querySelectorAll("[data-summary-template-settings]").forEach((settings) => {
       if (settings.dataset.summaryTemplateReady === "true") return;
       settings.dataset.summaryTemplateReady = "true";
@@ -1114,7 +1149,7 @@
       };
       const showSaveStatus = (element, queue, state, message) => {
         if(!element)return; element.hidden=!message;element.textContent=message;
-        if(["error","conflict"].includes(state)){const retry=document.createElement("button");retry.type="button";retry.className="button quiet";retry.textContent=state==="conflict"?"Применить мой выбор":"Повторить";retry.onclick=()=>queue.retry(state==="conflict");element.append(" ",retry);window.GRAFSettings.offerRemote(element,queue,state);}
+        if(["error","conflict"].includes(state)){const retry=document.createElement("button");retry.type="button";retry.className="button quiet";retry.textContent=state==="conflict"?tr("autosave.apply_mine","Применить мой выбор"):tr("common.retry","Повторить");retry.onclick=()=>queue.retry(state==="conflict");element.append(" ",retry);window.GRAFSettings.offerRemote(element,queue,state);}
       };
       let returnFocus = null;
       let returnFocusTemplateId = null;
@@ -1183,9 +1218,13 @@
         const purpose = form.elements.namedItem("purpose");
         const language = form.elements.namedItem("output_language");
         const detail = form.elements.namedItem("detail_level");
-        if (title) title.textContent = editingTemplate ? "Изменить формат" : "Новый формат";
+        if (title) title.textContent = editingTemplate
+          ? tr("summary.template.edit_title", "Изменить формат")
+          : tr("summary.template.new_title", "Новый формат");
         if (template) {
-          if (name) name.value = editingTemplate ? template.name : `${template.name} — копия`.slice(0, 80);
+          if (name) name.value = editingTemplate
+            ? template.name
+            : tr("summary.template.copy_suffix", "{name} — копия", { name: template.name }).slice(0, 80);
           if (purpose) purpose.value = template.purpose;
           if (language) language.value = template.output_language || "ru";
           if (detail) detail.value = template.detail_level || "standard";
@@ -1194,7 +1233,9 @@
         }
         const submit=form.querySelector('[data-summary-template-submit]');
         submit.hidden=!!editingTemplate;
-        form.querySelector('[data-summary-template-dialog-cancel]').textContent=editingTemplate ? 'Готово' : 'Отмена';
+        form.querySelector('[data-summary-template-dialog-cancel]').textContent=editingTemplate
+          ? tr("common.done", "Готово")
+          : tr("common.cancel", "Отмена");
         editorQueue?.dispose?.();
         editorQueue=null;
         if(editingTemplate) {
@@ -1225,10 +1266,10 @@
         name?.focus({ preventScroll: true });
       };
       const templateErrorCopy = (code) => ({
-        summary_template_conflict: "Формат уже изменился. Обновите список и повторите.",
-        summary_template_limit: "Достигнут лимит личных форматов.",
-        summary_template_not_found: "Формат больше недоступен."
-      }[code] || "Не удалось сохранить формат. Проверьте поля и попробуйте снова.");
+        summary_template_conflict: tr("summary.template.err_conflict", "Формат уже изменился. Обновите список и повторите."),
+        summary_template_limit: tr("summary.template.err_limit", "Достигнут лимит личных форматов."),
+        summary_template_not_found: tr("summary.template.err_not_found", "Формат больше недоступен.")
+      }[code] || tr("summary.template.err_generic", "Не удалось сохранить формат. Проверьте поля и попробуйте снова."));
       const mutateTemplate = async (template, action) => {
         try {
           const summaries = list ? Array.from(list.querySelectorAll("summary[data-template-actions-id]")) : [];
@@ -1238,16 +1279,16 @@
           const neighborId = currentIdx >= 0
             ? (summaries[currentIdx + 1]?.dataset.templateActionsId || summaries[currentIdx - 1]?.dataset.templateActionsId || "")
             : "";
-          setStatus("Сохраняем…");
+          setStatus(tr("common.saving", "Сохраняем…"));
           if (action === "duplicate") {
             await request(`${endpoint}/${template.template_id}/duplicate`, "POST");
           } else if (action === "archive") {
             await request(`${endpoint}/${template.template_id}/archive`, "POST");
           } else if (action === "delete") {
             const confirmed = await askToConfirm({
-              title: "Удалить формат?",
-              message: `Формат «${template.name}» будет удален. Старые итоги встреч сохранятся.`,
-              confirmLabel: "Удалить",
+              title: tr("summary.template.delete_title", "Удалить формат?"),
+              message: tr("summary.template.delete_message", "Формат «{name}» будет удален. Старые итоги встреч сохранятся.", { name: template.name }),
+              confirmLabel: tr("common.delete", "Удалить"),
               tone: "danger"
             });
             if (!confirmed) { setStatus(""); return; }
@@ -1262,7 +1303,13 @@
               || createButton;
             restoreNode?.focus({ preventScroll: true });
           }
-          setStatus(action === "duplicate" ? "Копия создана." : action === "archive" ? "Формат скрыт." : "Формат удален.");
+          setStatus(
+            action === "duplicate"
+              ? tr("summary.template.duplicated", "Копия создана.")
+              : action === "archive"
+              ? tr("summary.template.archived", "Формат скрыт.")
+              : tr("summary.template.deleted", "Формат удален.")
+          );
         } catch (requestError) {
           setStatus(templateErrorCopy(requestError instanceof Error ? requestError.message : ""));
         }
@@ -1330,7 +1377,7 @@
           const scope = document.createElement("span");
           scope.className = "summary-template-row__scope";
           const scopeText = document.createElement("span");
-          scopeText.textContent = "Личный";
+          scopeText.textContent = tr("summary.template.scope_personal", "Личный");
           scope.append(menuIconSvg("lock"), scopeText);
 
           const end = document.createElement("span");
@@ -1340,7 +1387,7 @@
           defaultBadge.dataset.summaryDefaultBadge = "";
           defaultBadge.hidden = !defaultSelect || defaultSelect.value !== template.template_key;
           const badgeLabel = document.createElement("span");
-          badgeLabel.textContent = "По умолчанию";
+          badgeLabel.textContent = tr("summary.template.badge_default", "По умолчанию");
           defaultBadge.append(menuIconSvg("default"), badgeLabel);
 
           const actions = document.createElement("details");
@@ -1350,16 +1397,16 @@
             summary.dataset.templateActionsId = String(template.template_id);
           }
           summary.textContent = "⋯";
-          summary.setAttribute("aria-label", `Действия с форматом «${template.name}»`);
+          summary.setAttribute("aria-label", tr("summary.template.actions_aria", "Действия с форматом «{name}»", { name: template.name }));
           const menu = document.createElement("div");
           menu.className = "summary-template-actions__menu";
           actions.append(summary, menu);
           [
-            ["Изменить", "edit", () => openEditor(summary, template), false, false],
-            ["Копировать", "copy", () => mutateTemplate(template, "duplicate"), false, false],
-            ["Сделать по умолчанию", "default", () => setTemplateAsDefault(template.template_key), false, true],
-            ["Скрыть", "hide", () => mutateTemplate(template, "archive"), false, false],
-            ["Удалить", "delete", () => mutateTemplate(template, "delete"), true, false]
+            [tr("common.edit", "Изменить"), "edit", () => openEditor(summary, template), false, false],
+            [tr("common.duplicate", "Копировать"), "copy", () => mutateTemplate(template, "duplicate"), false, false],
+            [tr("summary.template.set_default", "Сделать по умолчанию"), "default", () => setTemplateAsDefault(template.template_key), false, true],
+            [tr("common.hide", "Скрыть"), "hide", () => mutateTemplate(template, "archive"), false, false],
+            [tr("common.delete", "Удалить"), "delete", () => mutateTemplate(template, "delete"), true, false]
           ].forEach(([text, iconKind, handler, isDanger, isSetDefault]) => {
             if (isDanger) {
               const sep = document.createElement("div");
@@ -1430,7 +1477,7 @@
             personal.forEach((template) => {
               const option = document.createElement("option");
               option.value = template.template_key;
-              option.textContent = `${template.name} — личный`;
+              option.textContent = tr("summary.template.personal_option", "{name} — личный", { name: template.name });
               option.dataset.personalTemplate = "";
               option.dataset.templateId = template.template_id;
               option.dataset.templateVersion = String(template.version);
@@ -1457,21 +1504,21 @@
           if (defaultHelp) {
             defaultHelp.textContent = payload.can_manage_default
               ? ""
-              : "Изменить может владелец пространства.";
+              : tr("summary.template.owner_only", "Изменить может владелец пространства.");
           }
         } catch (_error) {
-          setStatus("Личные форматы не загрузились. Повторите попытку.");
+          setStatus(tr("summary.template.load_failed_retry", "Личные форматы не загрузились. Повторите попытку."));
           if (list) {
             list.replaceChildren();
             const message = document.createElement("p");
             message.className = "muted";
-            message.textContent = "Не удалось загрузить личные форматы.";
+            message.textContent = tr("summary.template.load_failed", "Не удалось загрузить личные форматы.");
             const retry = document.createElement("button");
             retry.type = "button";
             retry.className = "button quiet";
-            retry.textContent = "Повторить";
+            retry.textContent = tr("common.retry", "Повторить");
             retry.addEventListener("click", () => {
-              setStatus("Загружаем личные форматы…");
+              setStatus(tr("summary.loading_personal", "Загружаем личные форматы…"));
               loadTemplates();
             });
             list.append(message, retry);
@@ -1556,7 +1603,7 @@
         const data = new FormData(form);
         const sections = data.getAll("sections");
         if (!sections.length) {
-          setError("Выберите хотя бы один раздел.");
+          setError(tr("summary.template.sections_required", "Выберите хотя бы один раздел."));
           return;
         }
         const payload = {
@@ -1577,7 +1624,9 @@
           );
           await closeDialog();
           await loadTemplates();
-          setStatus(editingTemplate ? "Формат обновлен." : "Формат создан.");
+          setStatus(editingTemplate
+            ? tr("summary.template.updated", "Формат обновлен.")
+            : tr("summary.template.created", "Формат создан."));
         } catch (requestError) {
           setError(templateErrorCopy(requestError instanceof Error ? requestError.message : ""));
         } finally {

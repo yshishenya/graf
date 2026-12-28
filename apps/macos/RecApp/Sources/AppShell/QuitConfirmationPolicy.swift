@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 
 /// Кто попросил завершить приложение.
 enum ApplicationQuitOrigin: Equatable {
@@ -65,17 +66,19 @@ struct QuitConfirmationPolicy: Equatable {
         choice == .finishAndQuit
     }
 
-    static let title = "Идет запись. Завершить и сохранить?"
-    static let message = "Если выйти сейчас, запись остановится и сохранится на этом Mac. Чтобы записать встречу до конца, выберите «Продолжить запись»."
-    static let finishAndQuitTitle = "Завершить и выйти"
-    static let keepRecordingTitle = "Продолжить запись"
+    static var title: String { GrafL10n.tr("quit.title") }
+    static var message: String { GrafL10n.tr("quit.message") }
+    static var finishAndQuitTitle: String { GrafL10n.tr("quit.finishAndQuit") }
+    static var keepRecordingTitle: String { GrafL10n.tr("quit.keepRecording") }
 
     /// Кнопки в порядке добавления в окно: первая — по умолчанию (Return),
     /// поэтому безопасный вариант стоит первым.
-    static let buttons: [(title: String, choice: Choice)] = [
-        (keepRecordingTitle, .keepRecording),
-        (finishAndQuitTitle, .finishAndQuit)
-    ]
+    static var buttons: [(title: String, choice: Choice)] {
+        [
+            (keepRecordingTitle, .keepRecording),
+            (finishAndQuitTitle, .finishAndQuit)
+        ]
+    }
 
     /// Номер ответа окна NSAlert (первая кнопка = 1000) в выбор пользователя.
     /// Любой неожиданный ответ означает «продолжить запись».

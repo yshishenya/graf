@@ -125,26 +125,26 @@ try {
         try { $fixtureManifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
     } finally { $archive.Dispose() }
     $languageCases = @(
-        @{ Language = 'en-US'; Pass = $false },
-        @{ Language = $null; Pass = $false },
-        @{ Language = ''; Pass = $false },
-        @{ Language = 'ru'; Pass = $true },
-        @{ Language = 'RU-ru'; Pass = $true },
-        @{ Language = 'ru-RU'; Pass = $true }
+        @{ Resources = '<Resource Language="en-US" />'; Label = 'en-US'; Pass = $false },
+        @{ Resources = '<Resource  />'; Label = 'missing'; Pass = $false },
+        @{ Resources = '<Resource Language="" />'; Label = 'empty'; Pass = $false },
+        @{ Resources = '<Resource Language="ru" />'; Label = 'ru'; Pass = $true },
+        @{ Resources = '<Resource Language="RU-ru" />'; Label = 'RU-ru'; Pass = $true },
+        @{ Resources = '<Resource Language="ru-RU" />'; Label = 'ru-RU'; Pass = $true },
+        @{ Resources = '<Resource Language="ru-RU" /><Resource Language="en-US" />'; Label = 'ru-RU+en-US'; Pass = $true }
     )
     foreach ($case in $languageCases) {
         $archive = [IO.Compression.ZipFile]::Open($testPackage, [IO.Compression.ZipArchiveMode]::Update)
         try {
             $archive.GetEntry('AppxManifest.xml').Delete()
             $writer = New-Object IO.StreamWriter($archive.CreateEntry('AppxManifest.xml').Open())
-            $language = if ($null -eq $case.Language) { '' } else { 'Language="' + $case.Language + '"' }
-            try { $writer.Write($fixtureManifest.Replace('Language="ru-RU"', $language)) }
+            try { $writer.Write($fixtureManifest.Replace('<Resource Language="ru-RU" />', $case.Resources)) }
             finally { $writer.Dispose() }
         } finally { $archive.Dispose() }
         $passed = $true
         try { & (Join-Path $PSScriptRoot 'validate-package-smoke.ps1') -Package $testPackage | Out-Null }
         catch { $passed = $false }
-        if ($passed -ne $case.Pass) { throw "Package resource language gate failed: $($case.Language)" }
+        if ($passed -ne $case.Pass) { throw "Package resource language gate failed: $($case.Label)" }
     }
     Write-Output "Package resource language tests: $($languageCases.Count)/$($languageCases.Count) PASS."
 

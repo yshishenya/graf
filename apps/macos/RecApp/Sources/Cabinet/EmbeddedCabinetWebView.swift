@@ -1050,27 +1050,27 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
                 && canSave
                 && item.artifactProfile.durationSeconds < sessionDurationSeconds
             let status: String = if item.deletionOperation?.blocksContent == true {
-                "Удаление ожидает подтверждения"
+                GrafL10n.tr("webview.row.deletionPending")
             } else if !item.lifecycleAccessAvailable {
-                "Не удалось подтвердить доступ к записи"
+                GrafL10n.tr("webview.row.accessUnconfirmed")
             } else if damaged {
-                "Запись повреждена"
+                GrafL10n.tr("webview.row.damaged")
             } else if item.hasUnsupportedRecordingSource && !item.state.isTerminal {
-                "Старый формат · отправка недоступна"
+                GrafL10n.tr("webview.row.legacyFormat")
             } else if localCaptureFailure && canSave {
-                "Сохранена часть записи"
+                GrafL10n.tr("webview.row.partialSaved")
             } else if item.state == .uploading,
                       let percent = DesktopMeetingShellLocalQueuePolicy.progressPercent(for: item) {
-                "Отправляется · \(percent)%"
+                GrafL10n.format("webview.row.uploadingPercent", ["percent": "\(percent)"])
             } else {
                 switch item.state {
-                case .saving: "Сохраняется"
-                case .queued: "Ожидает отправки"
-                case .uploading: "Отправляется"
-                case .retrying: "Ожидает повторной отправки"
-                case .uploaded: "Отправлено"
-                case .degraded, .blocked, .failed: "Не удалось отправить"
-                case .terminalDeleted: "Удалено"
+                case .saving: GrafL10n.tr("upload.state.saving")
+                case .queued: GrafL10n.tr("upload.state.queued")
+                case .uploading: GrafL10n.tr("upload.state.uploading")
+                case .retrying: GrafL10n.tr("webview.row.retrying")
+                case .uploaded: GrafL10n.tr("upload.state.uploaded")
+                case .degraded, .blocked, .failed: GrafL10n.tr("webview.row.uploadFailed")
+                case .terminalDeleted: GrafL10n.tr("upload.state.terminalDeleted")
                 }
             }
             let spaceToFreeBytes = LocalCacheCleanupCandidatePolicy.cleanupBytes(for: item)
@@ -1078,7 +1078,7 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
             return Self(
                 id: item.id,
                 meetingId: item.meetingId ?? item.serverTruth.meetingId,
-                title: item.recordingMetadata?.displayTitle(timeZone: timeZone) ?? "Запись",
+                title: item.recordingMetadata?.displayTitle(timeZone: timeZone) ?? GrafL10n.tr("common.recording"),
                 generatedTitlePrefix: item.recordingMetadata?.generatedDisplayTitlePrefix,
                 startedAt: startedAt,
                 durationSeconds: max(0, item.artifactProfile.durationSeconds),
@@ -1158,24 +1158,44 @@ public enum EmbeddedCabinetLocalRecordingBridge {
     public static let deleteAction = "delete"
     public static let freeSpaceAction = "freeSpace"
 
-    public static let documentScript = """
-    (() => {
-      if (window.__grafLocalRecordingBridgeBound) return;
-      window.__grafLocalRecordingBridgeBound = true;
-      window.GRAFRecordingDeletionBridgeVersion = 2;
-      document.addEventListener('click', (event) => {
-        const button = event.target instanceof Element
-          ? event.target.closest('[data-graf-local-recording-action]')
-          : null;
-        if (!button) return;
-        const action = button.dataset.grafLocalRecordingAction;
-        const id = button.dataset.grafLocalRecordingId;
-        if (!action || !id) return;
-        if (action === 'delete' && !window.confirm('Удалить локальную запись с этого Mac?')) return;
-        window.webkit.messageHandlers.grafLocalRecording.postMessage({action, id});
-      });
-    })();
-    """
+    public static var documentScript: String {
+        let confirmPayload: [String: String] = [
+            "ru": GrafL10n.tr("webview.localRecording.deleteConfirm", locale: .ru),
+            "en": GrafL10n.tr("webview.localRecording.deleteConfirm", locale: .en),
+        ]
+        let confirmJSON = (try? JSONSerialization.data(withJSONObject: confirmPayload, options: [.sortedKeys]))
+            .flatMap { String(data: $0, encoding: .utf8) }?
+            .replacingOccurrences(of: "</", with: "<\\/")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029") ?? "{}"
+        let fallbackLang = GrafL10n.currentLocale.languageCode
+        return """
+        (() => {
+          if (window.__grafLocalRecordingBridgeBound) return;
+          window.__grafLocalRecordingBridgeBound = true;
+          window.GRAFRecordingDeletionBridgeVersion = 2;
+          const deleteConfirmByLang = \(confirmJSON);
+          const resolveLang = () => {
+            const raw = (document.querySelector('meta[name="graf-locale"]')?.content
+              || document.documentElement?.getAttribute('data-locale')
+              || document.documentElement?.getAttribute('lang')
+              || '\(fallbackLang)').toLowerCase();
+            return raw.startsWith('en') ? 'en' : 'ru';
+          };
+          document.addEventListener('click', (event) => {
+            const button = event.target instanceof Element
+              ? event.target.closest('[data-graf-local-recording-action]')
+              : null;
+            if (!button) return;
+            const action = button.dataset.grafLocalRecordingAction;
+            const id = button.dataset.grafLocalRecordingId;
+            if (!action || !id) return;
+            if (action === 'delete' && !window.confirm(deleteConfirmByLang[resolveLang()] || deleteConfirmByLang.ru)) return;
+            window.webkit.messageHandlers.grafLocalRecording.postMessage({action, id});
+          });
+        })();
+        """
+    }
 
     public static func rowsScript(_ rows: [EmbeddedCabinetLocalRecordingRow], operations: [RecordingDeletionOperation] = [], recoveryRequired: Bool = false) -> String {
         let encoder = JSONEncoder()
@@ -2033,12 +2053,12 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
                 return
             }
             let alert = NSAlert()
-            alert.messageText = "Подтвердите действие"
+            alert.messageText = GrafL10n.tr("webview.jsConfirm.title")
             alert.informativeText = message
             alert.alertStyle = .warning
-            let cancel = alert.addButton(withTitle: "Отмена")
+            let cancel = alert.addButton(withTitle: GrafL10n.tr("common.cancel"))
             cancel.keyEquivalent = "\r"
-            alert.addButton(withTitle: "Продолжить").keyEquivalent = ""
+            alert.addButton(withTitle: GrafL10n.tr("common.continue")).keyEquivalent = ""
             alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
             let id = UUID()
             pendingConfirmation = (id, alert, completionHandler)
@@ -2355,7 +2375,30 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
                         )
                     }
                     authContinuation = nextAuthContinuation
-                    switch navigationRequestPolicy.decision(
+                    let effectiveNavigationRequestPolicy: DesktopCabinetNavigationRequestPolicy = {
+                        guard !desktopHeaders.isEmpty else { return navigationRequestPolicy }
+                        let hasLocaleHeader = desktopHeaders.keys.contains {
+                            $0.caseInsensitiveCompare("X-GRAF-Locale") == .orderedSame ||
+                                $0.caseInsensitiveCompare("X-GRAF-Client") == .orderedSame
+                        }
+                        var updatedHeaders = desktopHeaders
+                        if hasLocaleHeader {
+                            // Deduplicate case-insensitively to prevent reload loops and advertise the
+                            // real macOS system locale so switching back to Auto never sends stale manual state.
+                            updatedHeaders = updatedHeaders.filter {
+                                $0.key.caseInsensitiveCompare("X-GRAF-Locale") != .orderedSame &&
+                                    $0.key.caseInsensitiveCompare("Accept-Language") != .orderedSame
+                            }
+                            let systemLocaleTag = GrafLocale.resolveFromPreferredLanguages(Locale.preferredLanguages).bcp47
+                            updatedHeaders["X-GRAF-Locale"] = systemLocaleTag
+                            updatedHeaders["Accept-Language"] = systemLocaleTag
+                        }
+                        return DesktopCabinetNavigationRequestPolicy(
+                            routePolicy: routePolicy,
+                            desktopHeaders: updatedHeaders
+                        )
+                    }()
+                    switch effectiveNavigationRequestPolicy.decision(
                         forNavigationRequest: navigationAction.request,
                         isForMainFrame: navigationAction.targetFrame?.isMainFrame != false
                     ) {
@@ -2469,9 +2512,9 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             )
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
-            panel.title = "Сохранить файл"
-            panel.message = "Выберите папку и имя файла."
-            panel.prompt = "Сохранить"
+            panel.title = GrafL10n.tr("webview.savePanel.title")
+            panel.message = GrafL10n.tr("webview.savePanel.message")
+            panel.prompt = GrafL10n.tr("webview.savePanel.prompt")
             let hostWebView = downloadWebView
             let hostWindow = hostWebView?.window
             downloadWebView = nil
@@ -2555,9 +2598,9 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             panel.allowsMultipleSelection = false
             panel.canCreateDirectories = false
             panel.resolvesAliases = true
-            panel.title = "Выберите аудиофайл"
-            panel.message = "Выберите один файл записи для загрузки в GRAF."
-            panel.prompt = "Выбрать"
+            panel.title = GrafL10n.tr("webview.openPanel.title")
+            panel.message = GrafL10n.tr("webview.openPanel.message")
+            panel.prompt = GrafL10n.tr("webview.openPanel.prompt")
 
             let complete: (NSApplication.ModalResponse) -> Void = { [weak self] response in
                 guard let self, self.isActive else {
@@ -2684,6 +2727,14 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
                         await self.notificationSettingsBridge.activateAfterRefreshingContext(
                             webView, expectedAuthEpoch: authEpoch, isCurrentDocument: isCurrentDocument
                         )
+                    }
+                }
+                if DesktopLocaleContext.canRead(from: url, routePolicy: self.routePolicy) {
+                    webView.evaluateJavaScript(DesktopLocaleContext.documentScript) { body, error in
+                        guard isCurrentDocument(), error == nil,
+                              let fields = body as? [String: String],
+                              fields["documentURL"].flatMap(URL.init(string:)) == url else { return }
+                        DesktopLocaleContext.shared.update(from: fields, origin: url, routePolicy: self.routePolicy)
                     }
                 }
                 guard DesktopUserTimeContext.canRead(from: url, routePolicy: self.routePolicy) else {
