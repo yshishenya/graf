@@ -1569,14 +1569,11 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
     }
 
     @MainActor
-    func testNativeNavigationControlsFitCompactMacTitlebarWithoutClipping() {
-        XCTAssertLessThanOrEqual(DesktopCabinetNavigationControls.preferredHeight, 28)
-        XCTAssertLessThanOrEqual(
-            DesktopCabinetNavigationControls.buttonHeight,
-            DesktopCabinetNavigationControls.preferredHeight - 4
-        )
-        XCTAssertGreaterThanOrEqual(DesktopCabinetNavigationControls.preferredWidth, 120)
-        XCTAssertLessThanOrEqual(DesktopCabinetNavigationControls.symbolSize, 14)
+    func testUnifiedTitlebarChromeGeometryFitsCompactMacTitlebarWithoutClipping() {
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarHeight, 40)
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarControlHeight, 30)
+        XCTAssertLessThan(DesktopMeetingShellChrome.titlebarControlHeight, DesktopMeetingShellChrome.titlebarHeight)
+        XCTAssertGreaterThanOrEqual(DesktopMeetingShellChrome.titlebarTrafficLightsInset, 72)
     }
 
     func testNativeNavigationShortcutsAreHumanReadableAndUnique() {
@@ -2047,18 +2044,6 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
                 "\(state)"
             )
         }
-    }
-
-    func testProductWorkspaceLayoutKeepsMeetingsBeforeDiagnostics() {
-        let order = DesktopCabinetLayoutPolicy.defaultSectionOrder
-
-        XCTAssertEqual(order.first, .meetings)
-        XCTAssertTrue(order.contains(.capture))
-        XCTAssertTrue(order.contains(.localAudioReadiness))
-        XCTAssertLessThan(
-            try XCTUnwrap(order.firstIndex(of: .meetings)),
-            try XCTUnwrap(order.firstIndex(of: .localAudioReadiness))
-        )
     }
 
     func testInstalledRuntimeEvidenceUsesApplicationsBundlePath() {

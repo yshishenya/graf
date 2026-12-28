@@ -177,8 +177,8 @@ stateTimer_.Tick([this, state, beginClose](auto const&, auto const&) {
             state->focused = Input::FocusManager::GetFocusedElement(root_.XamlRoot());
             requireProblemUi(bool(state->focused), "storage_ui_actual_focus");
             NativeCaptureStorageTestPeer::storageUiObservation(*capture_, test.complete, test.pressure, test.error, test.nativeError);
-            if (test.action == 1) invokeProblemUi(expandedInspectorToggle_);
-            if (test.action == 2) invokeProblemUi(compactAttentionButton_);
+            if (test.action == 1) invokeProblemUi(problemBannerDismissButton_);
+            if (test.action == 2) invokeProblemUi(problemAttentionButton_);
             // Isolate this UI projection from unrelated scheduler/device probes.
             // No claim about production observation cadence is made here.
             const auto now = GetTickCount64();
@@ -195,31 +195,30 @@ stateTimer_.Tick([this, state, beginClose](auto const&, auto const&) {
         requireProblemUi(std::wstring(readinessText_.Text().c_str()) == test.expected, "storage_ui_exact_visible_text");
         const auto textPeer = Peers::TextBlockAutomationPeer(readinessText_);
         requireProblemUi(std::wstring(textPeer.GetName().c_str()) == test.expected, "storage_ui_actual_peer_name");
-        requireProblemUi((expandedInspector_.Visibility() == Visibility::Visible) == test.expanded &&
-            (compactInspector_.Visibility() == Visibility::Visible) != test.expanded &&
-            inspectorColumn_.Width().Value == (test.expanded ? 308.0 : 52.0), "storage_ui_disclosure_layout");
+        requireProblemUi((problemBanner_.Visibility() == Visibility::Visible) == test.expanded,
+            "storage_ui_disclosure_layout");
         const auto bounds = textPeer.GetBoundingRectangle();
         requireProblemUi(test.expanded ? (!textPeer.IsOffscreen() && bounds.Width > 0 && bounds.Height > 0) :
             textPeer.IsOffscreen(), "storage_ui_actual_text_visibility");
         requireProblemUi(Input::FocusManager::GetFocusedElement(root_.XamlRoot()) == state->focused &&
             !permissionDialogOpen_ && !localActionDialogOpen_ && !problemUiDialog(root_), "storage_ui_focus_no_modal");
         const bool active = test.state == SessionState::recording || test.state == SessionState::paused || test.state == SessionState::degraded;
-        requireProblemUi((recordingStrip_.Visibility() == Visibility::Visible) == active &&
+        requireProblemUi((recordingCapsule_.Visibility() == Visibility::Visible) == active &&
             (stopButton_.Visibility() == Visibility::Visible) == active &&
-            recordButton_.IsEnabled() == state->manualGate && compactRecordButton_.IsEnabled() == state->manualGate,
+            recordButton_.IsEnabled() == state->manualGate,
             "storage_ui_existing_controls");
         if (active) {
             requireProblemUi(recordingIndicatorAvailable() && indicatorStop_.IsEnabled() &&
-                recordingStripStop_.IsEnabled() && stopButton_.IsEnabled(), "storage_ui_active_stop_preserved");
-            for (const auto& button : {recordingStripStop_, indicatorStop_, stopButton_}) {
+                stopButton_.IsEnabled(), "storage_ui_active_stop_preserved");
+            for (const auto& button : {indicatorStop_, stopButton_}) {
                 const auto peer = Peers::ButtonAutomationPeer(button);
                 requireProblemUi(!peer.GetName().empty() && bool(peer.GetPattern(Peers::PatternInterface::Invoke)
                     .try_as<Provider::IInvokeProvider>()), "storage_ui_actual_stop_provider");
             }
         } else requireProblemUi(!indicatorWindow_.AppWindow().IsVisible(), "storage_ui_no_false_active_indicator");
         if (!test.expanded && test.complete && test.pressure >= 80)
-            requireProblemUi(compactAttentionButton_.Visibility() == Visibility::Visible &&
-                !Peers::ButtonAutomationPeer(compactAttentionButton_).IsOffscreen(), "storage_ui_compact_attention_visible");
+            requireProblemUi(problemAttentionButton_.Visibility() == Visibility::Visible &&
+                !Peers::ButtonAutomationPeer(problemAttentionButton_).IsOffscreen(), "storage_ui_compact_attention_visible");
         if (test.state == SessionState::failed)
             requireProblemUi(captureOutcomeText_.Text() == L"Не хватает места для записи. Освободите место на диске и повторите попытку." &&
                 captureOutcomeText_.Visibility() == Visibility::Visible, "storage_ui_write_failure_display");

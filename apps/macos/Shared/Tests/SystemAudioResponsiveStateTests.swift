@@ -7,16 +7,19 @@ final class SystemAudioResponsiveStateTests: XCTestCase {
     func testShortVisibleLabelsFitCompactControls() {
         XCTAssertEqual(SystemAudioStatusLabels.stopButtonTitle, SystemAudioStatusLabels.stopButtonAccessibilityLabel)
         XCTAssertEqual(SystemAudioStatusLabels.stopButtonTitle, "Остановить запись")
-        let statusSurface = try? String(
+        XCTAssertEqual(SystemAudioStatusLabels.compactRecordButtonTitle, "Запись")
+        XCTAssertEqual(SystemAudioStatusLabels.compactStopButtonTitle, "Остановить")
+        let shellSurface = try? String(
             contentsOf: URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent()
-                .appendingPathComponent("../../RecApp/Sources/Capture/CaptureStatusItem.swift")
+                .appendingPathComponent("../../RecApp/Sources/Cabinet/DesktopMeetingShellView.swift")
                 .standardizedFileURL,
             encoding: .utf8
         )
-        XCTAssertTrue(statusSurface?.contains("Label(SystemAudioStatusLabels.stopButtonTitle, systemImage: \"stop.fill\")") == true)
-        XCTAssertTrue(statusSurface?.contains(".fixedSize(horizontal: false, vertical: true)") == true)
-        XCTAssertTrue(statusSurface?.contains(".frame(maxWidth: .infinity, minHeight: DesktopMeetingShellChrome.controlHeight)") == true)
+        XCTAssertTrue(shellSurface?.contains("Image(systemName: \"stop.fill\")") == true)
+        XCTAssertTrue(shellSurface?.contains("Text(DesktopMeetingShellChrome.titlebarStopLabel)") == true)
+        XCTAssertTrue(shellSurface?.contains(".accessibilityLabel(SystemAudioStatusLabels.stopButtonAccessibilityLabel)") == true)
+        XCTAssertTrue(shellSurface?.contains("DesktopMeetingShellChrome.titlebarControlHeight") == true)
         XCTAssertLessThanOrEqual(SystemAudioStatusLabels.activeState.count, 12)
         XCTAssertLessThanOrEqual(SystemAudioStatusLabels.silentState.count, 12)
         XCTAssertLessThanOrEqual(SystemAudioStatusLabels.microphoneTitle.count, 16)

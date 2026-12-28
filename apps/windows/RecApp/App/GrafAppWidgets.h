@@ -43,6 +43,8 @@ void applyShellButtonPalette(winrt::Microsoft::UI::Xaml::Controls::Button const&
 [[nodiscard]] winrt::Microsoft::UI::Xaml::Controls::Button styledButton(
     std::wstring label,
     bool primary = false);
+[[nodiscard]] winrt::Microsoft::UI::Xaml::Controls::Button dangerButton(
+    std::wstring label);
 [[nodiscard]] winrt::Microsoft::UI::Xaml::Controls::Button iconButton(
     winrt::Microsoft::UI::Xaml::Controls::Symbol symbol,
     std::wstring label);

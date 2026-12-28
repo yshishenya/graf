@@ -36,6 +36,8 @@ const std::vector<ShellPaletteEntry> kEntries = {
     {L"GrafSuccessBrush", color(0x2FC9A6), color(0x066E58)},
     {L"GrafWarningBrush", color(0xF0A742), color(0x9A5B00)},
     {L"GrafDangerBrush", color(0xFF6B6B), color(0xB4232C)},
+    {L"GrafDangerSolidBrush", color(0xC83232), color(0xB4232C)},
+    {L"GrafDangerHoverBrush", color(0xB4232C), color(0x991B23)},
     {L"GrafDangerTextBrush", color(0xFFD6D6), color(0x8F1D27)},
     {L"GrafFocusRingBrush", color(0xC0B6FF), color(0x4D32CC)},
     // Полоса записи одна в обеих темах: это состояние, а не оформление.

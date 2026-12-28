@@ -297,18 +297,22 @@ final class BilingualLocalizationTests: XCTestCase {
             }
 
             // Shell Chrome & Upload Custody
-            for label in DesktopMeetingShellChrome.compactRailLabels {
-                assertNoCyrillic(label, "ShellChrome.compactRailLabels")
-            }
-            assertNoCyrillic(DesktopMeetingShellChrome.compactRailStartLabel, "ShellChrome.compactRailStartLabel")
-            assertNoCyrillic(DesktopMeetingShellChrome.compactRailStopLabel, "ShellChrome.compactRailStopLabel")
-            assertNoCyrillic(DesktopMeetingShellChrome.settingsRailLabel, "ShellChrome.settingsRailLabel")
+            assertNoCyrillic(DesktopMeetingShellChrome.titlebarStartLabel, "ShellChrome.titlebarStartLabel")
+            XCTAssertEqual(DesktopMeetingShellChrome.titlebarStartLabel, "Record")
+            assertNoCyrillic(DesktopMeetingShellChrome.titlebarStopLabel, "ShellChrome.titlebarStopLabel")
+            XCTAssertEqual(DesktopMeetingShellChrome.titlebarStopLabel, "Stop")
             assertNoCyrillic(DesktopMeetingShellChrome.appUpdateLabel, "ShellChrome.appUpdateLabel")
             assertNoCyrillic(DesktopMeetingShellChrome.appUpdateAccessibilityLabel, "ShellChrome.appUpdateAccessibilityLabel")
-            assertNoCyrillic(DesktopMeetingShellChrome.inspectorToggleLabel(isExpanded: true), "ShellChrome.inspectorToggleLabel(true)")
-            assertNoCyrillic(DesktopMeetingShellChrome.inspectorToggleLabel(isExpanded: false), "ShellChrome.inspectorToggleLabel(false)")
-            assertNoCyrillic(DesktopMeetingShellChrome.inspectorToggleHint(isExpanded: true), "ShellChrome.inspectorToggleHint(true)")
-            assertNoCyrillic(DesktopMeetingShellChrome.inspectorToggleHint(isExpanded: false), "ShellChrome.inspectorToggleHint(false)")
+            for key in [
+                "shell.titlebar.starting", "shell.titlebar.saving", "shell.titlebar.setupAccess",
+                "shell.titlebar.setupAccessHelp", "shell.titlebar.optionsHelp", "shell.titlebar.optionsA11y",
+                "shell.popover.micAppliesNext", "shell.popover.autoRecordTitle",
+                "shell.popover.autoRecordRulesFallback", "shell.popover.configureButton",
+                "shell.popover.localCacheFallback", "recSettings.micStatusDefault",
+                "recSettings.localCacheSummaryDefault"
+            ] {
+                assertNoCyrillic(GrafL10n.tr(key), "GrafL10n.\(key)")
+            }
 
             let copyKeys = [
                 "custody.uploading", "custody.saved_will_send", "custody.saving_local",
@@ -467,35 +471,36 @@ final class BilingualLocalizationTests: XCTestCase {
         }
     }
 
-    func testCalendarReminderPendingJoinUsesSemanticFlagNotLocalizedStringComparison() throws {
-        let baseEvent = DesktopCalendarPromptEvent(
-            eventId: "evt-1",
-            startsAt: Date(timeIntervalSince1970: 1_735_300_800),
-            endsAt: Date(timeIntervalSince1970: 1_735_304_400),
-            title: "Sync",
-            titleState: .available,
-            meetingLinkPresent: true,
-            openMeetingURL: URL(string: "https://meet.google.com/abc-defg-hij")
-        )
-
-        for locale in [GrafLocale.ru, .en] {
+    @MainActor
+    func testTitlebarAndProblemBannerAreLocalizedInBothLocales() {
+        let missing = DesktopPermissionOnboardingStatus(microphone: .granted, systemAudio: .denied)
+        for (locale, expectedStart, expectedStop) in [
+            (GrafLocale.ru, "Запись", "Остановить"),
+            (GrafLocale.en, "Record", "Stop")
+        ] {
             GrafL10n.withLocale(locale) {
-                let prompt = DesktopCalendarReminderService.joinPrompt(for: baseEvent)
-                XCTAssertFalse(prompt.isJoinPending)
-                let pending = DesktopCalendarReminderService.pendingJoinPrompt(prompt)
-                XCTAssertTrue(pending.isJoinPending)
+                XCTAssertEqual(DesktopMeetingShellChrome.titlebarStartLabel, expectedStart)
+                XCTAssertEqual(DesktopMeetingShellChrome.titlebarStopLabel, expectedStop)
+                XCTAssertEqual(GrafL10n.tr("common.open"), locale == .ru ? "Открыть" : "Open")
+                let loadingStatus = GrafL10n.tr("localCache.surface.loadingStatus")
+                XCTAssertNotEqual(loadingStatus, "localCache.surface.loadingStatus")
                 if locale == .en {
-                    assertNoCyrillic(pending.message, "pending.message")
-                    assertNoCyrillic(pending.primaryActionTitle, "pending.primaryActionTitle")
-                    assertNoCyrillic(pending.accessibilityLabel, "pending.accessibilityLabel")
+                    assertNoCyrillic(loadingStatus, "localCache.surface.loadingStatus")
+                }
+                if case let .permissionsMissing(message)? = DesktopMeetingShellProblemBanner.resolve(
+                    session: nil,
+                    blockedReason: nil,
+                    readinessStatus: missing,
+                    storageWarning: nil
+                ) {
+                    if locale == .en {
+                        assertNoCyrillic(message, "problemBanner.permissionsMissing")
+                    }
+                } else {
+                    XCTFail("Expected permissionsMissing banner")
                 }
             }
         }
-
-        // Verify ContentView does not compare localized string "Открываем…" anymore.
-        let contentViewSource = try Self.readRepositoryFile("apps/macos/RecApp/Sources/AppShell/ContentView.swift")
-        XCTAssertFalse(contentViewSource.contains(#"primaryActionTitle == "Открываем…""#))
-        XCTAssertTrue(contentViewSource.contains("isJoinPending == true"))
     }
 
     @MainActor

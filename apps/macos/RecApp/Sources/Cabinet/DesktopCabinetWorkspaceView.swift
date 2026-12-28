@@ -16,6 +16,10 @@ public struct DesktopCabinetWorkspaceView: View {
     private let showsAppUpdateBadge: Bool
     private let onCheckForUpdates: EmbeddedCabinetWebView.CheckForUpdatesAction
     private let onOpenMeetingDetectionSettings: EmbeddedCabinetWebView.OpenMeetingDetectionSettingsAction
+    private let recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)?
+    private let onSelectRecordingMicrophone: ((String?) -> Void)?
+    private let recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)?
+    private let onOpenLocalCache: (() -> Void)?
     private let notificationPresenter: DesktopNotificationPresenter?
     private let recoveryRequired: Bool
     private let deletionOperations: [RecordingDeletionOperation]
@@ -24,7 +28,8 @@ public struct DesktopCabinetWorkspaceView: View {
     private let onLocalRecordingAction: EmbeddedCabinetWebView.LocalRecordingAction
     private let onVisibleRecordings: EmbeddedCabinetWebView.VisibleRecordingsAction
     private let externalCabinetState: Binding<DesktopCabinetState>?
-    @StateObject private var navigationController = EmbeddedCabinetNavigationController()
+    private let externalNavigationController: EmbeddedCabinetNavigationController?
+    @StateObject private var internalNavigationController = EmbeddedCabinetNavigationController()
     @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     @State private var internalCabinetState: DesktopCabinetState
     @State private var hasFinishedFirstLoad = false
@@ -35,12 +40,17 @@ public struct DesktopCabinetWorkspaceView: View {
         initialRoute: URL? = nil,
         currentRoute: Binding<URL?> = .constant(nil),
         cabinetState: Binding<DesktopCabinetState>? = nil,
+        navigationController: EmbeddedCabinetNavigationController? = nil,
         reloadToken: UUID? = nil,
         workspaceZoom: WorkspaceZoomPreference = .default,
         navigationEventLogger: EmbeddedCabinetWebView.NavigationEventLogger? = nil,
         showsAppUpdateBadge: Bool = false,
         onCheckForUpdates: @escaping EmbeddedCabinetWebView.CheckForUpdatesAction = {},
         onOpenMeetingDetectionSettings: @escaping EmbeddedCabinetWebView.OpenMeetingDetectionSettingsAction = {},
+        recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)? = nil,
+        onSelectRecordingMicrophone: ((String?) -> Void)? = nil,
+        recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)? = nil,
+        onOpenLocalCache: (() -> Void)? = nil,
         notificationPresenter: DesktopNotificationPresenter? = nil,
         localRecordingRows: [EmbeddedCabinetLocalRecordingRow] = [],
         deletionOperations: [RecordingDeletionOperation] = [],
@@ -59,6 +69,10 @@ public struct DesktopCabinetWorkspaceView: View {
         self.showsAppUpdateBadge = showsAppUpdateBadge
         self.onCheckForUpdates = onCheckForUpdates
         self.onOpenMeetingDetectionSettings = onOpenMeetingDetectionSettings
+        self.recordingMicrophoneSettingsProvider = recordingMicrophoneSettingsProvider
+        self.onSelectRecordingMicrophone = onSelectRecordingMicrophone
+        self.recordingLocalCacheSettingsProvider = recordingLocalCacheSettingsProvider
+        self.onOpenLocalCache = onOpenLocalCache
         self.notificationPresenter = notificationPresenter
         self.localRecordingRows = localRecordingRows
         self.deletionOperations = deletionOperations
@@ -67,6 +81,7 @@ public struct DesktopCabinetWorkspaceView: View {
         self.onVisibleRecordings = onVisibleRecordings
         self.onDeleteRecordings = onDeleteRecordings
         self.externalCabinetState = cabinetState
+        self.externalNavigationController = navigationController
         _internalCabinetState = State(initialValue: cabinetState?.wrappedValue ?? resolvedInitialState)
         _currentRoute = currentRoute
     }
@@ -79,13 +94,6 @@ public struct DesktopCabinetWorkspaceView: View {
             .accessibilityLabel(Self.workspaceAccessibilityLabel)
             .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.workspace)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background {
-                DesktopCabinetNavigationTitlebarAccessory(
-                    controller: navigationController,
-                    isVisible: configuration != nil && shouldShowEmbeddedSurface
-                )
-                .frame(width: 0, height: 0)
-            }
             .onChange(of: activeCabinetState) { _, state in
                 if state == .ready { hasFinishedFirstLoad = true }
             }
@@ -94,32 +102,30 @@ public struct DesktopCabinetWorkspaceView: View {
     @ViewBuilder
     private var content: some View {
         if let configuration, shouldShowEmbeddedSurface {
-            let route = currentRoute ?? initialRoute ?? configuration.meetingsURL()
-            let webView = EmbeddedCabinetWebView(
-                request: configuration.urlRequest(for: route),
-                routePolicy: DesktopCabinetRoutePolicy(baseURL: configuration.baseURL),
+            ObservedCabinetWebViewContainer(
+                navigationController: activeNavigationController,
+                configuration: configuration,
+                route: currentRoute ?? initialRoute ?? configuration.meetingsURL(),
                 cabinetState: activeCabinetStateBinding,
                 workspaceZoom: workspaceZoom,
                 currentRoute: $currentRoute,
+                reloadToken: reloadToken,
                 navigationEventLogger: navigationEventLogger,
                 showsAppUpdateBadge: showsAppUpdateBadge,
                 onCheckForUpdates: onCheckForUpdates,
                 onOpenMeetingDetectionSettings: onOpenMeetingDetectionSettings,
+                recordingMicrophoneSettingsProvider: recordingMicrophoneSettingsProvider,
+                onSelectRecordingMicrophone: onSelectRecordingMicrophone,
+                recordingLocalCacheSettingsProvider: recordingLocalCacheSettingsProvider,
+                onOpenLocalCache: onOpenLocalCache,
                 localRecordingRows: localRecordingRows,
                 deletionOperations: deletionOperations,
-            recoveryRequired: recoveryRequired,
+                recoveryRequired: recoveryRequired,
                 onLocalRecordingAction: onLocalRecordingAction,
                 onVisibleRecordings: onVisibleRecordings,
                 onDeleteRecordings: onDeleteRecordings,
-                fallbackRequest: configuration.urlRequest(for: configuration.meetingsURL()),
-                notificationPresenter: notificationPresenter,
-                navigationController: navigationController
+                notificationPresenter: notificationPresenter
             )
-            .id(reloadToken.map { "\(navigationController.sessionBoundaryID)-\($0.uuidString)" }
-                ?? "\(navigationController.sessionBoundaryID)")
-            .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.embeddedSurface)
-
-            webView
                 .frame(
                     maxWidth: .infinity,
                     minHeight: Self.shellEmbeddedSurfaceMinHeight,
@@ -302,6 +308,65 @@ public struct DesktopCabinetWorkspaceView: View {
     private var activeCabinetStateBinding: Binding<DesktopCabinetState> {
         externalCabinetState ?? $internalCabinetState
     }
+
+    private var activeNavigationController: EmbeddedCabinetNavigationController {
+        externalNavigationController ?? internalNavigationController
+    }
+}
+
+private struct ObservedCabinetWebViewContainer: View {
+    @ObservedObject var navigationController: EmbeddedCabinetNavigationController
+    let configuration: DesktopCabinetConfiguration
+    let route: URL
+    let cabinetState: Binding<DesktopCabinetState>
+    let workspaceZoom: WorkspaceZoomPreference
+    @Binding var currentRoute: URL?
+    let reloadToken: UUID?
+    let navigationEventLogger: EmbeddedCabinetWebView.NavigationEventLogger?
+    let showsAppUpdateBadge: Bool
+    let onCheckForUpdates: EmbeddedCabinetWebView.CheckForUpdatesAction
+    let onOpenMeetingDetectionSettings: EmbeddedCabinetWebView.OpenMeetingDetectionSettingsAction
+    let recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)?
+    let onSelectRecordingMicrophone: ((String?) -> Void)?
+    let recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)?
+    let onOpenLocalCache: (() -> Void)?
+    let localRecordingRows: [EmbeddedCabinetLocalRecordingRow]
+    let deletionOperations: [RecordingDeletionOperation]
+    let recoveryRequired: Bool
+    let onLocalRecordingAction: EmbeddedCabinetWebView.LocalRecordingAction
+    let onVisibleRecordings: EmbeddedCabinetWebView.VisibleRecordingsAction
+    let onDeleteRecordings: EmbeddedCabinetWebView.DeletionAction
+    let notificationPresenter: DesktopNotificationPresenter?
+
+    var body: some View {
+        EmbeddedCabinetWebView(
+            request: configuration.urlRequest(for: route),
+            routePolicy: DesktopCabinetRoutePolicy(baseURL: configuration.baseURL),
+            cabinetState: cabinetState,
+            workspaceZoom: workspaceZoom,
+            currentRoute: $currentRoute,
+            navigationEventLogger: navigationEventLogger,
+            showsAppUpdateBadge: showsAppUpdateBadge,
+            onCheckForUpdates: onCheckForUpdates,
+            onOpenMeetingDetectionSettings: onOpenMeetingDetectionSettings,
+            recordingMicrophoneSettingsProvider: recordingMicrophoneSettingsProvider,
+            onSelectRecordingMicrophone: onSelectRecordingMicrophone,
+            recordingLocalCacheSettingsProvider: recordingLocalCacheSettingsProvider,
+            onOpenLocalCache: onOpenLocalCache,
+            localRecordingRows: localRecordingRows,
+            deletionOperations: deletionOperations,
+            recoveryRequired: recoveryRequired,
+            onLocalRecordingAction: onLocalRecordingAction,
+            onVisibleRecordings: onVisibleRecordings,
+            onDeleteRecordings: onDeleteRecordings,
+            fallbackRequest: configuration.urlRequest(for: configuration.meetingsURL()),
+            notificationPresenter: notificationPresenter,
+            navigationController: navigationController
+        )
+        .id(reloadToken.map { "\(navigationController.sessionBoundaryID)-\($0.uuidString)" }
+            ?? "\(navigationController.sessionBoundaryID)")
+        .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.embeddedSurface)
+    }
 }
 
 public enum DesktopCabinetNavigationShortcut: String, CaseIterable, Equatable, Sendable {
@@ -330,236 +395,5 @@ public enum DesktopCabinetNavigationShortcut: String, CaseIterable, Equatable, S
         case .forward: "⌘]"
         case .reload: "⌘R"
         }
-    }
-}
-
-private struct DesktopCabinetNavigationTitlebarAccessory: NSViewRepresentable {
-    @Environment(\.isEnabled) private var isEnabled
-    @ObservedObject var controller: EmbeddedCabinetNavigationController
-    let isVisible: Bool
-
-    func makeNSView(context _: Context) -> DesktopCabinetNavigationTitlebarAccessoryAnchor {
-        let anchor = DesktopCabinetNavigationTitlebarAccessoryAnchor()
-        anchor.update(controller: controller, isVisible: isVisible && isEnabled)
-        return anchor
-    }
-
-    func updateNSView(_ nsView: DesktopCabinetNavigationTitlebarAccessoryAnchor, context _: Context) {
-        nsView.update(controller: controller, isVisible: isVisible && isEnabled)
-    }
-
-    static func dismantleNSView(
-        _ nsView: DesktopCabinetNavigationTitlebarAccessoryAnchor,
-        coordinator _: ()
-    ) {
-        nsView.removeAccessory()
-    }
-}
-
-private final class DesktopCabinetNavigationTitlebarAccessoryAnchor: NSView {
-    private weak var installedWindow: NSWindow?
-    private var accessoryController: NSTitlebarAccessoryViewController?
-    private var hostingView: NSHostingView<DesktopCabinetNavigationControls>?
-    private var controller: EmbeddedCabinetNavigationController?
-    private var isVisible = false
-
-    func update(controller: EmbeddedCabinetNavigationController, isVisible: Bool) {
-        self.controller = controller
-        self.isVisible = isVisible
-        syncAccessory()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        syncAccessory()
-    }
-
-    func removeAccessory() {
-        guard let accessoryController else { return }
-        if let installedWindow,
-           let index = installedWindow.titlebarAccessoryViewControllers.firstIndex(where: { $0 === accessoryController }) {
-            installedWindow.removeTitlebarAccessoryViewController(at: index)
-        }
-        self.accessoryController = nil
-        hostingView = nil
-        installedWindow = nil
-    }
-
-    private func syncAccessory() {
-        guard isVisible, let window, let controller else {
-            removeAccessory()
-            return
-        }
-        if installedWindow !== window {
-            removeAccessory()
-        }
-
-        let rootView = DesktopCabinetNavigationControls(controller: controller)
-        let host = hostingView ?? NSHostingView(rootView: rootView)
-        let size = NSSize(
-            width: DesktopCabinetNavigationControls.preferredWidth,
-            height: DesktopCabinetNavigationControls.preferredHeight
-        )
-        host.rootView = rootView
-        host.frame = NSRect(origin: .zero, size: size)
-        hostingView = host
-
-        if accessoryController == nil {
-            let accessory = NSTitlebarAccessoryViewController()
-            accessory.layoutAttribute = .left
-            accessory.view = host
-            accessoryController = accessory
-            installedWindow = window
-            window.addTitlebarAccessoryViewController(accessory)
-            // AppKit may resize the accessory view on attach; pin it back to the
-            // compact titlebar height so glyphs stay centered beside traffic lights.
-            host.setFrameSize(size)
-        }
-    }
-}
-
-@MainActor
-struct DesktopCabinetNavigationControls: View {
-    // Fits cleanly inside the standard 28 pt compact macOS titlebar without clipping.
-    static let preferredWidth: CGFloat = 132
-    static let preferredHeight: CGFloat = 28
-    static let buttonWidth: CGFloat = 26
-    static let buttonHeight: CGFloat = 22
-    static let symbolSize: CGFloat = 12.5
-
-    @ObservedObject var controller: EmbeddedCabinetNavigationController
-    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
-
-    var body: some View {
-        let _ = localeObserver.locale
-        HStack(spacing: 0) {
-            HStack(spacing: 2) {
-                navigationButton(
-                    title: GrafL10n.tr("cabinet.nav.back"),
-                    hint: GrafL10n.tr("cabinet.nav.backHint"),
-                    symbol: "chevron.left",
-                    enabled: controller.canGoBack && !controller.isLoading,
-                    shortcut: .back,
-                    action: controller.goBack
-                )
-                navigationButton(
-                    title: GrafL10n.tr("cabinet.nav.forward"),
-                    hint: GrafL10n.tr("cabinet.nav.forwardHint"),
-                    symbol: "chevron.right",
-                    enabled: controller.canGoForward && !controller.isLoading,
-                    shortcut: .forward,
-                    action: controller.goForward
-                )
-            }
-
-            Rectangle()
-                .fill(DesktopDesignTokens.lineSoft)
-                .frame(width: 1, height: 14)
-                .padding(.horizontal, 6)
-                .accessibilityHidden(true)
-
-            HStack(spacing: 2) {
-                navigationButton(
-                    title: GrafL10n.tr("cabinet.nav.reload"),
-                    hint: GrafL10n.tr("cabinet.nav.reloadHint"),
-                    symbol: "arrow.clockwise",
-                    enabled: controller.canReload && !controller.isLoading,
-                    shortcut: .reload,
-                    action: controller.reload
-                )
-                navigationButton(
-                    title: GrafL10n.tr("cabinet.nav.home"),
-                    hint: GrafL10n.tr("cabinet.nav.homeHint"),
-                    symbol: "house",
-                    enabled: controller.canGoHome && !controller.isLoading,
-                    shortcut: .home,
-                    action: controller.goHome
-                )
-            }
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 4)
-        .frame(width: Self.preferredWidth, height: Self.preferredHeight, alignment: .center)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("desktop-cabinet-navigation-controls")
-    }
-
-    private func navigationButton(
-        title: String,
-        hint: String,
-        symbol: String,
-        enabled: Bool,
-        shortcut: DesktopCabinetNavigationShortcut,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: Self.symbolSize, weight: .medium))
-                .frame(width: Self.buttonWidth, height: Self.buttonHeight)
-                .contentShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous))
-        }
-        .buttonStyle(TitlebarNavigationButtonStyle(enabled: enabled))
-        .disabled(!enabled)
-        .keyboardShortcut(shortcut.key, modifiers: shortcut.modifiers)
-        .help(
-            controller.isLoading
-                ? GrafL10n.tr("common.loadingEllipsis")
-                : "\(title) (\(shortcut.hint))"
-        )
-        .accessibilityLabel(title)
-        .accessibilityHint(controller.isLoading ? GrafL10n.tr("cabinet.nav.loadingHint") : hint)
-        .accessibilityValue(
-            controller.isLoading
-                ? GrafL10n.tr("common.loading")
-                : enabled ? GrafL10n.tr("common.available") : GrafL10n.tr("common.unavailable")
-        )
-        .accessibilityIdentifier(accessibilityIdentifier(for: shortcut))
-    }
-
-    private func accessibilityIdentifier(for shortcut: DesktopCabinetNavigationShortcut) -> String {
-        switch shortcut {
-        case .home:
-            return DesktopCabinetAccessibilityIdentifier.navigationHome
-        case .back:
-            return DesktopCabinetAccessibilityIdentifier.navigationBack
-        case .forward:
-            return DesktopCabinetAccessibilityIdentifier.navigationForward
-        case .reload:
-            return DesktopCabinetAccessibilityIdentifier.navigationReload
-        }
-    }
-}
-
-private struct TitlebarNavigationButtonStyle: ButtonStyle {
-    let enabled: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        TitlebarNavigationButtonContent(
-            label: configuration.label,
-            enabled: enabled,
-            isPressed: configuration.isPressed
-        )
-    }
-}
-
-private struct TitlebarNavigationButtonContent: View {
-    let label: ButtonStyleConfiguration.Label
-    let enabled: Bool
-    let isPressed: Bool
-    @State private var isHovered = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous)
-        let fillOpacity: Double = !enabled ? 0 : (isPressed ? 0.14 : (isHovered ? 0.08 : 0))
-        let foreground: Color = !enabled
-            ? DesktopDesignTokens.muted.opacity(0.32)
-            : (isHovered || isPressed ? DesktopDesignTokens.text : DesktopDesignTokens.muted)
-
-        label
-            .foregroundStyle(foreground)
-            .background(shape.fill(DesktopDesignTokens.text.opacity(fillOpacity)))
-            .onHover { hovering in
-                isHovered = hovering
-            }
     }
 }

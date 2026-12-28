@@ -478,6 +478,15 @@ def test_product_settings_hide_new_destructive_form_and_preserve_locale() -> Non
 
 def test_recording_list_is_bounded_keyboard_region_with_full_rules() -> None:
     page = render_settings_page(category="recording", embedded=True)
+    browser_page = render_settings_page(category="recording", embedded=False)
     assert 'data-recording-settings-targets tabindex="0" role="region"' in page
     assert 'value="always"' in page and 'value="ask"' in page and 'value="never"' in page
     assert '8 секунд' in page
+    assert 'data-recording-microphone-section hidden' in page
+    assert 'data-settings-combobox' in page and 'data-recording-microphone-select' in page
+    assert 'data-recording-local-cache-section hidden' in page
+    assert 'data-recording-local-cache-open hidden' in page
+    assert 'data-recording-microphone-section' not in browser_page
+    assert 'data-recording-local-cache-section' not in browser_page
+    assert 'кэш' not in page.lower()
+    assert 'ё' not in page.lower()

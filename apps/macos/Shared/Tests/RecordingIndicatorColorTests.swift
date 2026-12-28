@@ -106,13 +106,15 @@ final class RecordingIndicatorColorTests: XCTestCase {
         )
     }
 
-    func testPlaqueRailAndWindowTitleSourcesAllUseTheSharedIcon() throws {
+    func testTitlebarAndPopoverSourcesBothUseTheSharedIcon() throws {
         let sources = try Self.recAppSourcesRoot()
-        let plaque = try String(contentsOf: sources.appendingPathComponent("Capture/CaptureStatusItem.swift"))
+        let statusHelper = try String(contentsOf: sources.appendingPathComponent("Capture/CaptureStatusItem.swift"))
         let shell = try String(contentsOf: sources.appendingPathComponent("Cabinet/DesktopMeetingShellView.swift"))
-        XCTAssertTrue(plaque.contains("Image(systemName: Self.indicatorSystemImage(for: session))"))
-        XCTAssertFalse(plaque.contains("iconName("), "плашка не должна иметь собственной таблицы значков")
-        XCTAssertEqual(shell.components(separatedBy: "CaptureStatusItem.indicatorSystemImage(for: session)").count - 1, 2)
+        XCTAssertFalse(statusHelper.contains("iconName("), "помощник индикатора не должен иметь собственной таблицы значков")
+        XCTAssertEqual(
+            shell.components(separatedBy: "CaptureStatusItem.indicatorSystemImage(for: activeSession)").count - 1,
+            2
+        )
         XCTAssertFalse(shell.contains("Image(systemName: \"waveform\")"), "заголовок окна не должен рисовать фиксированный значок")
     }
 

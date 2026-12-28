@@ -147,7 +147,7 @@ if (scenario === 'shell-close') methods.push(
 if (scenario === 'storage-warning') methods.push(
  ['shellBuilders', '    void buildShell()', '    void handleCabinetNavigation('],
  ['refreshNativeState', '    void refreshNativeState()', '    static void updateMeter('],
- ['inspectorDisclosure', '    void toggleInspector()', '    void showStartupError('],
+ ['bannerDisclosure', '    void dismissProblemBanner()', '    void showStartupError('],
  ['publishCaptureState', '    void publishCaptureState()', '    void refreshNativeState()'],
  ['recordingIndicator', '    bool recordingIndicatorAvailable()', '    void pauseResumeCapture()'],
  ['refreshTrayAvailability', '    void refreshTrayAvailability()', '    void buildShell()'],

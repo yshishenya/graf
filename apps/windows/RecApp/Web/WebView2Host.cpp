@@ -3792,34 +3792,25 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                         if (utf8(request.GetNamedString(L"nonce")) != nativeSettingsNonce_) return;
                         NativeSettingsRequest parsed;
                         parsed.handler = handler;
+                        // Retain original JSON for both handlers: WinRT Stringify
+                        // collapses duplicate fields and rewrites fractional numbers as integers.
+                        const auto rawEnvelope = DesktopApiClient::jsonObjectFields(rawJson);
+                        if (!rawEnvelope) return;
+                        const auto rawPayload = rawEnvelope->find("payload");
+                        if (rawPayload == rawEnvelope->end()) return;
                         if (handler == NativeSettingsBridge::kNotificationSettingsHandler) {
-                            // Retain original JSON: WinRT Stringify collapses duplicate
-                            // fields and rewrites fractional numbers as integers.
-                            const auto rawEnvelope = DesktopApiClient::jsonObjectFields(rawJson);
-                            if (!rawEnvelope) return;
-                            const auto rawPayload = rawEnvelope->find("payload");
-                            if (rawPayload == rawEnvelope->end()) return;
                             const auto notification = NativeSettingsBridge::parseNotificationPayload(rawPayload->second, nativeSettingsNonce_);
                             if (notification) parsed.notification = notification->request;
                             // Invalid current-document requests still receive an explicit
                             // refusal from the owner, never a timed-out web promise.
                         } else {
                             if (request.GetNamedNumber(L"version") != 1.0) return;
-                            const auto action = NativeSettingsBridge::actionFromToken(utf8(request.GetNamedString(L"action")));
-                            if (!action) return;
-                            parsed.action = std::string(NativeSettingsBridge::actionToken(*action));
-                            if (*action == NativeSettingsBridge::Action::read) {
-                                if (request.Size() != 3) return;
-                            } else if (*action == NativeSettingsBridge::Action::set) {
-                                if (request.Size() != 5) return;
-                                parsed.targetId = utf8(request.GetNamedString(L"targetID"));
-                                parsed.rule = utf8(request.GetNamedString(L"rule"));
-                                if (parsed.targetId.empty() || !NativeSettingsBridge::isRule(parsed.rule)) return;
-                            } else {
-                                if (request.Size() != 4) return;
-                                parsed.rule = utf8(request.GetNamedString(L"rule"));
-                                if (!NativeSettingsBridge::isRule(parsed.rule)) return;
-                            }
+                            const auto recording = NativeSettingsBridge::parseRecordingPayload(rawPayload->second, nativeSettingsNonce_);
+                            if (!recording) return;
+                            parsed.action = std::string(NativeSettingsBridge::actionToken(recording->request.action));
+                            parsed.targetId = recording->request.targetId;
+                            parsed.rule = recording->request.rule;
+                            parsed.microphoneId = recording->request.microphoneId;
                         }
                         const auto answer = nativeSettingsHandler_(parsed);
                         // An empty answer is a refusal, and a refusal is sent:

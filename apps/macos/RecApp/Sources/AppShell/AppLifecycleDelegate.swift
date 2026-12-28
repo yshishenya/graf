@@ -440,15 +440,17 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 760),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = GrafAppChannel.current.displayName
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.backgroundColor = DesktopDesignTokens.backgroundNSColor
-        window.minSize = NSSize(width: 1040, height: 680)
+        window.toolbar = nil
+        window.minSize = InterfacePreferencesStore.minimumWindowSize
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.identifier = NSUserInterfaceItemIdentifier("graf-main-window")
@@ -491,7 +493,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         window.collectionBehavior = [
             .managed,
             .moveToActiveSpace,
-            .fullScreenAuxiliary
+            .fullScreenPrimary
         ]
     }
 
@@ -749,5 +751,6 @@ extension Notification.Name {
     static let twoBrainRecOpenSettings = Notification.Name("pro.2brain.graf.openSettings")
     static let twoBrainRecOpenMeetingsFromTray = Notification.Name("pro.2brain.graf.openMeetingsFromTray")
     static let twoBrainRecOpenLocalCacheFromTray = Notification.Name("pro.2brain.graf.openLocalCacheFromTray")
+    static let twoBrainRecRecordingSettingsDidChange = Notification.Name("pro.2brain.graf.recordingSettingsDidChange")
     static let twoBrainRecOpenOnboardingWizard = Notification.Name("pro.2brain.graf.openOnboardingWizard")
 }

@@ -692,8 +692,21 @@ void testBackgroundSurfaceWiring() {
                  "if (!show)");
     const auto refresh = section(app, "    void refreshNativeState()", "    TextBlock privacyNotice_");
     const auto projection = section(app, "    void publishCaptureState()", "    void refreshNativeState()");
-    for (const auto button : {"stopButton_", "recordingStripStop_", "indicatorStop_"})
+    for (const auto button : {"stopButton_", "indicatorStop_"})
         assert(projection.find(std::string(button) + ".IsEnabled(snapshot.stopAvailable)") != std::string::npos);
+    for (const auto removed : {"expandedInspector_", "compactInspector_", "inspectorColumn_",
+                               "recordingStripStop_", "compactRecordButton_", "toggleInspector"})
+        assert(app.find(removed) == std::string::npos);
+    assert(app.find("styledButton(tr(StringId::TitleBarRecordButton), true)") != std::string::npos);
+    assert(app.find("dangerButton(tr(StringId::CommonStop))") != std::string::npos);
+    assert(graf::windows::AppStrings::Text(graf::windows::StringId::TitleBarRecordButton, graf::windows::AppLocale::Ru) == L"Запись");
+    assert(graf::windows::AppStrings::Text(graf::windows::StringId::TitleBarRecordButton, graf::windows::AppLocale::En) == L"Record");
+    assert(graf::windows::AppStrings::Text(graf::windows::StringId::CommonStop, graf::windows::AppLocale::Ru) == L"Остановить");
+    assert(graf::windows::AppStrings::Text(graf::windows::StringId::CommonStop, graf::windows::AppLocale::En) == L"Stop");
+    assert(app.find("recordingFlyout_") != std::string::npos);
+    assert(app.find("recordingCapsule_") != std::string::npos);
+    assert(app.find("problemBanner_") != std::string::npos);
+    assert(app.find("VirtualKey::R") != std::string::npos);
     const auto ordinary = refresh.substr(refresh.find("        const CustodyMutationScope"));
     expectBefore(ordinary, "!ensureRecordingIndicator()", "publishCaptureState()");
     const auto exiting = section(refresh, "        if (exitRequested_)", "        const CustodyMutationScope");
@@ -760,7 +773,7 @@ void testTrayActionWiring() {
     assert(settings.find("trustedOrigin()") != std::string::npos);
     assert(settings.find("openMainWindow()") != std::string::npos);
     assert(settings.find("openNativeSettings()") == std::string::npos);
-    assert(app.find("settingsButton.Click([this](auto const&, auto const&) { openAccountSettings(); })") != std::string::npos);
+    assert(app.find("flyoutSettingsButton_.Click([this](auto const&, auto const&) { openAccountSettings(); })") != std::string::npos);
     assert(app.find("RecordingNoticePresenter::historyMessage(entry.kind)") != std::string::npos);
     assert(app.find("protectedFramesProvider = [this] { return notificationProtectedFrames(); }") != std::string::npos);
 }

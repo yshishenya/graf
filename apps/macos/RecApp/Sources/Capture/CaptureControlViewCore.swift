@@ -9,317 +9,8 @@ public final class RecordingMetersModel: ObservableObject {
     public init() {}
 }
 
-public struct CaptureControlView: View {
-    private let session: CaptureSession?
-    private let blockedReason: RecordingBlockerPresentation?
-    private let localRecordingStatus: LocalRecordingPresentation?
-    private let muteTruthWarning: String?
-    private let storageWarning: String?
-    private let recordingMicrophoneSelection: RecordingMicrophoneSelection?
-    private let recordingMicrophoneInputs: [PhysicalAudioDevice]
-    private let selectedRecordingMicrophoneDeviceId: String?
-    private let calendarPrompt: DesktopCalendarPrompt?
-    private let meetingDetectionStatus: MeetingDetectionStatus?
-    private let readinessStatus: DesktopPermissionOnboardingStatus
-    private let recordingLevels: LiveRecordingLevels
-    private let metersModel: RecordingMetersModel?
-    private let recordDisabled: Bool
-    private let stopDisabled: Bool
-    private let pauseDisabled: Bool
-    private let onRecord: () -> Void
-    private let onStop: () -> Void
-    private let onPause: () -> Void
-    private let onResume: () -> Void
-    private let onSelectRecordingMicrophone: (String?) -> Void
-    private let onCalendarPromptPrimary: (DesktopCalendarPrompt) -> Void
-    private let onCalendarPromptDismiss: (DesktopCalendarPrompt) -> Void
-    private let onMeetingDetectionSettings: () -> Void
-    private let onPermissionRecovery: () -> Void
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
-
-    public init(
-        session: CaptureSession?,
-        blockedReason: RecordingBlockerPresentation? = nil,
-        localRecordingStatus: LocalRecordingPresentation? = nil,
-        muteTruthWarning: String? = nil,
-        storageWarning: String? = nil,
-        recordingMicrophoneSelection: RecordingMicrophoneSelection? = nil,
-        recordingMicrophoneInputs: [PhysicalAudioDevice] = [],
-        selectedRecordingMicrophoneDeviceId: String? = nil,
-        calendarPrompt: DesktopCalendarPrompt? = nil,
-        meetingDetectionStatus: MeetingDetectionStatus? = nil,
-        readinessStatus: DesktopPermissionOnboardingStatus = .unknown,
-        recordingLevels: LiveRecordingLevels = .inactive,
-        metersModel: RecordingMetersModel? = nil,
-        recordDisabled: Bool = false,
-        stopDisabled: Bool = false,
-        pauseDisabled: Bool = false,
-        onRecord: @escaping () -> Void,
-        onStop: @escaping () -> Void,
-        onPause: @escaping () -> Void = {},
-        onResume: @escaping () -> Void = {},
-        onSelectRecordingMicrophone: @escaping (String?) -> Void = { _ in },
-        onCalendarPromptPrimary: @escaping (DesktopCalendarPrompt) -> Void = { _ in },
-        onCalendarPromptDismiss: @escaping (DesktopCalendarPrompt) -> Void = { _ in },
-        onMeetingDetectionSettings: @escaping () -> Void = {},
-        onPermissionRecovery: @escaping () -> Void = {}
-    ) {
-        self.session = session
-        self.blockedReason = blockedReason
-        self.localRecordingStatus = localRecordingStatus
-        self.muteTruthWarning = muteTruthWarning
-        self.storageWarning = storageWarning
-        self.recordingMicrophoneSelection = recordingMicrophoneSelection
-        self.recordingMicrophoneInputs = recordingMicrophoneInputs
-        self.selectedRecordingMicrophoneDeviceId = selectedRecordingMicrophoneDeviceId
-        self.calendarPrompt = calendarPrompt
-        self.meetingDetectionStatus = meetingDetectionStatus
-        self.readinessStatus = readinessStatus
-        self.recordingLevels = recordingLevels
-        self.metersModel = metersModel
-        self.recordDisabled = recordDisabled
-        self.stopDisabled = stopDisabled
-        self.pauseDisabled = pauseDisabled
-        self.onRecord = onRecord
-        self.onStop = onStop
-        self.onPause = onPause
-        self.onResume = onResume
-        self.onSelectRecordingMicrophone = onSelectRecordingMicrophone
-        self.onCalendarPromptPrimary = onCalendarPromptPrimary
-        self.onCalendarPromptDismiss = onCalendarPromptDismiss
-        self.onMeetingDetectionSettings = onMeetingDetectionSettings
-        self.onPermissionRecovery = onPermissionRecovery
-    }
-
-    public var body: some View {
-        let _ = localeObserver.locale
-        VStack(alignment: .leading, spacing: DesktopMeetingShellChrome.spacingMedium) {
-            VStack(alignment: .leading, spacing: DesktopMeetingShellChrome.spacingMedium) {
-                if let session, Self.shouldShowSessionStatus(for: session, blockedReason: blockedReason) {
-                    CaptureStatusItem(
-                        session: session,
-                        stopDisabled: stopDisabled,
-                        pauseDisabled: pauseDisabled,
-                        onStop: onStop,
-                        onPause: onPause,
-                        onResume: onResume
-                    )
-                } else if session == nil && !readinessStatus.isReady && blockedReason == nil && localRecordingStatus == nil && calendarPrompt == nil {
-                    Label(GrafL10n.tr("captureControl.needsAudioSetup"), systemImage: "slider.horizontal.3")
-                        .font(.caption)
-                        .foregroundStyle(DesktopDesignTokens.amber)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                } else if session == nil && Self.shouldShowIdleStatus(
-                    blockedReason: blockedReason,
-                    localRecordingStatus: localRecordingStatus,
-                    calendarPrompt: calendarPrompt
-                ) {
-                    let status = Self.idleStatus(
-                        blockedReason: blockedReason,
-                        localRecordingStatus: localRecordingStatus
-                    )
-                    Label(status.title, systemImage: status.systemImage)
-                        .font(.caption)
-                        .foregroundStyle(Self.color(for: status.tone, secondary: secondaryTextColor))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-
-                if Self.shouldShowDirectRecordButton(for: session, calendarPrompt: calendarPrompt) {
-                    Button(action: readinessStatus.isReady ? onRecord : onPermissionRecovery) {
-                        Label(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonTitle : GrafL10n.tr("captureControl.prepareRecording"), systemImage: readinessStatus.isReady ? "record.circle" : "slider.horizontal.3")
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(DesktopWebButtonStyle(.primary))
-                    .frame(maxWidth: .infinity, minHeight: DesktopMeetingShellChrome.controlHeight)
-                    .disabled(!Self.shouldEnableRecordButton(for: session, recordDisabled: recordDisabled))
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .accessibilityLabel(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonAccessibilityLabel : GrafL10n.tr("captureControl.prepareRecordingA11y"))
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.recordButton)
-                    .help(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonAccessibilityLabel : GrafL10n.tr("captureControl.prepareRecordingHelp"))
-                }
-
-                if let readinessSummary = Self.visibleReadinessSummary(for: readinessStatus, session: session) {
-                    HStack(spacing: 8) {
-                        Label(
-                            readinessSummary,
-                            systemImage: readinessStatus.isReady ? "checkmark.circle" : "lock.trianglebadge.exclamationmark"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(readinessStatus.isReady ? secondaryTextColor : DesktopDesignTokens.amber)
-                        .accessibilityLabel(readinessSummary)
-
-                        if !readinessStatus.isReady && !Self.shouldShowDirectRecordButton(for: session, calendarPrompt: calendarPrompt) {
-                            Spacer(minLength: 4)
-                            Button(GrafL10n.tr("captureControl.configureAccess"), action: onPermissionRecovery)
-                                .buttonStyle(DesktopWebButtonStyle(.secondary))
-                                .accessibilityLabel(GrafL10n.tr("captureControl.configureAccessA11y"))
-                        }
-                    }
-                }
-            }
-
-            if let blockedReason {
-                StatusNoteView(
-                    icon: blockedReason.systemImage,
-                    title: blockedReason.title,
-                    detail: blockedReason.message,
-                    iconColor: Self.color(for: blockedReason.tone, secondary: secondaryTextColor)
-                )
-                    .accessibilityLabel("\(blockedReason.title). \(blockedReason.message)")
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.blockerBanner)
-            } else if let storageWarning, !storageWarning.isEmpty {
-                StatusNoteView(
-                    icon: "internaldrive",
-                    title: GrafL10n.tr("captureControl.lowSpaceTitle"),
-                    detail: storageWarning,
-                    iconColor: DesktopDesignTokens.amber
-                )
-                    .accessibilityLabel(GrafL10n.format("tray.lowSpaceA11y", ["warning": storageWarning]))
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.storageWarning)
-            }
-
-            if let session,
-               let degradedRecovery = Self.degradedSourceRecovery(for: session) {
-                StatusNoteView(
-                    icon: "exclamationmark.triangle.fill",
-                    title: GrafL10n.tr("captureControl.degradedSourceTitle"),
-                    detail: degradedRecovery,
-                    iconColor: DesktopDesignTokens.amber
-                )
-                .accessibilityLabel(degradedRecovery)
-            }
-
-            if let calendarPrompt {
-                CalendarPromptView(
-                    prompt: calendarPrompt,
-                    onPrimary: onCalendarPromptPrimary,
-                    onDismiss: onCalendarPromptDismiss
-                )
-            }
-
-            if calendarPrompt == nil,
-               readinessStatus.isReady,
-               let meetingDetectionSummary = Self.meetingDetectionSummary(for: meetingDetectionStatus) {
-                HStack(alignment: .center, spacing: 10) {
-                    StatusNoteView(
-                        icon: "dot.radiowaves.left.and.right",
-                        title: meetingDetectionSummary,
-                        detail: meetingDetectionStatus == .configured ? nil : GrafL10n.tr("captureControl.meetingDetectionDetail"),
-                        iconColor: secondaryTextColor
-                    )
-                    .accessibilityLabel(meetingDetectionSummary)
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.meetingDetectionStatus)
-
-                    Button(action: onMeetingDetectionSettings) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 16))
-                            .foregroundStyle(secondaryTextColor)
-                            .frame(width: 40, height: 40)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(SystemAudioStatusLabels.meetingDetectionSettingsTitle)
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.meetingDetectionSettingsButton)
-                    .help(SystemAudioStatusLabels.meetingDetectionSettingsTitle)
-                }
-            }
-
-            if !recordingMicrophoneInputs.isEmpty || recordingMicrophoneSelection != nil {
-                DisclosureGroup {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Menu {
-                            Button(GrafL10n.tr("captureControl.macOSDefault")) {
-                                onSelectRecordingMicrophone(nil)
-                            }
-                            ForEach(recordingMicrophoneInputs, id: \.id) { input in
-                                Button(input.displayName) {
-                                    onSelectRecordingMicrophone(input.id)
-                                }
-                            }
-                        } label: {
-                            Label(recordingMicrophoneMenuTitle, systemImage: "mic")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .accessibilityLabel(SystemAudioStatusLabels.recordingMicrophoneMenuAccessibilityLabel)
-                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.recordingMicrophoneMenu)
-
-                        if let status = Self.recordingMicrophoneStatus(for: recordingMicrophoneSelection) {
-                            Text(status)
-                                .font(.caption2)
-                                .foregroundStyle(secondaryTextColor)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.recordingMicrophoneStatus)
-                        }
-                    }
-                    .padding(.top, 8)
-                } label: {
-                    Label(GrafL10n.tr("capture.microphoneTitle"), systemImage: "mic")
-                        .font(.caption.weight(.semibold))
-                }
-            }
-
-            if let recoveryCopy = Self.recordingMicrophoneRecoveryCopy(for: recordingMicrophoneSelection),
-               Self.shouldShowMicrophoneRecoveryNote(blockedReason: blockedReason, recoveryCopy: recoveryCopy) {
-                Label(recoveryCopy, systemImage: "mic.badge.xmark")
-                    .font(.caption)
-                    .foregroundStyle(DesktopDesignTokens.amber)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.recordingMicrophoneRecovery)
-            }
-
-            if let localRecordingStatus,
-               Self.shouldShowLocalRecordingStatus(localRecordingStatus, for: session) {
-                StatusNoteView(
-                    icon: localRecordingStatus.systemImage,
-                    title: localRecordingStatus.title,
-                    detail: localRecordingStatus.detail,
-                    iconColor: Self.color(for: localRecordingStatus.tone, secondary: secondaryTextColor)
-                )
-                    .accessibilityLabel(Self.accessibilityLabel(for: localRecordingStatus))
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.localRecordingStatus)
-            }
-
-            if let muteTruthWarning, !muteTruthWarning.isEmpty {
-                if session?.state == .paused {
-                    StatusNoteView(
-                        icon: "shield.lefthalf.filled.badge.checkmark",
-                        title: GrafL10n.tr("captureControl.muteCheckFailedTitle"),
-                        detail: muteTruthWarning,
-                        iconColor: secondaryTextColor
-                    )
-                        .accessibilityLabel(muteTruthWarning)
-                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
-                } else {
-                    Text(muteTruthWarning)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel(muteTruthWarning)
-                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
-                }
-            }
-
-            if let metersModel {
-                LiveRecordingMetersObservedView(meters: metersModel)
-            } else if Self.shouldShowMeters(for: recordingLevels) {
-                Divider()
-
-                LiveRecordingMetersView(
-                    recordingLevels: recordingLevels
-                )
-            }
-        }
-        .padding(DesktopMeetingShellChrome.spacingLarge)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(SystemAudioStatusLabels.captureRegion)
-        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.captureControls)
-    }
-
+@MainActor
+public enum CaptureControlView {
     public static func shouldShowRecordButton(for session: CaptureSession?) -> Bool {
         guard let session else { return true }
         return !CaptureStatusItem.showsStopButton(for: session)
@@ -352,7 +43,7 @@ public struct CaptureControlView: View {
     }
 
     /// Строку о готовности показываем только когда есть что чинить.
-    /// Постоянное «всё готово» только занимает место.
+    /// Постоянное «все готово» только занимает место.
     public static func visibleReadinessSummary(
         for status: DesktopPermissionOnboardingStatus,
         session: CaptureSession?
@@ -397,13 +88,6 @@ public struct CaptureControlView: View {
         shouldShowRecordButton(for: session) && !recordDisabled
     }
 
-    public static func shouldShowDirectRecordButton(
-        for session: CaptureSession?,
-        calendarPrompt: DesktopCalendarPrompt?
-    ) -> Bool {
-        shouldShowRecordButton(for: session) && calendarPrompt?.kind != .record
-    }
-
     public static func hasActionableProblem(blockedReason: RecordingBlockerPresentation?) -> Bool {
         blockedReason?.isActionable == true
     }
@@ -414,16 +98,6 @@ public struct CaptureControlView: View {
     ) -> Bool {
         CaptureStatusItem.showsStopButton(for: session) ||
             !hasActionableProblem(blockedReason: blockedReason)
-    }
-
-    public static func shouldShowIdleStatus(
-        blockedReason: RecordingBlockerPresentation?,
-        localRecordingStatus: LocalRecordingPresentation?,
-        calendarPrompt: DesktopCalendarPrompt?
-    ) -> Bool {
-        guard !hasActionableProblem(blockedReason: blockedReason) else { return false }
-        guard calendarPrompt?.kind != .record else { return false }
-        return localRecordingStatus == nil
     }
 
     public static func shouldShowLocalRecordingStatus(
@@ -527,148 +201,76 @@ public struct CaptureControlView: View {
         }
     }
 
-    private var recordingMicrophoneMenuTitle: String {
-        if let selectedRecordingMicrophoneDeviceId,
-           let input = recordingMicrophoneInputs.first(where: { $0.id == selectedRecordingMicrophoneDeviceId }) {
-            return input.displayName
-        }
-        return GrafL10n.tr("captureControl.macOSDefault")
-    }
-
-    private var secondaryTextColor: Color {
-        colorSchemeContrast == .increased ? DesktopDesignTokens.text : DesktopDesignTokens.muted
-    }
-
 }
 
-private struct CalendarPromptView: View {
-    let prompt: DesktopCalendarPrompt
-    let onPrimary: (DesktopCalendarPrompt) -> Void
-    let onDismiss: (DesktopCalendarPrompt) -> Void
+/// Изолированный наблюдатель уровней для верхней капсулы записи:
+/// обновление каждые 200 мс перерисовывает только 4 полоски, а не окно и WebView.
+struct CompactLiveMetersObservedView: View {
+    @ObservedObject var meters: RecordingMetersModel
+    let microphoneMuted: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            StatusNoteView(
-                icon: prompt.kind == .join ? "video.fill" : "record.circle",
-                title: prompt.title,
-                detail: prompt.message,
-                iconColor: prompt.kind == .join
-                    ? DesktopMeetingShellChrome.shellAccentColor
-                    : DesktopDesignTokens.amber
+        let levels = meters.levels
+        if CaptureControlView.shouldShowMeters(for: levels) {
+            let now = Date()
+            let micLive = !microphoneMuted && levels.microphoneIsLive(
+                now: now,
+                staleAfter: SystemAudioStatusLabels.recordingMeterFreshnessWindowSeconds
             )
-
-            VStack(alignment: .leading, spacing: 8) {
-                if prompt.choices.isEmpty {
-                    Button {
-                        onPrimary(prompt)
-                    } label: {
-                        Label(prompt.primaryActionTitle, systemImage: prompt.kind == .join ? "arrow.up.right.square" : "record.circle")
-                    }
-                    .font(.caption)
-                    .buttonStyle(DesktopWebButtonStyle(.primary))
-                    .accessibilityLabel(prompt.primaryActionTitle)
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.calendarPromptPrimaryButton)
-                } else {
-                    ForEach(prompt.choices) { choice in
-                        Button {
-                            var selectedPrompt = prompt
-                            selectedPrompt.eventId = choice.eventId
-                            selectedPrompt.openMeetingURL = choice.openMeetingURL
-                            onPrimary(selectedPrompt)
-                        } label: {
-                            Label(
-                                choice.title,
-                                systemImage: prompt.kind == .join ? "arrow.up.right.square" : choice.eventId == nil ? "record.circle" : "calendar"
-                            )
-                        }
-                        .font(.caption)
-                        .buttonStyle(DesktopWebButtonStyle(.secondary))
-                        .accessibilityLabel(choice.title)
-                    }
+            let incomingLive = levels.incomingIsLive(
+                now: now,
+                staleAfter: SystemAudioStatusLabels.recordingMeterFreshnessWindowSeconds
+            )
+            let combinedLevel = max(microphoneMuted ? 0 : levels.microphoneLevel, levels.incomingLevel)
+            let anyLive = micLive || incomingLive
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(0..<4, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(barColor(isLive: anyLive, warning: !incomingLive && !micLive))
+                        .frame(width: 2.5, height: barHeight(index: index, level: combinedLevel, isLive: anyLive))
                 }
-
-                Button {
-                    onDismiss(prompt)
-                } label: {
-                    Label(prompt.dismissActionTitle, systemImage: "xmark")
-                }
-                .font(.caption)
-                .buttonStyle(DesktopWebButtonStyle(.secondary))
-                .accessibilityLabel(prompt.dismissActionTitle)
-                .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.calendarPromptDismissButton)
             }
+            .frame(width: 16, height: 14, alignment: .center)
+            .animation(reduceMotion ? nil : .linear(duration: 0.08), value: combinedLevel)
+            .accessibilityHidden(true)
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.card, style: .continuous)
-                .fill(DesktopDesignTokens.panel.opacity(0.95))
-                .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 4)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.card, style: .continuous)
-                .stroke(DesktopDesignTokens.accentBorder, lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(prompt.accessibilityLabel)
-        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.calendarPrompt)
+    }
+
+    private func barHeight(index: Int, level: Double, isLive: Bool) -> CGFloat {
+        guard isLive else { return 3 }
+        let scaled = min(1, pow(max(level, 0) * 7, 0.72))
+        let pattern: [CGFloat] = [0.55, 1.0, 0.8, 0.45]
+        return max(3, min(13, 3 + CGFloat(scaled) * 10 * pattern[index % pattern.count]))
+    }
+
+    private func barColor(isLive: Bool, warning: Bool) -> Color {
+        if isLive { return DesktopDesignTokens.green }
+        return warning ? DesktopDesignTokens.muted.opacity(0.55) : DesktopDesignTokens.muted.opacity(0.35)
     }
 }
 
-private struct StatusNoteView: View {
-    let icon: String
-    let title: String
-    let detail: String?
-    let iconColor: Color
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: icon)
-                .font(.caption)
-                .foregroundStyle(iconColor)
-                .frame(width: 16)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let detail, !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                        .foregroundStyle(
-                            colorSchemeContrast == .increased ? DesktopDesignTokens.text : DesktopDesignTokens.muted
-                        )
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct LiveRecordingMetersObservedView: View {
+struct LiveRecordingMetersObservedView: View {
     @ObservedObject var meters: RecordingMetersModel
 
     var body: some View {
         if CaptureControlView.shouldShowMeters(for: meters.levels) {
-            Divider()
             LiveRecordingMetersView(recordingLevels: meters.levels)
         }
     }
 }
 
-private struct LiveRecordingMetersView: View {
+struct LiveRecordingMetersView: View {
     let recordingLevels: LiveRecordingLevels
     private var now: Date { Date() }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(SystemAudioStatusLabels.captureAudioTitle)
-                        .font(.system(.headline, design: .rounded).weight(.semibold))
+                        .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     Text(liveSummary)
@@ -683,7 +285,7 @@ private struct LiveRecordingMetersView: View {
                     .foregroundStyle(summaryColor)
             }
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 meterRow(
                     title: SystemAudioStatusLabels.microphoneTitle,
                     detail: microphoneDetail,
@@ -779,16 +381,15 @@ private struct LiveRecordingMetersView: View {
         isLive: Bool,
         warning: Bool
     ) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Image(systemName: icon)
                 .foregroundStyle(warning ? DesktopDesignTokens.amber : (isLive ? DesktopDesignTokens.green : DesktopDesignTokens.muted))
-                .frame(width: 20)
+                .frame(width: 18)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 8) {
                     Text(title)
-                        .font(.subheadline)
-                        .fontWeight(.medium)
+                        .font(.caption.weight(.medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     Text(SystemAudioStatusLabels.meterState(isLive: isLive))
@@ -800,7 +401,7 @@ private struct LiveRecordingMetersView: View {
                     EqualizerBars(level: level, isLive: isLive, warning: warning)
                 }
                 Text(detail)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(warning ? DesktopDesignTokens.amber : DesktopDesignTokens.muted)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -830,23 +431,23 @@ private struct EqualizerBars: View {
             ForEach(0..<bars, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 2)
                     .fill(color(for: index))
-                    .frame(width: 6, height: height(for: index))
+                    .frame(width: 5, height: height(for: index))
             }
         }
-        .frame(width: 87, height: 22, alignment: .bottom)
+        .frame(width: 77, height: 18, alignment: .bottom)
         .animation(reduceMotion ? nil : .linear(duration: 0.05), value: level)
         .animation(reduceMotion ? nil : .linear(duration: 0.05), value: isLive)
         .accessibilityHidden(true)
     }
 
     private func height(for index: Int) -> CGFloat {
-        let base = CGFloat(4 + (index % 3))
+        let base = CGFloat(3 + (index % 3))
         guard isLive else { return base }
         let displayLevel = min(1, pow(max(level, 0) * 7, 0.72))
         let activeBars = max(1, Int((displayLevel * Double(bars)).rounded(.up)))
         guard index < activeBars else { return base }
         let shape = CGFloat([0.42, 0.7, 1.0, 0.56, 0.84][index % 5])
-        return 6 + CGFloat(displayLevel) * 17 * shape
+        return 5 + CGFloat(displayLevel) * 13 * shape
     }
 
     private func color(for index: Int) -> Color {

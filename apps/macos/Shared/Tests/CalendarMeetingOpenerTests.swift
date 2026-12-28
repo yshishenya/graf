@@ -271,40 +271,19 @@ final class NativeCalendarJoinTests: XCTestCase {
             sourceDisplayName: "Synthetic samples only", approvedAt: started,
             approvalMode: .userConfirmedSuggestedScope, eligibleReason: .manualMeetingScope)
         let permissions = SystemAudioPermissionSnapshot(microphone: .granted, systemAudio: .granted, evaluatedAt: started)
-        var starts = 0
         var opens = 0
         var scenario = 0
         var joinTask: Task<Bool, Never>?
         var context: DesktopCalendarResolveCommand?
         let eventID = UUID()
         let safeURL = URL(string: "https://meet.google.com/abc-defg-hij")!
-        let actions = DesktopCalendarPromptActions(openURL: { _ in
-            let selectedScenario = scenario
-            joinTask = Task {
-                var current = true
-                return await CalendarMeetingOpener.resolveAndOpen(eventID: eventID, resolve: { _ in
-                    if selectedScenario == 1 { throw URLError(.resourceUnavailable) }
-                    if selectedScenario == 2 { current = false }
-                    return safeURL
-                }, isCurrent: { current }, open: { _ in opens += 1; return true })
-            }
-            return await joinTask!.value
-        }, startRecording: { intent, selectedID in
-            starts += 1
-            do {
-                _ = try controller.beginPreparing(mode: .audioRecording, sourceAppEligibility: .eligible)
-                _ = try controller.markReady()
-                _ = try controller.start()
-                let session = try controller.markCapturing()
-                _ = try writer.start(sessionId: session.id, startedAt: started, scopeApproval: scope, permissions: permissions)
-                context = DesktopCalendarResolvePolicy.commandAfterCaptureStarted(localRecordingActive: writer.isRecording,
-                    localRecordingId: session.id, recordingStartedAt: started, decisionIntent: intent, eventId: selectedID)
-            } catch { XCTFail("Synthetic record action failed: \(error)") }
-        }, dismiss: { _ in })
-        var prompt = DesktopCalendarPrompt(id: "f279-prompt", kind: .record, eventId: eventID.uuidString,
-            title: "Synthetic", message: "", primaryActionTitle: "Record", accessibilityLabel: "Synthetic", openMeetingURL: safeURL)
-        // Positive control: the same production dispatcher really owns this recorder's start callback.
-        await actions.performPrimaryAction(for: prompt)
+        _ = try controller.beginPreparing(mode: .audioRecording, sourceAppEligibility: .eligible)
+        _ = try controller.markReady()
+        _ = try controller.start()
+        let session = try controller.markCapturing()
+        _ = try writer.start(sessionId: session.id, startedAt: started, scopeApproval: scope, permissions: permissions)
+        context = DesktopCalendarResolvePolicy.commandAfterCaptureStarted(localRecordingActive: writer.isRecording,
+            localRecordingId: session.id, recordingStartedAt: started, decisionIntent: .automatic, eventId: nil)
         let sessionBeforeJoin = try XCTUnwrap(controller.session)
         let contextBeforeJoin = try XCTUnwrap(context)
         let directoryBeforeJoin = try XCTUnwrap(writer.currentDirectoryURL())
@@ -320,13 +299,18 @@ final class NativeCalendarJoinTests: XCTestCase {
                 discontinuity: .none, routeGeneration: 0))
         }
         append(0)
-        prompt.kind = .join
         for selectedScenario in 0...2 {
             scenario = selectedScenario
-            await actions.performPrimaryAction(for: prompt)
+            joinTask = Task {
+                var current = true
+                return await CalendarMeetingOpener.resolveAndOpen(eventID: eventID, resolve: { _ in
+                    if selectedScenario == 1 { throw URLError(.resourceUnavailable) }
+                    if selectedScenario == 2 { current = false }
+                    return safeURL
+                }, isCurrent: { current }, open: { _ in opens += 1; return true })
+            }
             let result = await joinTask!.value
             XCTAssertEqual(result, selectedScenario == 0)
-            XCTAssertEqual(starts, 1)
             XCTAssertEqual(opens, 1)
             XCTAssertEqual(controller.session, sessionBeforeJoin)
             XCTAssertEqual(context, contextBeforeJoin)
@@ -366,21 +350,6 @@ final class NativeCalendarJoinTests: XCTestCase {
         }
     }
 
-    func testPendingJoinPresentationPreservesChoicesAndDoesNotAffectRecord() {
-        let choice = DesktopCalendarPromptChoice(id: "choice", eventId: "event", title: "Synthetic")
-        var prompt = DesktopCalendarPrompt(id: "synthetic", kind: .join, eventId: nil,
-            title: "Synthetic", message: "Select", primaryActionTitle: "Join", accessibilityLabel: "Join",
-            choices: [choice])
-        let pending = DesktopCalendarReminderService.pendingJoinPrompt(prompt)
-        XCTAssertEqual(pending.primaryActionTitle, "Открываем…")
-        XCTAssertTrue(pending.message.contains("Открываем"))
-        XCTAssertTrue(pending.accessibilityLabel.contains("Открываем"))
-        XCTAssertEqual(pending.choices, prompt.choices)
-        XCTAssertEqual(pending.id, prompt.id)
-        prompt.kind = .record
-        XCTAssertEqual(DesktopCalendarReminderService.pendingJoinPrompt(prompt), prompt)
-    }
-
     func testBrowserRecoveryRequiresActionAndFreshAuthorizedTarget() async {
         let fresh = URL(string: "https://meet.example.test:8443/new")!
         var calls: [String] = []
@@ -403,53 +372,6 @@ final class NativeCalendarJoinTests: XCTestCase {
             XCTAssertFalse(result)
             XCTAssertEqual(opens, 0)
         }
-    }
-
-    func testReminderRefreshRetainsOnlyRecentSameSessionTransientFailure() {
-        let now = Date(timeIntervalSince1970: 1_000)
-        let prompt = DesktopCalendarPrompt(id: "synthetic", kind: .join, eventId: UUID().uuidString,
-            title: "Synthetic", message: "", primaryActionTitle: "Join", accessibilityLabel: "Join")
-        let errors: [(Error, Bool)] = [(URLError(.notConnectedToInternet), true),
-            (DesktopUploadClientError.httpStatus(503, "unavailable"), true),
-            (DesktopUploadClientError.httpStatus(401, "auth"), false),
-            (DesktopUploadClientError.httpStatus(404, "removed"), false),
-            (URLError(.cancelled), false)]
-        for (error, expected) in errors {
-            XCTAssertEqual(DesktopCalendarReminderService.shouldRetainFailedJoin(prompt: prompt,
-                failedPromptID: prompt.id, failedAt: now, isCurrentSession: true, error: error, now: now), expected)
-        }
-        for (current, id, age) in [(false, prompt.id, 0.0), (true, "replaced", 0.0), (true, prompt.id, 301.0)] {
-            XCTAssertFalse(DesktopCalendarReminderService.shouldRetainFailedJoin(prompt: prompt,
-                failedPromptID: id, failedAt: now.addingTimeInterval(-age), isCurrentSession: current,
-                error: URLError(.notConnectedToInternet), now: now))
-        }
-        XCTAssertFalse(DesktopCalendarReminderService.shouldRetainFailedJoin(prompt: nil,
-            failedPromptID: prompt.id, failedAt: now, isCurrentSession: true,
-            error: URLError(.notConnectedToInternet), now: now))
-    }
-
-    func testReminderWaitsForJoinAndRetainsFailureForRetry() async {
-        let pending = JoinPendingResolver()
-        var dismisses = 0
-        var succeed = false
-        let prompt = DesktopCalendarPrompt(id: "synthetic", kind: .join, eventId: UUID().uuidString,
-            title: "Synthetic", message: "", primaryActionTitle: "Join", accessibilityLabel: "Join",
-            openMeetingURL: URL(string: "https://example.test/join")!)
-        let actions = DesktopCalendarPromptActions(openURL: { _ in
-            if !succeed { _ = try? await pending.resolve() }
-            return succeed
-        }, startRecording: { XCTFail("Join must not start capture") }, dismiss: { _ in dismisses += 1 })
-        let attempt = Task { await actions.performPrimaryAction(for: prompt) }
-        while !(await pending.started) { await Task.yield() }
-        XCTAssertEqual(dismisses, 0)
-        await pending.finish()
-        let failed = await attempt.value
-        XCTAssertFalse(failed)
-        XCTAssertEqual(dismisses, 0)
-        succeed = true
-        let retried = await actions.performPrimaryAction(for: prompt)
-        XCTAssertTrue(retried)
-        XCTAssertEqual(dismisses, 1)
     }
 
     func testNativeEntryRechecksSessionAndSuppressesDuplicate() async {

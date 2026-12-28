@@ -51,6 +51,10 @@ void refreshShellPalette(bool isDark, bool force) {
             return COLOR_WINDOWTEXT;
         }
         if (key == L"GrafAccentForegroundBrush") return COLOR_HIGHLIGHTTEXT;
+        if (key.find(L"DangerSolid") != std::wstring_view::npos ||
+            key.find(L"DangerHover") != std::wstring_view::npos) {
+            return COLOR_HIGHLIGHT;
+        }
         if (key.find(L"Accent") != std::wstring_view::npos) return COLOR_HIGHLIGHT;
         return COLOR_WINDOW;
     };
@@ -189,6 +193,31 @@ Button styledButton(std::wstring label, bool primary) {
         return button;
     }
     applyShellButtonPalette(button);
+    return button;
+}
+
+Button dangerButton(std::wstring label) {
+    auto button = Button();
+    button.Content(box_value(label));
+    button.MinHeight(36);
+    button.Padding(Thickness{12, 0, 12, 0});
+    button.Style(Application::Current().Resources().Lookup(box_value(L"AccentButtonStyle")).as<Style>());
+    button.CornerRadius(CornerRadius{8, 8, 8, 8});
+    auto danger = button.Resources();
+    const std::pair<const wchar_t*, const wchar_t*> entries[] = {
+        {L"AccentButtonBackground", L"GrafDangerSolidBrush"},
+        {L"AccentButtonBackgroundPointerOver", L"GrafDangerHoverBrush"},
+        {L"AccentButtonBackgroundPressed", L"GrafDangerHoverBrush"},
+        {L"AccentButtonBackgroundDisabled", L"GrafSurface3Brush"},
+        {L"AccentButtonForeground", L"GrafAccentForegroundBrush"},
+        {L"AccentButtonForegroundPointerOver", L"GrafAccentForegroundBrush"},
+        {L"AccentButtonForegroundPressed", L"GrafAccentForegroundBrush"},
+        {L"AccentButtonForegroundDisabled", L"GrafMutedTextBrush"},
+        {L"AccentButtonBorderBrush", L"GrafDangerSolidBrush"},
+    };
+    for (const auto& [key, token] : entries) {
+        danger.Insert(box_value(key), themeBrush(token));
+    }
     return button;
 }
 
