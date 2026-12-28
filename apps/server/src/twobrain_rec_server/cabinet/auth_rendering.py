@@ -9,14 +9,33 @@ from twobrain_rec_server.auth.redirects import (
     safe_first_party_path,
 )
 from twobrain_rec_server.cabinet.templates import render_template, trusted_component_html
-from twobrain_rec_server.cabinet.view_models import PROVIDER_LINK_LABELS
+from twobrain_rec_server.cabinet.view_models import provider_link_label
+from twobrain_rec_server.domain.languages import current_ui_lang
+from twobrain_rec_server.i18n import t, t_plural
 
-_PLANNED_LOGIN_PROVIDER_ACTIONS: tuple[dict[str, str | bool], ...] = (
+_PLANNED_LOGIN_PROVIDER_ACTIONS_RU: tuple[dict[str, str | bool], ...] = (
     {"provider": "tbank", "label": "T-Банк ID", "mark": "T", "active": False},
     {"provider": "sber", "label": "Sber ID", "mark": "S", "active": False},
     {"provider": "gosuslugi", "label": "Госуслуги", "mark": "Г", "active": False},
     {"provider": "alfa", "label": "Alfa ID", "mark": "A", "active": False},
 )
+
+_PLANNED_LOGIN_PROVIDER_ACTIONS_EN: tuple[dict[str, str | bool], ...] = (
+    {"provider": "tbank", "label": "T-Bank ID", "mark": "T", "active": False},
+    {"provider": "sber", "label": "Sber ID", "mark": "S", "active": False},
+    {"provider": "gosuslugi", "label": "Gosuslugi", "mark": "G", "active": False},
+    {"provider": "alfa", "label": "Alfa ID", "mark": "A", "active": False},
+)
+
+_PLANNED_LOGIN_PROVIDER_ACTIONS = _PLANNED_LOGIN_PROVIDER_ACTIONS_RU
+
+
+def _planned_login_provider_actions() -> tuple[dict[str, str | bool], ...]:
+    return (
+        _PLANNED_LOGIN_PROVIDER_ACTIONS_EN
+        if current_ui_lang() == "en"
+        else _PLANNED_LOGIN_PROVIDER_ACTIONS_RU
+    )
 
 
 def _billing_return_for_auth(next_path: str) -> str | None:
@@ -39,8 +58,9 @@ def _login_provider_actions(providers: list, *, next_path: str) -> list[dict[str
             continue
         if provider_id == "telegram":
             continue
-        label = PROVIDER_LINK_LABELS.get(
-            provider_id, str(getattr(provider, "label", "") or provider_id)
+        label = provider_link_label(
+            provider_id,
+            fallback=str(getattr(provider, "label", "") or provider_id),
         )
         mark = _login_provider_mark(provider_id, label)
         active = provider_id in {"yandex", "vk"}
@@ -48,6 +68,8 @@ def _login_provider_actions(providers: list, *, next_path: str) -> list[dict[str
             continue
         action: dict[str, str | bool] = {
             "provider": provider_id,
+            "oauth_provider": provider_id,
+            "oauth_auth_provider": "",
             "label": label,
             "mark": mark,
             "active": active,
@@ -55,17 +77,20 @@ def _login_provider_actions(providers: list, *, next_path: str) -> list[dict[str
         }
         active_actions[provider_id] = action
 
+    planned_actions = _planned_login_provider_actions()
     actions = [
         active_actions[provider_id]
         for provider_id in ("yandex", "vk")
         if provider_id in active_actions
     ]
-    actions.extend(dict(action) for action in _PLANNED_LOGIN_PROVIDER_ACTIONS[:2])
+    actions.extend(dict(action) for action in planned_actions[:2])
     if "vk" in active_actions:
         actions.extend(
             [
                 {
                     "provider": "mail_ru",
+                    "oauth_provider": "vk",
+                    "oauth_auth_provider": "mail_ru",
                     "label": "Mail.ru",
                     "mark": "@",
                     "active": True,
@@ -73,14 +98,16 @@ def _login_provider_actions(providers: list, *, next_path: str) -> list[dict[str
                 },
                 {
                     "provider": "ok_ru",
-                    "label": "Одноклассники",
+                    "oauth_provider": "vk",
+                    "oauth_auth_provider": "ok_ru",
+                    "label": t("Одноклассники", "OK"),
                     "mark": "OK",
                     "active": True,
                     "href": f"/login/vk/start?{urlencode({'next': safe_next, 'auth_provider': 'ok_ru'})}",
                 },
             ]
         )
-    actions.extend(dict(action) for action in _PLANNED_LOGIN_PROVIDER_ACTIONS[2:])
+    actions.extend(dict(action) for action in planned_actions[2:])
     return actions
 
 
@@ -96,8 +123,13 @@ def _split_provider_actions(
 def _login_methods_sentence(active: list[dict[str, str | bool]]) -> str:
     labels = [str(action["label"]) for action in active]
     if not labels:
-        return "Войти можно по коду из письма."
-    return f"Войти можно через {', '.join(labels)} или по коду из письма."
+        return t("Войти можно по коду из письма.", "You can sign in with a one-time email code.")
+    joined = ", ".join(labels)
+    return t(
+        "Войти можно через {methods} или по коду из письма.",
+        "You can sign in with {methods} or a one-time email code.",
+        methods=joined,
+    )
 
 
 def email_code_ttl_seconds(request: object) -> int | None:
@@ -124,18 +156,19 @@ def _code_ttl_label(seconds: int | None) -> str | None:
         return None
     minutes = max(1, seconds // 60)
     if minutes < 60:
-        return f"{minutes} {_ru_plural(minutes, 'минуту', 'минуты', 'минут')}"
+        return f"{minutes} {t_plural(minutes, 'минуту', 'минуты', 'минут', 'minute', 'minutes')}"
     hours = minutes // 60
     rest = minutes % 60
-    hours_label = f"{hours} {_ru_plural(hours, 'час', 'часа', 'часов')}"
+    hours_label = f"{hours} {t_plural(hours, 'час', 'часа', 'часов', 'hour', 'hours')}"
     if not rest:
         return hours_label
-    return f"{hours_label} {rest} {_ru_plural(rest, 'минуту', 'минуты', 'минут')}"
+    rest_label = f"{rest} {t_plural(rest, 'минуту', 'минуты', 'минут', 'minute', 'minutes')}"
+    return f"{hours_label} {rest_label}"
 
 
 def _login_provider_mark(provider_id: str, label: str) -> str:
     marks = {
-        "yandex": "Я",
+        "yandex": "Y" if current_ui_lang() == "en" else "Я",
         "vk": "VK",
     }
     return marks.get(provider_id, label[:2].upper())
@@ -165,7 +198,11 @@ def render_login_page(
         "vk_connected_relogin_required",
         "sign_in_method_connected_relogin_required",
     }
-    message_heading = "Подключение завершено" if success_result else "Не удалось продолжить"
+    message_heading = (
+        t("Подключение завершено", "Connection complete")
+        if success_result
+        else t("Не удалось продолжить", "Could not continue")
+    )
     content = render_template(
         "cabinet/auth/login.html",
         workspace_configured=workspace_id is not None,
@@ -186,7 +223,7 @@ def render_login_page(
         message_heading=message_heading,
     )
     return _standalone_page(
-        "Вход",
+        t("Вход", "Sign in"),
         content,
         product_analytics_provider=product_analytics_provider,
         public_analytics=public_analytics,
@@ -223,7 +260,7 @@ def render_signup_page(
         signup_email_href=f"/sign-up?{urlencode({'next': safe_next, 'mode': 'email'})}",
     )
     return _standalone_page(
-        "Регистрация",
+        t("Регистрация", "Sign up"),
         content,
         product_analytics_provider=product_analytics_provider,
         public_analytics=public_analytics,
@@ -269,41 +306,60 @@ def render_email_code_page(
         "email_code_expired",
     }
     message_heading = {
-        "auth_rate_limited": "Слишком много попыток",
-        "email_delivery_unavailable": "Почта временно недоступна",
-        "email_invalid": "Проверьте email",
-        "email_code_wrong": "Код введен неверно",
-        "email_code_expired": "Код истек",
-    }.get(error, "Код не принят")
+        "auth_rate_limited": t("Слишком много попыток", "Too many attempts"),
+        "email_delivery_unavailable": t("Почта временно недоступна", "Email delivery temporarily unavailable"),
+        "email_invalid": t("Проверьте email", "Check your email"),
+        "email_code_wrong": t("Код введен неверно", "Incorrect code"),
+        "email_code_expired": t("Код истек", "Code expired"),
+    }.get(error, t("Код не принят", "Code not accepted"))
     page_title = (
-        "Запросите новый код"
+        t("Запросите новый код", "Request a new code")
         if not can_verify
         else (
-            "Откройте итоги встречи"
+            t("Откройте итоги встречи", "Open meeting AI Notes")
             if invitation_flow
             else (
-                "Подтвердите email для подключения"
+                t("Подтвердите email для подключения", "Verify email to connect")
                 if link_flow
-                else ("Подтвердите почту" if flow == "signup" else "Подтвердите вход")
+                else (
+                    t("Подтвердите почту", "Verify your email")
+                    if flow == "signup"
+                    else t("Подтвердите вход", "Verify sign-in")
+                )
             )
         )
     )
     subtitle = (
-        "Исправьте email и запросите новый код."
+        t("Исправьте email и запросите новый код.", "Update your email address and request a new code.")
         if error == "email_invalid"
-        else "Запросите новый одноразовый код, чтобы продолжить."
+        else t("Запросите новый одноразовый код, чтобы продолжить.", "Request a new one-time code to continue.")
         if not can_verify
         else (
-            f"Проверьте {email}: мы отправили 6-значный код. Если аккаунта GRAF еще нет, "
-            "он создастся автоматически."
+            t(
+                "Проверьте {email}: мы отправили 6-значный код. Если аккаунта GRAF еще нет, он создастся автоматически.",
+                "Check {email}: we sent a 6-digit code. If you don't have a GRAF account yet, one will be created automatically.",
+                email=email,
+            )
             if invitation_flow
             else (
-                f"Проверьте {email}: мы отправили 6-значный код для создания аккаунта."
+                t(
+                    "Проверьте {email}: мы отправили 6-значный код для создания аккаунта.",
+                    "Check {email}: we sent a 6-digit code to create your account.",
+                    email=email,
+                )
                 if flow == "signup"
                 else (
-                    f"Проверьте {email}: мы отправили 6-значный код для подключения к текущему профилю."
+                    t(
+                        "Проверьте {email}: мы отправили 6-значный код для подключения к текущему профилю.",
+                        "Check {email}: we sent a 6-digit code to link it to your current account.",
+                        email=email,
+                    )
                     if link_flow
-                    else f"Проверьте {email}: мы отправили 6-значный код для входа."
+                    else t(
+                        "Проверьте {email}: мы отправили 6-значный код для входа.",
+                        "Check {email}: we sent a 6-digit sign-in code.",
+                        email=email,
+                    )
                 )
             )
         )
@@ -329,7 +385,7 @@ def render_email_code_page(
         retry_requires_email=not bool(email),
     )
     return _standalone_page(
-        "Код входа",
+        t("Код входа", "Sign-in code"),
         content,
         product_analytics_provider=product_analytics_provider,
         public_analytics=public_analytics,
@@ -368,48 +424,61 @@ def _safe_browser_next_path(value: str | None) -> str:
 
 
 def _login_error_message(error: str | None, *, link_flow: bool = False) -> str | None:
-    if not error:
+    if not error or error == "missing_auth_context":
+        # Штатный переход на страницу входа без сессии не является ошибкой и
+        # не должен пугать нового пользователя красным баннером.
         return None
     if error == "ambiguous_email_recovery_required" and link_flow:
-        return (
+        return t(
             "Этот email связан с несколькими профилями. Вернитесь в настройки и "
-            "подтвердите другой уже подключенный способ входа — например, Яндекс ID или VK."
+            "подтвердите другой уже подключенный способ входа — например, Яндекс ID или VK.",
+            "This email is linked to multiple accounts. Return to settings and verify "
+            "another connected sign-in method, such as Yandex ID or VK ID.",
         )
     messages = {
-        "missing_auth_context": "Нужен вход, чтобы открыть кабинет встреч.",
-        "auth_handoff_invalid": "Не удалось безопасно открыть тарифы. Войдите еще раз.",
-        "auth_handoff_session_invalid": "Сессия приложения истекла. Войдите снова.",
-        "auth_handoff_expired": "Ссылка из приложения истекла. Войдите снова.",
-        "account_linking_other_profile_required": "Войдите способом второго профиля, чтобы устранить причину. После этого вернитесь в основной профиль и повторите подключение способа входа.",
-        "email_connected_relogin_required": "Email подключен к текущему профилю. Войдите снова любым сохраненным способом.",
-        "yandex_connected_relogin_required": "Яндекс ID подключен к текущему профилю. Войдите снова любым сохраненным способом.",
-        "vk_connected_relogin_required": "VK ID подключен к текущему профилю. Войдите снова любым сохраненным способом.",
-        "sign_in_method_connected_relogin_required": "Способ входа подключен к текущему профилю. Войдите снова любым сохраненным способом.",
-        "auth_session_invalid": "Сессия не найдена. Войдите снова.",
-        "auth_session_expired": "Сессия истекла. Войдите снова.",
-        "device_revoked": "Доступ этого устройства отозван. Войдите с доверенного браузера.",
-        "workspace_required": "Вход пока не настроен на сервере. Обратитесь к администратору GRAF.",
-        "provider_missing": "Этот способ входа не настроен.",
-        "provider_disabled": "Этот способ входа выключен политикой кабинета.",
-        "callback_denied": "Провайдер не подтвердил вход. Начните вход заново или выберите другой способ.",
-        "callback_state_invalid": "Ссылка входа недействительна. Начните вход заново.",
-        "callback_state_expired": "Ссылка входа истекла. Начните вход заново.",
-        "callback_state_reused": "Эта ссылка входа уже использована. Начните вход заново.",
-        "provider_unavailable": "Провайдер временно недоступен. Попробуйте снова или выберите другой способ входа.",
-        "provider_future": "Этот способ входа появится позже. Сейчас используйте вход по email.",
-        "auth_dependency_unavailable": "Сервис входа временно недоступен.",
-        "email_invalid": "Введите корректный email.",
-        "ambiguous_email_recovery_required": "Этот email связан с несколькими профилями. Вход по коду заблокирован, чтобы не открыть чужие встречи. Войдите ниже через уже подключенный Яндекс ID или VK: GRAF откроет настройки, где можно безопасно подключить email.",
-        "ambiguous_email_recovery_unavailable": "Этот email связан с несколькими профилями, поэтому вход по коду заблокирован. Яндекс ID и VK сейчас недоступны — обратитесь к администратору GRAF, чтобы безопасно восстановить доступ.",
-        "email_start_unavailable": "Не удалось начать вход по email. Проверьте адрес, выберите другой способ входа или зарегистрируйтесь.",
-        "email_delivery_unavailable": "Почтовая доставка временно недоступна. Попробуйте запросить код еще раз.",
-        "auth_rate_limited": "Слишком много попыток. Попробуйте снова через несколько минут.",
-        "email_code_wrong": "Проверьте цифры и попробуйте еще раз. После трех неверных попыток код блокируется.",
-        "workspace_enrollment_required": "Регистрация в этом кабинете закрыта. Попросите администратора выслать приглашение.",
-        "email_code_invalid": "Код не подошел и больше не действует. Запросите новый код.",
-        "email_code_expired": "Код истек. Запросите новый код.",
-        "share_invitation_email_required": "Введите email, на который пришло приглашение.",
-        "share_invitation_unavailable": "Приглашение больше недоступно. Запросите новое.",
-        "share_recipient_mismatch": "Этот аккаунт не совпадает с приглашенным адресом. Войдите с другим аккаунтом.",
+        "missing_auth_context": t("Нужен вход, чтобы открыть кабинет встреч.", "Sign in to open your meetings workspace."),
+        "auth_handoff_invalid": t("Не удалось безопасно открыть тарифы. Войдите еще раз.", "Could not securely open billing plans. Please sign in again."),
+        "auth_handoff_session_invalid": t("Сессия приложения истекла. Войдите снова.", "Your app session expired. Please sign in again."),
+        "auth_handoff_expired": t("Ссылка из приложения истекла. Войдите снова.", "The link from the app has expired. Please sign in again."),
+        "account_linking_other_profile_required": t(
+            "Войдите способом второго профиля, чтобы устранить причину. После этого вернитесь в основной профиль и повторите подключение способа входа.",
+            "Sign in with the other account first to resolve this conflict, then return to your primary account and try linking the sign-in method again.",
+        ),
+        "email_connected_relogin_required": t("Email подключен к текущему профилю. Войдите снова любым сохраненным способом.", "Email is linked to your current account. Sign in again using any connected method."),
+        "yandex_connected_relogin_required": t("Яндекс ID подключен к текущему профилю. Войдите снова любым сохраненным способом.", "Yandex ID is linked to your current account. Sign in again using any connected method."),
+        "vk_connected_relogin_required": t("VK ID подключен к текущему профилю. Войдите снова любым сохраненным способом.", "VK ID is linked to your current account. Sign in again using any connected method."),
+        "sign_in_method_connected_relogin_required": t("Способ входа подключен к текущему профилю. Войдите снова любым сохраненным способом.", "Sign-in method linked to your current account. Sign in again using any connected method."),
+        "auth_session_invalid": t("Сессия не найдена. Войдите снова.", "Session not found. Please sign in again."),
+        "auth_session_expired": t("Сессия истекла. Войдите снова.", "Your session expired. Please sign in again."),
+        "device_revoked": t("Доступ этого устройства отозван. Войдите с доверенного браузера.", "Access for this device has been revoked. Sign in from a trusted browser."),
+        "workspace_required": t("Вход пока не настроен на сервере. Обратитесь к администратору GRAF.", "Sign-in is not configured on this server yet. Contact your GRAF administrator."),
+        "provider_missing": t("Этот способ входа не настроен.", "This sign-in method is not configured."),
+        "provider_disabled": t("Этот способ входа выключен политикой кабинета.", "This sign-in method is disabled by workspace policy."),
+        "callback_denied": t("Провайдер не подтвердил вход. Начните вход заново или выберите другой способ.", "The provider did not approve sign-in. Try again or choose another method."),
+        "callback_state_invalid": t("Ссылка входа недействительна. Начните вход заново.", "This sign-in link is invalid. Please start again."),
+        "callback_state_expired": t("Ссылка входа истекла. Начните вход заново.", "This sign-in link has expired. Please start again."),
+        "callback_state_reused": t("Эта ссылка входа уже использована. Начните вход заново.", "This sign-in link has already been used. Please start again."),
+        "provider_unavailable": t("Провайдер временно недоступен. Попробуйте снова или выберите другой способ входа.", "This sign-in provider is temporarily unavailable. Try again or use another method."),
+        "provider_future": t("Этот способ входа появится позже. Сейчас используйте вход по email.", "This sign-in method is coming soon. Please sign in with email for now."),
+        "auth_dependency_unavailable": t("Сервис входа временно недоступен.", "Sign-in service is temporarily unavailable."),
+        "email_invalid": t("Введите корректный email.", "Enter a valid email address."),
+        "ambiguous_email_recovery_required": t(
+            "Этот email связан с несколькими профилями. Вход по коду заблокирован, чтобы не открыть чужие встречи. Войдите ниже через уже подключенный Яндекс ID или VK: GRAF откроет настройки, где можно безопасно подключить email.",
+            "This email is associated with multiple accounts. Code sign-in is blocked to protect meeting privacy. Sign in below using an already linked Yandex ID or VK ID to safely connect this email in settings.",
+        ),
+        "ambiguous_email_recovery_unavailable": t(
+            "Этот email связан с несколькими профилями, поэтому вход по коду заблокирован. Яндекс ID и VK сейчас недоступны — обратитесь к администратору GRAF, чтобы безопасно восстановить доступ.",
+            "This email is associated with multiple accounts, so code sign-in is blocked. Yandex ID and VK ID are currently unavailable — contact your GRAF administrator to safely recover access.",
+        ),
+        "email_start_unavailable": t("Не удалось начать вход по email. Проверьте адрес, выберите другой способ входа или зарегистрируйтесь.", "Could not start email sign-in. Check the address, try another sign-in method, or sign up."),
+        "email_delivery_unavailable": t("Почтовая доставка временно недоступна. Попробуйте запросить код еще раз.", "Email delivery is temporarily unavailable. Try requesting a new code."),
+        "auth_rate_limited": t("Слишком много попыток. Попробуйте снова через несколько минут.", "Too many attempts. Please try again in a few minutes."),
+        "email_code_wrong": t("Проверьте цифры и попробуйте еще раз. После трех неверных попыток код блокируется.", "Check the digits and try again. The code locks after three failed attempts."),
+        "workspace_enrollment_required": t("Регистрация в этом кабинете закрыта. Попросите администратора выслать приглашение.", "Registration is closed for this workspace. Ask your administrator for an invitation."),
+        "email_code_invalid": t("Код не подошел и больше не действует. Запросите новый код.", "This code is invalid and no longer active. Request a new code."),
+        "email_code_expired": t("Код истек. Запросите новый код.", "This code has expired. Request a new code."),
+        "share_invitation_email_required": t("Введите email, на который пришло приглашение.", "Enter the email address that received this invitation."),
+        "share_invitation_unavailable": t("Приглашение больше недоступно. Запросите новое.", "This invitation is no longer available. Ask for a new one."),
+        "share_recipient_mismatch": t("Этот аккаунт не совпадает с приглашенным адресом. Войдите с другим аккаунтом.", "This account does not match the invited email address. Sign in with another account."),
     }
-    return messages.get(error, "Не удалось открыть сессию кабинета. Попробуйте войти снова.")
+    return messages.get(error, t("Не удалось открыть сессию кабинета. Попробуйте войти снова.", "Could not start a workspace session. Please try signing in again."))

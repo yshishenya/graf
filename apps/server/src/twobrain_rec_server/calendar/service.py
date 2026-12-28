@@ -59,6 +59,7 @@ from twobrain_rec_server.db.models import (
     UserIdentity,
 )
 from twobrain_rec_server.domain.metadata_text import safe_metadata_text
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.processing.fences import meeting_is_deleted_or_deleting
 
 SELECTABLE_CALENDAR_VISIBILITIES = {
@@ -145,6 +146,9 @@ VALID_CONTEXT_REASON_CODES = {
 VALID_MEETING_TITLE_SOURCES = {
     "user_confirmed",
     "calendar",
+    "browser_tab",
+    "window_title",
+    "ai_generated",
     "app_context",
     "generic",
     "upload_provided",
@@ -485,8 +489,14 @@ async def replace_selected_calendars(
     if expected_selected_ids is not None and set(expected_selected_ids) != {
         calendar.provider_calendar_id for calendar in existing.values() if calendar.selected
     }:
-        raise ProblemDetail(status=409, code="calendar_selection_conflict",
-                            title="Выбор календарей изменился на другом устройстве")
+        raise ProblemDetail(
+            status=409,
+            code="calendar_selection_conflict",
+            title=t(
+                "Выбор календарей изменился на другом устройстве",
+                "Calendar selection was updated on another device",
+            ),
+        )
     for calendar in existing.values():
         calendar.selected = False
         if calendar.visibility == "selected":
@@ -829,7 +839,14 @@ async def link_meeting_calendar_context(
     link.context_reasons_json = [context_reason]
     safe_title = safe_calendar_event_title(event)
     original_title_source = meeting.title_source
-    title_replaceable = original_title_source in {"app_context", "generic", "calendar"}
+    title_replaceable = original_title_source in {
+        "app_context",
+        "generic",
+        "browser_tab",
+        "window_title",
+        "ai_generated",
+        "calendar",
+    }
     title_applied = bool(safe_title and title_replaceable)
     if title_applied:
         meeting.title = safe_title
@@ -1200,7 +1217,7 @@ async def _owner_context_candidates(
                 safe_source_label=(
                     safe_metadata_text(calendar.display_label, max_length=160)
                     or safe_metadata_text(source.provider_label, max_length=160)
-                    or "Календарь"
+                    or t("Календарь", "Calendar")
                 ),
                 roster_state="available" if participant_count else "not_available",
                 participant_count=participant_count,

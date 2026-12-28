@@ -15,6 +15,11 @@ from pydantic import (
 )
 
 from twobrain_rec_server.api.problems import ProblemDetail
+from twobrain_rec_server.domain.languages import (
+    current_ui_lang,
+    normalize_transcription_language,
+)
+from twobrain_rec_server.domain.speaker_turns import talk_time_label as _default_talk_time_label
 from twobrain_rec_server.domain.statuses import (
     CustodyMetadataSafety,
     CustodyNormalUserAction,
@@ -82,6 +87,9 @@ SafeClientText = Annotated[
 class MeetingTitleSource(StrEnum):
     USER_CONFIRMED = "user_confirmed"
     CALENDAR = "calendar"
+    BROWSER_TAB = "browser_tab"
+    WINDOW_TITLE = "window_title"
+    AI_GENERATED = "ai_generated"
     APP_CONTEXT = "app_context"
     GENERIC = "generic"
     UPLOAD_PROVIDED = "upload_provided"
@@ -91,6 +99,8 @@ class MeetingTitleSource(StrEnum):
 
 class DesktopMeetingTitleSource(StrEnum):
     USER_CONFIRMED = "user_confirmed"
+    BROWSER_TAB = "browser_tab"
+    WINDOW_TITLE = "window_title"
     APP_CONTEXT = "app_context"
     GENERIC = "generic"
     UNKNOWN = "unknown"
@@ -151,6 +161,7 @@ class CalendarContextDecisionSource(StrEnum):
 
 class CalendarContextReasonCode(StrEnum):
     SINGLE_FRESH_CANDIDATE = "single_fresh_candidate"
+    PROVIDER_FAMILY_DISAMBIGUATED = "provider_family_disambiguated"
     MULTIPLE_TIME_CANDIDATES = "multiple_time_candidates"
     BACK_TO_BACK_BOUNDARY = "back_to_back_boundary"
     NO_MATCHING_EVENT = "no_matching_event"
@@ -373,7 +384,10 @@ MeetingDetectionTargetFamily = Literal[
 ]
 MeetingDetectionSignalFamily = Literal[
     "macos_audio_hal_assertion",
+    "macos_audio_output_assertion",
+    "window_metadata",
     "browser_metadata",
+    "browser_extension",
     "calendar_overlap",
     "join_intent",
     "system_audio_activity",
@@ -445,7 +459,10 @@ class MeetingTargetRegistryTarget(BaseModel):
     required_signals: list[
         Literal[
             "macos_audio_hal_assertion",
+            "macos_audio_output_assertion",
+            "window_metadata",
             "browser_metadata",
+            "browser_extension",
             "calendar_or_join_intent",
             "windows_future_adapter",
         ]
@@ -456,16 +473,59 @@ class MeetingTargetRegistryTarget(BaseModel):
         default_factory=list,
         alias="nativeBundleIds",
     )
+    native_bundle_id_prefixes: list[
+        Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,200}$")]
+    ] = Field(
+        default_factory=list,
+        alias="nativeBundleIdPrefixes",
+    )
+    signing_team_ids: list[
+        Annotated[str, Field(pattern=r"^[A-Za-z0-9]{4,20}$")]
+    ] = Field(
+        default_factory=list,
+        alias="signingTeamIds",
+    )
     windows_process_names: list[
         Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\- ]{1,200}$")]
     ] = Field(
         default_factory=list,
         alias="windowsProcessNames",
     )
+    windows_publishers: list[
+        Annotated[SafeClientText, Field(min_length=2, max_length=200)]
+    ] = Field(
+        default_factory=list,
+        alias="windowsPublishers",
+    )
     browser_service_patterns: list[MeetingTargetBrowserServicePattern] = Field(
         default_factory=list,
         alias="browserServicePatterns",
     )
+    host_domains: list[
+        Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9.\-]{1,200}$")]
+    ] = Field(
+        default_factory=list,
+        alias="hostDomains",
+    )
+    room_path_patterns: list[
+        Annotated[str, Field(pattern=r"^/[A-Za-z0-9_./\-#]*$")]
+    ] = Field(
+        default_factory=list,
+        alias="roomPathPatterns",
+    )
+    exclude_path_patterns: list[
+        Annotated[str, Field(pattern=r"^/[A-Za-z0-9_./\-#]*$")]
+    ] = Field(
+        default_factory=list,
+        alias="excludePathPatterns",
+    )
+    title_cleanup_suffixes: list[
+        Annotated[SafeClientText, Field(min_length=2, max_length=120)]
+    ] = Field(
+        default_factory=list,
+        alias="titleCleanupSuffixes",
+    )
+    supports_custom_domains: bool = Field(default=False, alias="supportsCustomDomains")
     comments: Annotated[SafeClientText, Field(max_length=500)] | None = None
 
 
@@ -578,9 +638,9 @@ class MeetingDetectionUnknownNativeAppRollup(BaseModel):
     candidate_reasons: list[MeetingDetectionCandidateReason] = Field(
         alias="candidateReasons", min_length=1
     )
-    stable_observation_count: int = Field(alias="stableObservationCount", ge=0)
+    stable_observation_count: int = Field(alias="stableObservationCount", ge=0, le=500)
     duration_buckets: MeetingDetectionDurationBuckets = Field(alias="durationBuckets")
-    manual_record_nearby_count: int = Field(alias="manualRecordNearbyCount", ge=0)
+    manual_record_nearby_count: int = Field(alias="manualRecordNearbyCount", ge=0, le=50)
     suppression_reasons: list[MeetingDetectionCandidateSuppression] = Field(
         default_factory=list,
         alias="suppressionReasons",
@@ -595,8 +655,95 @@ class MeetingDetectionUnknownNativeAppRollup(BaseModel):
         default=None, alias="signingTeamId", pattern=r"^[A-Za-z0-9]{5,20}$"
     )
     version: Annotated[SafeClientText, Field(max_length=80)] | None = None
-    calendar_or_join_hint_count: int = Field(default=0, alias="calendarOrJoinHintCount", ge=0)
-    non_target_suppression_count: int = Field(default=0, alias="nonTargetSuppressionCount", ge=0)
+    calendar_or_join_hint_count: int = Field(
+        default=0, alias="calendarOrJoinHintCount", ge=0, le=50
+    )
+    non_target_suppression_count: int = Field(
+        default=0, alias="nonTargetSuppressionCount", ge=0, le=500
+    )
+    user_remembered_count: int = Field(default=0, alias="userRememberedCount", ge=0, le=1)
+
+
+class MeetingDetectionUnknownBrowserDomainRollup(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    identity_mode: Literal["redacted", "raw_candidate_allowed"] = Field(alias="identityMode")
+    upload_eligibility: Literal[
+        "local_only_low_score",
+        "local_only_non_target",
+        "server_candidate_upload",
+    ] = Field(alias="uploadEligibility")
+    candidate_score: int = Field(alias="candidateScore", ge=0, le=20)
+    candidate_reasons: list[MeetingDetectionCandidateReason] = Field(
+        alias="candidateReasons", min_length=1
+    )
+    stable_observation_count: int = Field(alias="stableObservationCount", ge=0, le=500)
+    manual_record_nearby_count: int = Field(
+        default=0, alias="manualRecordNearbyCount", ge=0, le=50
+    )
+    calendar_or_join_hint_count: int = Field(
+        default=0, alias="calendarOrJoinHintCount", ge=0, le=50
+    )
+    user_remembered_count: int = Field(default=0, alias="userRememberedCount", ge=0, le=1)
+    suppression_reasons: list[MeetingDetectionCandidateSuppression] = Field(
+        default_factory=list,
+        alias="suppressionReasons",
+    )
+    domain: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=200,
+        pattern=r"^[a-z0-9][a-z0-9.\-]{1,198}[a-z0-9]$",
+    )
+
+
+class MeetingDetectionUnknownWindowsPublisherRollup(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    identity_mode: Literal["redacted", "raw_candidate_allowed"] = Field(alias="identityMode")
+    upload_eligibility: Literal[
+        "local_only_low_score",
+        "local_only_non_target",
+        "server_candidate_upload",
+    ] = Field(alias="uploadEligibility")
+    candidate_score: int = Field(alias="candidateScore", ge=0, le=20)
+    candidate_reasons: list[MeetingDetectionCandidateReason] = Field(
+        alias="candidateReasons", min_length=1
+    )
+    stable_observation_count: int = Field(alias="stableObservationCount", ge=0, le=500)
+    manual_record_nearby_count: int = Field(
+        default=0, alias="manualRecordNearbyCount", ge=0, le=50
+    )
+    calendar_or_join_hint_count: int = Field(
+        default=0, alias="calendarOrJoinHintCount", ge=0, le=50
+    )
+    user_remembered_count: int = Field(default=0, alias="userRememberedCount", ge=0, le=1)
+    suppression_reasons: list[MeetingDetectionCandidateSuppression] = Field(
+        default_factory=list,
+        alias="suppressionReasons",
+    )
+    executable_name: str | None = Field(
+        default=None,
+        alias="executableName",
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_. \-]{0,115}\.[eE][xX][eE]$",
+    )
+    publisher_subject: SafeClientText | None = Field(
+        default=None,
+        alias="publisherSubject",
+        min_length=2,
+        max_length=160,
+    )
+    publisher_cert_sha256: str | None = Field(
+        default=None,
+        alias="publisherCertSha256",
+        pattern=r"^[0-9a-f]{64}$",
+    )
+    display_name: SafeClientText | None = Field(
+        default=None,
+        alias="displayName",
+        min_length=1,
+        max_length=80,
+    )
 
 
 class MeetingDetectionResourceRollup(BaseModel):
@@ -648,6 +795,16 @@ class MeetingDetectionTelemetryRequest(BaseModel):
         alias="unknownNativeAppRollups",
         max_length=100,
     )
+    unknown_browser_domain_rollups: list[MeetingDetectionUnknownBrowserDomainRollup] = Field(
+        default_factory=list,
+        alias="unknownBrowserDomainRollups",
+        max_length=100,
+    )
+    unknown_windows_publisher_rollups: list[MeetingDetectionUnknownWindowsPublisherRollup] = Field(
+        default_factory=list,
+        alias="unknownWindowsPublisherRollups",
+        max_length=100,
+    )
     resource_rollup: MeetingDetectionResourceRollup = Field(alias="resourceRollup")
 
 
@@ -667,6 +824,10 @@ class ResolveRecordingCalendarContextRequest(BaseModel):
     recording_started_at: datetime
     decision_intent: CalendarMatchDecisionIntent
     event_id: UUID | None = None
+    detected_provider_family: Annotated[
+        SafeClientText,
+        Field(min_length=2, max_length=80, pattern=r"^[a-z0-9][a-z0-9_-]{1,79}$"),
+    ] | None = None
     contract_version: Literal["calendar_auto_context_v1"]
 
     @field_validator("recording_started_at")
@@ -831,6 +992,7 @@ class CreateMeetingRequest(BaseModel):
     media_scribe_source_mode: Literal["single_wav_v1"] = "single_wav_v1"
     title: Annotated[SafeClientText, Field(max_length=500)] | None = None
     title_source: DesktopMeetingTitleSource | None = None
+    file_stem: Annotated[SafeClientText, Field(min_length=1, max_length=200)] | None = None
     calendar_match_attempt_id: UUID | None = None
     started_at: datetime | None = None
     ended_at: datetime | None = None
@@ -838,6 +1000,14 @@ class CreateMeetingRequest(BaseModel):
         default=None, ge=-14 * 60, le=14 * 60
     )
     duration_seconds: int = Field(gt=0)
+    language: Annotated[SafeClientText, Field(max_length=64)] | None = None
+
+    @field_validator("language")
+    @classmethod
+    def validate_transcription_language(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_transcription_language(value)
 
 
 class StrictCalendarMeetingRequest(CreateMeetingRequest):
@@ -1258,6 +1428,14 @@ class ProcessingReprocessRequest(BaseModel):
         ),
     ]
     expected_media_revision_id: UUID
+    language: Annotated[SafeClientText, Field(max_length=64)] | None = None
+
+    @field_validator("language")
+    @classmethod
+    def validate_reprocess_language(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_transcription_language(value)
 
 
 class ProcessingReprocessResponse(ProcessingStatusResponse):
@@ -1455,7 +1633,7 @@ ExportPackageStatus = Literal["requested", "ready", "failed", "expired"]
 SummaryTemplateKind = Literal["builtin", "personal"]
 SummaryTemplateStatus = Literal["active", "archived", "deleted"]
 SummaryDetailLevel = Literal["brief", "standard", "detailed"]
-SummaryOutputLanguage = Literal["ru", "en"]
+SummaryOutputLanguage = Literal["auto", "ru", "en"]
 SummaryTypeCatalogGroup = Literal["personal", "built_in", "additional"]
 SummaryTypeCategory = Literal[
     "personal",
@@ -1720,6 +1898,7 @@ class EnsureSummaryTypeRequest(BaseModel):
 
     schema_version: Literal[1] = 1
     idempotency_key: str = Field(min_length=16, max_length=200)
+    output_language: SummaryOutputLanguage | None = None
 
     @field_validator("idempotency_key")
     @classmethod
@@ -1850,6 +2029,7 @@ class CreateSummaryCandidateRequest(BaseModel):
     expected_current_outcome_set_id: UUID | None = None
     request_intent: Annotated[SafeClientText, Field(max_length=64)] = "manual_format"
     request_intent_id: UUID | None = None
+    output_language: SummaryOutputLanguage | None = None
 
     @field_validator("request_intent")
     @classmethod
@@ -2034,7 +2214,9 @@ class ShareInvitationView(BaseModel):
     created_at: datetime
     expires_at: datetime
     content_scope: ShareContentScope = "summary_only"
-    display_label: str = "Приглашение"
+    display_label: str = Field(
+        default_factory=lambda: "Invitation" if current_ui_lang() == "en" else "Приглашение"
+    )
 
 
 class SharePanelState(BaseModel):
@@ -2336,7 +2518,9 @@ class MeetingUploadProgressState(BaseModel):
 class PlaybackPreparationState(BaseModel):
     state: PlaybackPreparationStateValue = "unavailable"
     reason_code: PlaybackPreparationReasonCode = "no_audio"
-    label: str = "Аудио недоступно"
+    label: str = Field(
+        default_factory=lambda: "Audio is unavailable" if current_ui_lang() == "en" else "Аудио недоступно"
+    )
     automatic_recovery: bool = False
     can_play: bool = False
     action: Literal["disabled"] = "disabled"
@@ -2486,7 +2670,7 @@ class SpeakerReviewState(BaseModel):
     speakers: list[SpeakerLane] = Field(default_factory=list)
     can_rename: bool = False
     result_state: Literal["accepted", "degraded_provider_result"] = "accepted"
-    talk_time_label: str = "Доля распознанной речи"
+    talk_time_label: str = Field(default_factory=_default_talk_time_label)
 
 
 class CalendarRosterParticipantView(CalendarRosterSnapshotItem):
@@ -2522,7 +2706,9 @@ class PlaybackReviewState(PlaybackPreparationState):
     speed_options: list[float] = Field(default_factory=lambda: [0.75, 1.0, 1.25, 1.5, 2.0])
     unavailable_reason: PlaybackUnavailableReason = "none"
     playback_path: str | None = None
-    policy_label: str = "Аудио недоступно"
+    policy_label: str = Field(
+        default_factory=lambda: "Audio is unavailable" if current_ui_lang() == "en" else "Аудио недоступно"
+    )
     source_mode: PlaybackSourceMode = "none"
     included_sources: list[SourceRoleView] = Field(default_factory=list)
 
@@ -2536,7 +2722,8 @@ class PlaybackReviewState(PlaybackPreparationState):
             self.reason_code = "canonical_ready"
         elif self.can_play and not self.available:
             self.available = True
-        if self.policy_label != "Аудио недоступно" and self.label == "Аудио недоступно":
+        default_labels = {"Аудио недоступно", "Audio is unavailable"}
+        if self.policy_label not in default_labels and self.label in default_labels:
             self.label = self.policy_label
         return self
 

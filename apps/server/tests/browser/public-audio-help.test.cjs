@@ -72,8 +72,13 @@ const pages = JSON.parse(fs.readFileSync(path.join(fixtures, 'pages.json'), 'utf
                 right = Math.min(right, box.right - parseFloat(css.borderRightWidth) - parseFloat(css.paddingRight));
               }
               const range = document.createRange();
-              range.selectNodeContents(node);
-              if (Array.from(range.getClientRects()).some(rect => rect.width > 0 && (rect.left < left - 1 || rect.right > right + 1))) {
+              // Words only: preserved spaces in <pre> may hang past the line end without clipping anything.
+              const rects = Array.from(node.textContent.matchAll(/\S+/g)).flatMap(word => {
+                range.setStart(node, word.index);
+                range.setEnd(node, word.index + word[0].length);
+                return Array.from(range.getClientRects());
+              });
+              if (rects.some(rect => rect.width > 0 && (rect.left < left - 1 || rect.right > right + 1))) {
                 clipped.push(node.textContent.trim());
               }
             }
@@ -85,6 +90,15 @@ const pages = JSON.parse(fs.readFileSync(path.join(fixtures, 'pages.json'), 'utf
         }
         // Reload before checking keyboard and screenshots at normal size.
         await page.goto('http://graf-help.test' + url);
+        const offCentre = await page.evaluate(() => Array.from(document.querySelectorAll('a.button'), button => {
+          const box = button.getBoundingClientRect();
+          if (!box.height) return null;
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const text = range.getBoundingClientRect();
+          return Math.abs(text.top + text.bottom - box.top - box.bottom) > 6 ? button.textContent.trim() : null;
+        }).filter(Boolean));
+        assert.deepEqual(offCentre, [], `${url} width=${width} button text is off centre`);
         await page.keyboard.press('Tab');
         assert.equal(await page.locator(':focus').getAttribute('href'), '#main');
         await page.keyboard.press('Enter');

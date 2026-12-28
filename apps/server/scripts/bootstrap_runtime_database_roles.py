@@ -446,6 +446,13 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
         "0117_storage_cancel_history",
         "0118_drop_github_support_legacy",
         "0119_viral_summary_sharing",
+        "0120_universal_meeting_catalog",
+        "0121_meeting_detection_feedback",
+        "0122_canonical_file_stem",
+        "0123_agent_access",
+        "0124_transcript_context",
+        "0125_agent_access_cimd",
+        "0126_bilingual_language_support",
     )
     if not installed:
         scripts = ScriptDirectory(str(Path(schema.__file__).resolve().parent.parent))
@@ -467,7 +474,14 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
                                                '0116_retention_scan_maintenance',
                                                '0117_storage_cancel_history',
                                                '0118_drop_github_support_legacy',
-                                               '0119_viral_summary_sharing'))
+                                               '0119_viral_summary_sharing',
+                                               '0120_universal_meeting_catalog',
+                                               '0121_meeting_detection_feedback',
+                                               '0122_canonical_file_stem',
+                                               '0123_agent_access',
+                                               '0124_transcript_context',
+                                               '0125_agent_access_cimd',
+                                               '0126_bilingual_language_support'))
         """)
         if installed or partial:
             raise RuntimeError("fair-use history schema is incomplete")
@@ -488,11 +502,15 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
             retention_schema = import_module(
                 "twobrain_rec_server.db.migrations.versions.0116_retention_scan_maintenance"
             )
+            agent_schema = import_module(
+                "twobrain_rec_server.db.migrations.versions.0123_agent_access"
+            )
             expected_bodies = [
                 retention_schema.maintenance_allowed_body(
                     retention_schema.PREVIOUS_OPERATIONS
                 ),
                 retention_schema.maintenance_allowed_body(),
+                retention_schema.maintenance_allowed_body(agent_schema.CURRENT_OPERATIONS),
             ]
         valid = await connection.fetchval("""
             select prosrc = ANY($2::text[]) and proowner=$3 and not prosecdef and provolatile='s'
@@ -591,6 +609,13 @@ async def _verify_storage_cancel_history(connection: asyncpg.Connection) -> None
             schema.revision,
             "0118_drop_github_support_legacy",
             "0119_viral_summary_sharing",
+            "0120_universal_meeting_catalog",
+            "0121_meeting_detection_feedback",
+            "0122_canonical_file_stem",
+            "0123_agent_access",
+            "0124_transcript_context",
+            "0125_agent_access_cimd",
+            "0126_bilingual_language_support",
         ):
             raise RuntimeError("storage cancel history guard is missing")
         return  # Bootstrap also runs before 0117 is installed.

@@ -157,6 +157,16 @@ public struct DesktopCabinetConfiguration: Equatable, Sendable {
             request.setValue(value, forHTTPHeaderField: header)
         }
         request.setValue("desktop", forHTTPHeaderField: "X-GRAF-Client")
+        // Send the client OS locale so authenticated `locale_mode == "auto"` always reflects
+        // the real macOS system language while authenticated `locale_mode == "manual"` stays
+        // server-authoritative via `user.locale`.
+        let systemLocaleTag = GrafLocale.resolveFromPreferredLanguages(Locale.preferredLanguages).bcp47
+        if request.value(forHTTPHeaderField: "X-GRAF-Locale") == nil {
+            request.setValue(systemLocaleTag, forHTTPHeaderField: "X-GRAF-Locale")
+        }
+        if request.value(forHTTPHeaderField: "Accept-Language") == nil {
+            request.setValue(systemLocaleTag, forHTTPHeaderField: "Accept-Language")
+        }
         return request
     }
 

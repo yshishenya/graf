@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import formataddr
@@ -8,7 +9,59 @@ from typing import Any
 
 import httpx
 
+from twobrain_rec_server.auth.email_templates import (
+    BRAND_PURPLE,
+    render_brand_email,
+    render_code_box,
+    render_meta_card,
+    render_notice_box,
+    render_plain_email,
+)
 from twobrain_rec_server.config import Settings
+from twobrain_rec_server.domain.languages import current_ui_locale, locale_to_lang
+from twobrain_rec_server.i18n import t_plural
+
+_EN_MONTHS: tuple[str, ...] = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+_RU_DURATION_HM_RE = re.compile(r"^(\d+)\s*ч\s*(\d+)\s*мин$")
+_RU_DURATION_MS_RE = re.compile(r"^(\d+)\s*мин\s*(\d+)\s*сек$")
+_RU_DURATION_H_RE = re.compile(r"^(\d+)\s*ч$")
+_RU_DURATION_M_RE = re.compile(r"^(\d+)\s*мин$")
+_RU_DURATION_S_RE = re.compile(r"^(\d+)\s*сек$")
+
+
+def _resolve_email_lang(locale: str | None) -> str:
+    resolved = locale if isinstance(locale, str) and locale.strip() else current_ui_locale()
+    return locale_to_lang(resolved)
+
+
+def _localize_duration_label(duration_label: str, *, lang: str) -> str:
+    if lang != "en":
+        return duration_label
+    cleaned = duration_label.strip()
+    if match := _RU_DURATION_HM_RE.fullmatch(cleaned):
+        return f"{match.group(1)} h {match.group(2)} min"
+    if match := _RU_DURATION_MS_RE.fullmatch(cleaned):
+        return f"{match.group(1)} min {match.group(2)} sec"
+    if match := _RU_DURATION_H_RE.fullmatch(cleaned):
+        return f"{match.group(1)} h"
+    if match := _RU_DURATION_M_RE.fullmatch(cleaned):
+        return f"{match.group(1)} min"
+    if match := _RU_DURATION_S_RE.fullmatch(cleaned):
+        return f"{match.group(1)} sec"
+    return duration_label
 
 
 class EmailLoginDeliveryError(RuntimeError):
@@ -60,26 +113,44 @@ class PostalEmailLoginClient:
             timeout_seconds=settings.postal_request_timeout_seconds,
         )
 
-    async def send_login_code(self, *, recipient_email: str, code: str, ttl_seconds: int) -> None:
+    async def send_login_code(
+        self,
+        *,
+        recipient_email: str,
+        code: str,
+        ttl_seconds: int,
+        locale: str | None = None,
+    ) -> None:
+        lang = _resolve_email_lang(locale)
         ttl_minutes = max(1, ttl_seconds // 60)
         payload = {
             "to": [recipient_email],
             "from": formataddr((self.from_name, self.from_address)),
-            "subject": "Код входа в GRAF",
-            "plain_body": _plain_login_code_body(code=code, ttl_minutes=ttl_minutes),
-            "html_body": _html_login_code_body(code=code, ttl_minutes=ttl_minutes),
+            "subject": "Your GRAF sign-in code" if lang == "en" else "Код входа в GRAF",
+            "plain_body": _plain_login_code_body(code=code, ttl_minutes=ttl_minutes, lang=lang),
+            "html_body": _html_login_code_body(code=code, ttl_minutes=ttl_minutes, lang=lang),
             "tag": "email-login-code",
             "headers": {"X-2brain-Email-Purpose": "browser-login"},
         }
         await self._post_message(payload)
 
-    async def send_workspace_invitation_review_notice(self, *, recipient_email: str) -> None:
+    async def send_workspace_invitation_review_notice(
+        self,
+        *,
+        recipient_email: str,
+        locale: str | None = None,
+    ) -> None:
+        lang = _resolve_email_lang(locale)
         payload = {
             "to": [recipient_email],
             "from": formataddr((self.from_name, self.from_address)),
-            "subject": "Приглашение в команду GRAF",
-            "plain_body": _plain_workspace_invitation_review_body(),
-            "html_body": _html_workspace_invitation_review_body(),
+            "subject": (
+                "Invitation to a GRAF team"
+                if lang == "en"
+                else "Приглашение в команду GRAF"
+            ),
+            "plain_body": _plain_workspace_invitation_review_body(lang=lang),
+            "html_body": _html_workspace_invitation_review_body(lang=lang),
             "tag": "workspace-invitation-review",
             "headers": {"X-2brain-Email-Purpose": "workspace-invitation-review"},
         }
@@ -121,7 +192,9 @@ class PostalEmailLoginClient:
         occurred_at: datetime | None = None,
         duration_seconds: int | None = None,
         expires_at: datetime | None = None,
+        locale: str | None = None,
     ) -> None:
+        lang = _resolve_email_lang(locale)
         safe_url = escape(acceptance_url, quote=True)
         plain_body, html_body = _meeting_invitation_bodies(
             acceptance_url=acceptance_url,
@@ -132,15 +205,24 @@ class PostalEmailLoginClient:
             occurred_at=occurred_at,
             duration_seconds=duration_seconds,
             expires_at=expires_at,
+            lang=lang,
         )
-        payload = {
-            "to": [recipient_email],
-            "from": formataddr((self.from_name, self.from_address)),
-            "subject": (
+        if lang == "en":
+            subject = (
+                "A meeting recording was shared with you in GRAF"
+                if content_scope == "full_meeting"
+                else "A meeting summary was shared with you in GRAF"
+            )
+        else:
+            subject = (
                 "Вам открыли запись встречи в GRAF"
                 if content_scope == "full_meeting"
                 else "Вам открыли итоги встречи в GRAF"
-            ),
+            )
+        payload = {
+            "to": [recipient_email],
+            "from": formataddr((self.from_name, self.from_address)),
+            "subject": subject,
             "plain_body": plain_body,
             "html_body": html_body,
             "tag": "meeting-share-invitation",
@@ -160,18 +242,25 @@ class PostalEmailLoginClient:
         graf_url: str,
         settings_url: str,
         delivery_key: str,
+        locale: str | None = None,
     ) -> None:
+        lang = _resolve_email_lang(locale)
         plain_body, html_body = _account_created_email_bodies(
             recipient_email=recipient_email,
             meeting_title=meeting_title,
             content_scope=content_scope,
             graf_url=graf_url,
             settings_url=settings_url,
+            lang=lang,
         )
         payload = {
             "to": [recipient_email],
             "from": formataddr((self.from_name, self.from_address)),
-            "subject": "Ваш аккаунт GRAF создан",
+            "subject": (
+                "Your GRAF account has been created"
+                if lang == "en"
+                else "Ваш аккаунт GRAF создан"
+            ),
             "plain_body": plain_body,
             "html_body": html_body,
             "tag": "account-created",
@@ -198,68 +287,147 @@ class PostalEmailLoginClient:
         duration_label: str | None = None,
         pending_count: int = 0,
         referral_url: str | None = None,
+        locale: str | None = None,
     ) -> str | None:
-        title = _safe_email_label(meeting_title, fallback="Встреча")
+        lang = _resolve_email_lang(locale)
+        is_en = lang == "en"
+        title = _safe_email_label(meeting_title, fallback="Meeting" if is_en else "Встреча")
         safe_sender = _safe_email_label(sender_name, fallback="") if sender_name else ""
-        from_display = f"{safe_sender} (через GRAF)" if safe_sender else self.from_name
-        subject = f"Итоги встречи «{title}»"
-        heading = (
-            f"{safe_sender} поделился итогами встречи"
-            if safe_sender
-            else "Итоги встречи готовы"
-        )
+        if is_en:
+            from_display = f"{safe_sender} (via GRAF)" if safe_sender else self.from_name
+            subject = f'Meeting summary: "{title}"'
+            heading = (
+                f"{safe_sender} shared a meeting summary"
+                if safe_sender
+                else "Your meeting summary is ready"
+            )
+        else:
+            from_display = f"{safe_sender} (через GRAF)" if safe_sender else self.from_name
+            subject = f"Итоги встречи «{title}»"
+            heading = (
+                f"{safe_sender} поделился итогами встречи"
+                if safe_sender
+                else "Итоги встречи готовы"
+            )
 
         stats_parts: list[str] = []
         if duration_label:
-            stats_parts.append(duration_label)
+            stats_parts.append(_localize_duration_label(duration_label, lang=lang))
         if decisions_count > 0:
-            stats_parts.append(f"Решений: {decisions_count}")
+            stats_parts.append(
+                f"Decisions: {decisions_count}" if is_en else f"Решений: {decisions_count}"
+            )
         if actions_count > 0:
-            stats_parts.append(f"Задач: {actions_count}")
+            stats_parts.append(
+                f"Action items: {actions_count}" if is_en else f"Задач: {actions_count}"
+            )
         stats_line = " · ".join(stats_parts)
 
         safe_teaser = _safe_email_teaser(teaser_text) if teaser_text else ""
 
-        plain_lines = [heading, f"«{title}»"]
-        if stats_line:
-            plain_lines.append(stats_line)
-        if safe_teaser:
-            plain_lines.extend(["", safe_teaser])
-        plain_lines.extend(["", f"Открыть полные итоги: {read_url}"])
-        if pending_count > 1:
-            plain_lines.append(
-                f"С вами поделились уже {pending_count} встречами в GRAF — откройте, чтобы сохранить их в свой кабинет."
-            )
         cta_target = referral_url or read_url
-        plain_lines.extend(
-            ["", f"Записано в GRAF — итоги встреч без ботов в звонке. Попробовать: {cta_target}"]
-        )
-        if automatic and opt_out_url:
-            plain_lines.append(
-                f"Отключить автоматические письма от этого отправителя: {opt_out_url}"
+        if is_en:
+            plain_lines = [f'Meeting: "{title}"']
+            if stats_line:
+                plain_lines.append(stats_line)
+            if safe_teaser:
+                plain_lines.extend(["", f"Overview: {safe_teaser}"])
+            plain_lines.extend(["", f"Open full AI Notes: {read_url}"])
+            if pending_count > 1:
+                plain_lines.extend([
+                    "",
+                    f"{pending_count} meetings have been shared with you in GRAF — open to save them to your workspace.",
+                ])
+            footer_plain = [
+                f"Recorded with GRAF — bot-free meeting AI Notes. Try it free: {cta_target}"
+            ]
+            if automatic and opt_out_url:
+                footer_plain.append(
+                    f"Unsubscribe from automatic emails from this sender: {opt_out_url}"
+                )
+            plain = render_plain_email(
+                heading=heading, lines=plain_lines, footer_lines=footer_plain, lang="en"
             )
-        plain = "\n".join(plain_lines)
-
-        html_parts = [f"<h1>{escape(heading)}</h1>", f"<p><strong>{escape(title)}</strong></p>"]
-        if stats_line:
-            html_parts.append(f"<p>{escape(stats_line)}</p>")
-        if safe_teaser:
-            html_parts.append(f"<blockquote>{escape(safe_teaser)}</blockquote>")
-        html_parts.append(
-            f'<p><a href="{escape(read_url, quote=True)}">Открыть полные итоги</a></p>'
-        )
-        if pending_count > 1:
-            html_parts.append(
-                f"<p>С вами поделились уже {pending_count} встречами в GRAF — откройте, чтобы сохранить их в свой кабинет.</p>"
+            meta_rows = [stats_line] if stats_line else []
+            blocks = [render_meta_card(title=title, rows=meta_rows, quote=safe_teaser or None)]
+            if pending_count > 1:
+                blocks.append(
+                    render_notice_box(
+                        f"{pending_count} meetings have been shared with you in GRAF",
+                        "Open the link to save them to your GRAF workspace so everything stays in one place.",
+                    )
+                )
+            footer_note = (
+                "Recorded with GRAF — bot-free meeting AI Notes. "
+                f'<a href="{escape(cta_target, quote=True)}" style="color:{BRAND_PURPLE};'
+                'font-weight:600;text-decoration:underline;">Try it free</a>'
             )
-        html_parts.append(
-            f'<p>Записано в GRAF — итоги встреч без ботов в звонке. <a href="{escape(cta_target, quote=True)}">Попробовать бесплатно</a></p>'
-        )
-        if automatic and opt_out_url:
-            html_parts.append(
-                f'<p><a href="{escape(opt_out_url, quote=True)}">Отключить автоматические письма</a></p>'
+            html = render_brand_email(
+                heading=heading,
+                preheader=safe_teaser or f'AI Notes for "{title}"' + (f" · {stats_line}" if stats_line else ""),
+                eyebrow="Automatic AI Notes delivery" if automatic else "Meeting AI Notes",
+                intro_html=(
+                    "Here is a quick overview. Open the full AI Notes below; the recording and transcript remain private.",
+                ),
+                blocks_html=blocks,
+                cta_label="Open full AI Notes →",
+                cta_url=read_url,
+                footer_note=footer_note,
+                footer_link_label="Unsubscribe from automatic emails from this sender" if (automatic and opt_out_url) else None,
+                footer_link_url=opt_out_url if (automatic and opt_out_url) else None,
+                lang="en",
             )
-        html = "".join(html_parts)
+        else:
+            plain_lines = [f"Встреча: «{title}»"]
+            if stats_line:
+                plain_lines.append(stats_line)
+            if safe_teaser:
+                plain_lines.extend(["", f"Кратко: {safe_teaser}"])
+            plain_lines.extend(["", f"Открыть полные итоги: {read_url}"])
+            if pending_count > 1:
+                pending_unit = t_plural(pending_count, "встречей", "встречами", "встречами", "meeting", "meetings", locale="ru-RU")
+                plain_lines.extend([
+                    "",
+                    f"С вами поделились уже {pending_count} {pending_unit} в GRAF — откройте, чтобы сохранить их в свой кабинет.",
+                ])
+            footer_plain = [f"Записано в GRAF — итоги встреч без ботов в звонке. Попробовать: {cta_target}"]
+            if automatic and opt_out_url:
+                footer_plain.append(
+                    f"Отключить автоматические письма от этого отправителя: {opt_out_url}"
+                )
+            plain = render_plain_email(
+                heading=heading, lines=plain_lines, footer_lines=footer_plain, lang="ru"
+            )
+            meta_rows = [stats_line] if stats_line else []
+            blocks = [render_meta_card(title=title, rows=meta_rows, quote=safe_teaser or None)]
+            if pending_count > 1:
+                pending_unit = t_plural(pending_count, "встречей", "встречами", "встречами", "meeting", "meetings", locale="ru-RU")
+                blocks.append(
+                    render_notice_box(
+                        f"С вами поделились уже {pending_count} {pending_unit} в GRAF",
+                        "Откройте ссылку и сохраните их в свой кабинет, чтобы все было под рукой.",
+                    )
+                )
+            footer_note = (
+                "Записано в GRAF — итоги встреч без ботов в звонке. "
+                f'<a href="{escape(cta_target, quote=True)}" style="color:{BRAND_PURPLE};'
+                'font-weight:600;text-decoration:underline;">Попробовать бесплатно</a>'
+            )
+            html = render_brand_email(
+                heading=heading,
+                preheader=safe_teaser or f"Итоги встречи «{title}»" + (f" · {stats_line}" if stats_line else ""),
+                eyebrow="Автоматическая рассылка итогов" if automatic else "Итоги встречи",
+                intro_html=(
+                    "Ниже — короткий обзор. Полный протокол доступен по кнопке; запись и расшифровка остаются закрыты.",
+                ),
+                blocks_html=blocks,
+                cta_label="Открыть полные итоги →",
+                cta_url=read_url,
+                footer_note=footer_note,
+                footer_link_label="Отключить автоматические письма от этого отправителя" if (automatic and opt_out_url) else None,
+                footer_link_url=opt_out_url if (automatic and opt_out_url) else None,
+                lang="ru",
+            )
 
         return await self._post_message(
             {
@@ -283,21 +451,64 @@ class PostalEmailLoginClient:
         requester_email: str,
         meeting_title: str,
         meeting_url: str,
+        locale: str | None = None,
     ) -> str | None:
-        title = _safe_email_label(meeting_title, fallback="Встреча")
-        masked_requester = _mask_email_address(requester_email)
-        subject = f"Запрос доступа к встрече «{title}» в GRAF"
-        plain = (
-            f"Пользователь {requester_email} запросил доступ к встрече «{title}».\n\n"
-            f"Приглашение было открыто под другим аккаунтом ({masked_requester}). "
-            f"Вы можете выдать доступ в окне «Поделиться встречей»:\n{meeting_url}"
-        )
-        html = (
-            f"<h1>Запрос доступа к встрече</h1>"
-            f"<p>Пользователь <strong>{escape(requester_email)}</strong> запросил доступ к встрече "
-            f"<strong>«{escape(title)}»</strong>.</p>"
-            f'<p><a href="{escape(meeting_url, quote=True)}">Открыть встречу и настроить доступ</a></p>'
-        )
+        lang = _resolve_email_lang(locale)
+        is_en = lang == "en"
+        title = _safe_email_label(meeting_title, fallback="Meeting" if is_en else "Встреча")
+        masked_requester = _mask_email_address(requester_email, lang=lang)
+        if is_en:
+            subject = f'Access request for meeting "{title}" in GRAF'
+            plain = render_plain_email(
+                heading="Meeting access request",
+                lines=[
+                    f'User {requester_email} requested access to the meeting "{title}".',
+                    f"The invitation was opened under a different account ({masked_requester}).",
+                    "",
+                    'You can grant access in the "Share meeting" dialog:',
+                    meeting_url,
+                ],
+                lang="en",
+            )
+            html = render_brand_email(
+                heading="Meeting access request",
+                preheader=f'{requester_email} requested access to "{title}"',
+                eyebrow="Access settings",
+                intro_html=(
+                    f"User <strong>{escape(requester_email)}</strong> opened the invitation under a different account ({escape(masked_requester)}) and is requesting access to the meeting.",
+                ),
+                blocks_html=(render_meta_card(title=title),),
+                cta_label="Open meeting and manage access",
+                cta_url=meeting_url,
+                footnote_html="If you don't recognize this address, you can safely ignore this email — access will not change.",
+                lang="en",
+            )
+        else:
+            subject = f"Запрос доступа к встрече «{title}» в GRAF"
+            plain = render_plain_email(
+                heading="Запрос доступа к встрече",
+                lines=[
+                    f"Пользователь {requester_email} запросил доступ к встрече «{title}».",
+                    f"Приглашение было открыто под другим аккаунтом ({masked_requester}).",
+                    "",
+                    "Вы можете выдать доступ в окне «Поделиться встречей»:",
+                    meeting_url,
+                ],
+                lang="ru",
+            )
+            html = render_brand_email(
+                heading="Запрос доступа к встрече",
+                preheader=f"{requester_email} просит доступ к встрече «{title}»",
+                eyebrow="Настройки доступа",
+                intro_html=(
+                    f"Пользователь <strong>{escape(requester_email)}</strong> открыл приглашение под другим аккаунтом ({escape(masked_requester)}) и просит доступ к встрече.",
+                ),
+                blocks_html=(render_meta_card(title=title),),
+                cta_label="Открыть встречу и настроить доступ",
+                cta_url=meeting_url,
+                footnote_html="Если вы не узнаете этот адрес, просто проигнорируйте письмо — доступ не изменится.",
+                lang="ru",
+            )
         return await self._post_message(
             {
                 "to": [owner_email],
@@ -373,54 +584,114 @@ def _meeting_invitation_bodies(
     occurred_at: datetime | None,
     duration_seconds: int | None,
     expires_at: datetime | None,
+    lang: str = "ru",
 ) -> tuple[str, str]:
-    inviter = _safe_email_label(inviter_name, fallback="Пользователь GRAF")
-    title = _safe_email_label(meeting_title, fallback="Встреча")
-    safe_title = escape(title)
+    is_en = lang == "en"
+    inviter = _safe_email_label(
+        inviter_name,
+        fallback="A GRAF user" if is_en else "Пользователь GRAF",
+    )
+    title = _safe_email_label(meeting_title, fallback="Meeting" if is_en else "Встреча")
     safe_inviter = escape(inviter)
     recording_access = content_scope == "full_meeting"
+    if is_en:
+        access_label = "a meeting recording" if recording_access else "meeting AI Notes"
+        access_details = (
+            "Available meeting materials can be viewed in GRAF."
+            if recording_access
+            else "Access is limited to the AI Notes of this meeting."
+        )
+        details: list[str] = [f"Meeting: {title}"]
+        meta_rows: list[str] = []
+        if occurred_at is not None:
+            date_label = _meeting_invitation_datetime(occurred_at, lang="en")
+            details.append(f"Date: {date_label}")
+            meta_rows.append(f"Date: {date_label}")
+        if duration_seconds is not None:
+            duration_label = _meeting_invitation_duration(duration_seconds, lang="en")
+            details.append(f"Duration: {duration_label}")
+            meta_rows.append(f"Duration: {duration_label}")
+        if expires_at is not None:
+            expiry_label = _meeting_invitation_datetime(expires_at, lang="en")
+            details.append(f"Invitation expires: {expiry_label}")
+            meta_rows.append(f"Link expires: {expiry_label}")
+        plain = render_plain_email(
+            heading=f"{inviter} shared {access_label} with you in GRAF",
+            lines=[
+                *details,
+                "",
+                "Open the one-time link to sign in or create a GRAF account:",
+                acceptance_url,
+                "",
+                f"{access_details} Your active workspace will not change.",
+            ],
+            lang="en",
+        )
+        html = render_brand_email(
+            heading=f"{inviter} shared {access_label}",
+            preheader=f"{title} — access in GRAF",
+            eyebrow="Meeting invitation",
+            intro_html=(
+                f"<strong>{safe_inviter}</strong> shared meeting materials with you in GRAF.",
+            ),
+            blocks_html=(render_meta_card(title=title, rows=meta_rows),),
+            cta_label="Open GRAF",
+            cta_url=acceptance_url,
+            footnote_html=(
+                "This one-time link takes you to GRAF sign-in or sign-up. "
+                f"{escape(access_details)} Your active workspace will not change."
+            ),
+            lang="en",
+        )
+        return plain, html
+
     access_label = "запись встречи" if recording_access else "итоги встречи"
     access_details = (
         "Доступные материалы встречи можно посмотреть в GRAF."
         if recording_access
         else "Доступ ограничен итогами этой встречи."
     )
-    details: list[str] = [f"Встреча: {title}"]
-    html_details: list[str] = [f"<strong>{safe_title}</strong>"]
+    details = [f"Встреча: {title}"]
+    meta_rows = []
     if occurred_at is not None:
-        date_label = _meeting_invitation_datetime(occurred_at)
+        date_label = _meeting_invitation_datetime(occurred_at, lang="ru")
         details.append(f"Дата: {date_label}")
-        html_details.append(f"<span>Дата: {escape(date_label)}</span>")
+        meta_rows.append(f"Дата: {date_label}")
     if duration_seconds is not None:
-        duration_label = _meeting_invitation_duration(duration_seconds)
+        duration_label = _meeting_invitation_duration(duration_seconds, lang="ru")
         details.append(f"Продолжительность: {duration_label}")
-        html_details.append(f"<span>Продолжительность: {escape(duration_label)}</span>")
+        meta_rows.append(f"Продолжительность: {duration_label}")
     if expires_at is not None:
-        expiry_label = _meeting_invitation_datetime(expires_at)
+        expiry_label = _meeting_invitation_datetime(expires_at, lang="ru")
         details.append(f"Приглашение действует до: {expiry_label}")
-        html_details.append(f"<span>Ссылка действует до: {escape(expiry_label)}</span>")
-    plain = (
-        f"{inviter} открыл(а) вам {access_label} в GRAF.\n\n"
-        + "\n".join(details)
-        + "\n\nОткройте одноразовую ссылку, чтобы войти или создать аккаунт GRAF.\n"
-        + f"{acceptance_url}\n\n"
-        + access_details
-        + " Рабочая область не меняется."
+        meta_rows.append(f"Ссылка действует до: {expiry_label}")
+    plain = render_plain_email(
+        heading=f"{inviter} открыл(а) вам {access_label} в GRAF",
+        lines=[
+            *details,
+            "",
+            "Откройте одноразовую ссылку, чтобы войти или создать аккаунт GRAF:",
+            acceptance_url,
+            "",
+            f"{access_details} Рабочая область не меняется.",
+        ],
+        lang="ru",
     )
-    html = (
-        '<div style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Arial,sans-serif;'
-        'max-width:560px;color:#373941;line-height:1.5">'
-        f"<p><strong>{safe_inviter}</strong> открыл(а) вам {escape(access_label)} в GRAF.</p>"
-        '<div style="border:1px solid #dfe1e7;border-radius:12px;padding:18px 20px;">'
-        + "<br>".join(html_details)
-        + "</div>"
-        '<p style="margin:24px 0"><a href="'
-        + safe_url
-        + '" style="display:inline-block;background:#7657f5;color:#fff;border-radius:10px;'
-        'padding:12px 20px;text-decoration:none;font-weight:700">Открыть GRAF</a></p>'
-        "<p style=\"color:#646a78;font-size:14px\">Одноразовая ссылка ведет на вход или регистрацию GRAF."
-        f" {escape(access_details)} Рабочая область не меняется.</p>"
-        "</div>"
+    html = render_brand_email(
+        heading=f"{inviter} открыл(а) вам {access_label}",
+        preheader=f"{title} — доступ в GRAF",
+        eyebrow="Приглашение к встрече",
+        intro_html=(
+            f"<strong>{safe_inviter}</strong> поделился материалами встречи в GRAF.",
+        ),
+        blocks_html=(render_meta_card(title=title, rows=meta_rows),),
+        cta_label="Открыть GRAF",
+        cta_url=acceptance_url,
+        footnote_html=(
+            f"Одноразовая ссылка ведет на вход или регистрацию GRAF. "
+            f"{escape(access_details)} Рабочая область не меняется."
+        ),
+        lang="ru",
     )
     return plain, html
 
@@ -431,8 +702,6 @@ def _safe_email_label(value: str | None, *, fallback: str) -> str:
 
 
 def _safe_email_teaser(value: str | None, *, max_len: int = 260) -> str:
-    import re
-
     cleaned = " ".join((value or "").split())
     if not cleaned:
         return ""
@@ -443,23 +712,31 @@ def _safe_email_teaser(value: str | None, *, max_len: int = 260) -> str:
     return cleaned
 
 
-def _meeting_invitation_datetime(value: datetime) -> str:
+def _meeting_invitation_datetime(value: datetime, *, lang: str = "ru") -> str:
     aware = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    if lang == "en":
+        month = _EN_MONTHS[aware.month - 1]
+        return f"{month} {aware.day}, {aware.year}, {aware:%H:%M} UTC"
     return aware.strftime("%d.%m.%Y, %H:%M UTC")
 
 
-def _meeting_invitation_duration(seconds: int) -> str:
+def _meeting_invitation_duration(seconds: int, *, lang: str = "ru") -> str:
     minutes = max(0, int(seconds)) // 60
+    if lang == "en":
+        if minutes < 60:
+            return f"{minutes} min"
+        hours, remainder = divmod(minutes, 60)
+        return f"{hours} h {remainder} min" if remainder else f"{hours} h"
     if minutes < 60:
         return f"{minutes} мин"
     hours, remainder = divmod(minutes, 60)
     return f"{hours} ч {remainder} мин" if remainder else f"{hours} ч"
 
 
-def _mask_email_address(address: str) -> str:
+def _mask_email_address(address: str, *, lang: str = "ru") -> str:
     local, _, domain = address.strip().lower().partition("@")
     if not local or not domain:
-        return "ваш адрес"
+        return "your email address" if lang == "en" else "ваш адрес"
     masked_local = f"{local[0]}***" if len(local) > 1 else "*"
     return f"{masked_local}@{domain}"
 
@@ -471,47 +748,90 @@ def _account_created_email_bodies(
     content_scope: str = "summary_only",
     graf_url: str,
     settings_url: str,
+    lang: str = "ru",
 ) -> tuple[str, str]:
-    title = _safe_email_label(meeting_title, fallback="Встреча")
-    masked_email = _mask_email_address(recipient_email)
+    is_en = lang == "en"
+    title = _safe_email_label(meeting_title, fallback="Meeting" if is_en else "Встреча")
+    masked_email = _mask_email_address(recipient_email, lang=lang)
     safe_title = escape(title)
     safe_email = escape(masked_email)
+    if is_en:
+        access_label = "the recording of" if content_scope == "full_meeting" else "the AI Notes of"
+        safe_access_label = escape(access_label)
+        plain = render_plain_email(
+            heading="Your GRAF account is ready",
+            lines=[
+                f'You were granted access to {access_label} "{title}". GRAF created a personal account for this access.',
+                f"GRAF automatically created a free account for {masked_email}.",
+                "",
+                "No password is needed. Sign in using the one-time link from the invitation email.",
+                "",
+                f"Open GRAF: {graf_url}",
+                f"Open account settings: {settings_url}",
+                "",
+                "If you were not expecting this email, you can revoke access to the meeting or contact support.",
+            ],
+            lang="en",
+        )
+        html = render_brand_email(
+            heading="Your GRAF account is ready",
+            preheader=f"Free account for {masked_email} is ready",
+            eyebrow="Welcome",
+            intro_html=(
+                f'You were granted access to {safe_access_label} <strong>"{safe_title}"</strong>. '
+                f"GRAF created a personal free account for <strong>{safe_email}</strong>.",
+            ),
+            blocks_html=(
+                render_notice_box(
+                    "No password is needed.",
+                    "Sign in using the one-time link from the invitation email.",
+                ),
+            ),
+            cta_label="Open GRAF",
+            cta_url=graf_url,
+            secondary_label="Open account settings",
+            secondary_url=settings_url,
+            footnote_html="If you were not expecting this email, you can revoke access to the meeting or contact support.",
+            lang="en",
+        )
+        return plain, html
+
     access_label = "записи" if content_scope == "full_meeting" else "итогам"
     safe_access_label = escape(access_label)
-    safe_graf_url = escape(graf_url, quote=True)
-    safe_settings_url = escape(settings_url, quote=True)
-    plain = (
-        f"Вам открыли доступ к {access_label} встречи «{title}». GRAF создал личный аккаунт для этого доступа.\n\n"
-        f"GRAF автоматически создал бесплатный аккаунт на адрес {masked_email}.\n\n"
-        "Пароль создавать не нужно. Для входа используется одноразовая ссылка из письма-приглашения.\n\n"
-        "Открыть GRAF:\n"
-        f"{graf_url}\n\n"
-        "Открыть настройки аккаунта:\n"
-        f"{settings_url}\n\n"
-        "Если вы не ожидали этого письма, вы можете отозвать доступ к встрече "
-        "или обратиться в поддержку."
+    plain = render_plain_email(
+        heading="Ваш аккаунт GRAF создан",
+        lines=[
+            f"Вам открыли доступ к {access_label} встречи «{title}». GRAF создал личный аккаунт для этого доступа.",
+            f"GRAF автоматически создал бесплатный аккаунт на адрес {masked_email}.",
+            "",
+            "Пароль создавать не нужно. Для входа используется одноразовая ссылка из письма-приглашения.",
+            "",
+            f"Открыть GRAF: {graf_url}",
+            f"Открыть настройки аккаунта: {settings_url}",
+            "",
+            "Если вы не ожидали этого письма, вы можете отозвать доступ к встрече или обратиться в поддержку.",
+        ],
+        lang="ru",
     )
-    html = (
-        '<div style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Arial,sans-serif;'
-        'max-width:560px;color:#373941;line-height:1.5">'
-        '<div style="color:#111820;font-size:28px;line-height:1;font-weight:850;'
-        'letter-spacing:-1px;margin:0 0 28px">GRAF</div>'
-        f"<p>Вам открыли доступ к {safe_access_label} встречи <strong>«{safe_title}»</strong>. "
-        "GRAF создал личный аккаунт для этого доступа.</p>"
-        f"<p>GRAF автоматически создал бесплатный аккаунт на адрес <strong>{safe_email}</strong>.</p>"
-        '<div style="border:1px solid #dfe1e7;border-radius:12px;padding:16px 18px;'
-        'background:#f7f7f8;margin:24px 0">'
-        "<strong>Пароль создавать не нужно.</strong><br>"
-        "Для входа используется одноразовая ссылка из письма-приглашения."
-        "</div>"
-        f'<p style="margin:24px 0 12px"><a href="{safe_graf_url}" style="display:inline-block;'
-        'background:#7657f5;color:#fff;border-radius:10px;padding:12px 20px;'
-        'text-decoration:none;font-weight:700">Открыть GRAF</a></p>'
-        f'<p style="margin:0 0 28px"><a href="{safe_settings_url}" style="color:#7657f5;'
-        'font-weight:700">Открыть настройки аккаунта</a></p>'
-        '<p style="color:#646a78;font-size:14px">Если вы не ожидали этого письма, вы можете '
-        "отозвать доступ к встрече или обратиться в поддержку.</p>"
-        "</div>"
+    html = render_brand_email(
+        heading="Ваш аккаунт GRAF создан",
+        preheader=f"Бесплатный аккаунт для {masked_email} готов",
+        eyebrow="Добро пожаловать",
+        intro_html=(
+            f"Вам открыли доступ к {safe_access_label} встречи <strong>«{safe_title}»</strong>. GRAF создал личный бесплатный аккаунт на адрес <strong>{safe_email}</strong>.",
+        ),
+        blocks_html=(
+            render_notice_box(
+                "Пароль создавать не нужно.",
+                "Для входа используется одноразовая ссылка из письма-приглашения.",
+            ),
+        ),
+        cta_label="Открыть GRAF",
+        cta_url=graf_url,
+        secondary_label="Открыть настройки аккаунта",
+        secondary_url=settings_url,
+        footnote_html="Если вы не ожидали этого письма, вы можете отозвать доступ к встрече или обратиться в поддержку.",
+        lang="ru",
     )
     return plain, html
 
@@ -522,22 +842,32 @@ async def send_email_login_code(
     recipient_email: str,
     code: str,
     ttl_seconds: int,
+    locale: str | None = None,
 ) -> None:
     if not settings.email_login_delivery_enabled:
         raise EmailLoginDeliveryError("postal_delivery_disabled", retryable=False)
     client = PostalEmailLoginClient.from_settings(settings)
-    await client.send_login_code(recipient_email=recipient_email, code=code, ttl_seconds=ttl_seconds)
+    await client.send_login_code(
+        recipient_email=recipient_email,
+        code=code,
+        ttl_seconds=ttl_seconds,
+        locale=locale,
+    )
 
 
 async def send_workspace_invitation_review_notice(
     *,
     settings: Settings,
     recipient_email: str,
+    locale: str | None = None,
 ) -> None:
     if not settings.email_login_delivery_enabled:
         raise EmailLoginDeliveryError("postal_delivery_disabled", retryable=False)
     client = PostalEmailLoginClient.from_settings(settings)
-    await client.send_workspace_invitation_review_notice(recipient_email=recipient_email)
+    await client.send_workspace_invitation_review_notice(
+        recipient_email=recipient_email,
+        locale=locale,
+    )
 
 
 async def send_billing_notification(
@@ -573,6 +903,7 @@ async def send_meeting_invitation(
     occurred_at: datetime | None = None,
     duration_seconds: int | None = None,
     expires_at: datetime | None = None,
+    locale: str | None = None,
 ) -> None:
     if not settings.email_login_delivery_enabled:
         raise EmailLoginDeliveryError("postal_delivery_disabled", retryable=False)
@@ -587,6 +918,7 @@ async def send_meeting_invitation(
         occurred_at=occurred_at,
         duration_seconds=duration_seconds,
         expires_at=expires_at,
+        locale=locale,
     )
 
 
@@ -599,6 +931,7 @@ async def send_account_created_email(
     graf_url: str,
     settings_url: str,
     delivery_key: str,
+    locale: str | None = None,
 ) -> None:
     if not settings.email_login_delivery_enabled:
         raise EmailLoginDeliveryError("postal_delivery_disabled", retryable=False)
@@ -610,75 +943,121 @@ async def send_account_created_email(
         graf_url=graf_url,
         settings_url=settings_url,
         delivery_key=delivery_key,
+        locale=locale,
     )
 
 
-def _plain_login_code_body(*, code: str, ttl_minutes: int) -> str:
-    return (
-        "Подтвердите вход в GRAF\n\n"
-        "Ваш код подтверждения:\n\n"
-        f"{code}\n\n"
-        f"Код действует {ttl_minutes} минут. "
-        "Если вы не запрашивали вход или регистрацию, просто игнорируйте это письмо."
+def _plain_login_code_body(*, code: str, ttl_minutes: int, lang: str = "ru") -> str:
+    if lang == "en":
+        unit = "minute" if ttl_minutes == 1 else "minutes"
+        return render_plain_email(
+            heading="Confirm your GRAF sign-in",
+            lines=[
+                "Your verification code:",
+                "",
+                code,
+                "",
+                f"This code expires in {ttl_minutes} {unit}. Do not forward this email — it grants access to your GRAF workspace.",
+                "If you did not request to sign in or create an account, you can safely ignore this email.",
+            ],
+            lang="en",
+        )
+    ru_unit = t_plural(ttl_minutes, "минуту", "минуты", "минут", "minute", "minutes", locale="ru-RU")
+    return render_plain_email(
+        heading="Подтвердите вход в GRAF",
+        lines=[
+            "Ваш код подтверждения:",
+            "",
+            code,
+            "",
+            f"Код действует {ttl_minutes} {ru_unit}. Не пересылайте это письмо: оно открывает доступ к вашему кабинету GRAF.",
+            "Если вы не запрашивали вход или регистрацию, просто проигнорируйте это письмо.",
+        ],
+        lang="ru",
     )
 
 
-def _html_login_code_body(*, code: str, ttl_minutes: int) -> str:
-    escaped_code = escape(code)
-    return f"""
-    <!doctype html>
-    <html lang="ru">
-      <body style="margin:0;background:#f7f7f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#373941;">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f7f7f8;padding:44px 16px;">
-          <tr>
-            <td align="center">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border-radius:0;padding:0;">
-                <tr>
-                  <td align="center" style="padding:36px 36px 16px;">
-                    <div style="display:inline-block;color:#111820;font-size:24px;line-height:1;font-weight:850;letter-spacing:0;">GRAF</div>
-                    <div style="width:42px;height:4px;border-radius:999px;background:#8b5cf6;margin:10px auto 0;"></div>
-                  </td>
-                </tr>
-                <tr>
-                  <td align="center" style="padding:0 36px;">
-                    <h1 style="margin:0 0 22px;font-size:28px;line-height:1.2;font-weight:760;color:#42434a;">Подтвердите вход</h1>
-                    <p style="margin:0 0 18px;font-size:16px;line-height:1.5;color:#555862;">Ваш код подтверждения:</p>
-                    <div style="background:#f0f0f2;border-radius:4px;padding:18px 24px;margin:0 auto 24px;max-width:360px;font-size:28px;line-height:1;font-weight:780;letter-spacing:3px;color:#3a3c43;">{escaped_code}</div>
-                    <p style="margin:0 0 18px;font-size:16px;line-height:1.5;color:#555862;">Код действует {ttl_minutes} минут. Не пересылайте это письмо: оно открывает доступ к вашему кабинету GRAF.</p>
-                    <p style="margin:0 0 28px;font-size:15px;line-height:1.5;color:#555862;">Если вы не запрашивали вход или регистрацию, просто проигнорируйте это письмо.</p>
-                  </td>
-                </tr>
-                <tr>
-                  <td align="center" style="border-top:1px solid #e5e5e7;padding:18px 36px 34px;color:#777b84;font-size:12px;line-height:1.5;">
-                    <div style="font-weight:700;color:#555862;">GRAF</div>
-                    <div>Самостоятельный кабинет записи и расшифровки встреч</div>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-        </table>
-      </body>
-    </html>
-    """
-
-
-def _plain_workspace_invitation_review_body() -> str:
-    return (
-        "У вас есть приглашение в команду GRAF.\n\n"
-        "Войдите в GRAF под этой почтой и самостоятельно решите, принимать ли приглашение. "
-        "Без вашего подтверждения доступ к команде не будет создан."
+def _html_login_code_body(*, code: str, ttl_minutes: int, lang: str = "ru") -> str:
+    if lang == "en":
+        unit = "minute" if ttl_minutes == 1 else "minutes"
+        return render_brand_email(
+            heading="Confirm sign-in",
+            preheader=f"Your verification code: {code}",
+            eyebrow="Secure sign-in",
+            intro_html=("Enter this one-time code on the GRAF sign-in page:",),
+            blocks_html=(render_code_box(code),),
+            footnote_html=(
+                f"This code expires in {ttl_minutes} {unit}. Do not forward this email — it grants access to your GRAF workspace. "
+                "If you did not request to sign in or create an account, you can safely ignore it."
+            ),
+            lang="en",
+        )
+    ru_unit = t_plural(ttl_minutes, "минуту", "минуты", "минут", "minute", "minutes", locale="ru-RU")
+    return render_brand_email(
+        heading="Подтвердите вход",
+        preheader=f"Ваш код подтверждения: {code}",
+        eyebrow="Безопасный вход",
+        intro_html=("Введите этот одноразовый код в окне входа в кабинет GRAF:",),
+        blocks_html=(render_code_box(code),),
+        footnote_html=(
+            f"Код действует {ttl_minutes} {ru_unit}. Не пересылайте это письмо: оно открывает доступ к вашему кабинету GRAF. "
+            "Если вы не запрашивали вход или регистрацию, просто проигнорируйте его."
+        ),
+        lang="ru",
     )
 
 
-def _html_workspace_invitation_review_body() -> str:
-    return """
-    <!doctype html>
-    <html lang="ru">
-      <body>
-        <h1>У вас есть приглашение в команду GRAF</h1>
-        <p>Войдите в GRAF под этой почтой и самостоятельно решите, принимать ли приглашение.</p>
-        <p>Без вашего подтверждения доступ к команде не будет создан.</p>
-      </body>
-    </html>
-    """
+def _plain_workspace_invitation_review_body(*, lang: str = "ru") -> str:
+    if lang == "en":
+        return render_plain_email(
+            heading="GRAF team invitation",
+            lines=[
+                "You have an invitation to join a GRAF team.",
+                "Sign in to GRAF with this email address to review and decide whether to accept the invitation.",
+                "No team access will be granted without your confirmation.",
+            ],
+            lang="en",
+        )
+    return render_plain_email(
+        heading="Приглашение в команду GRAF",
+        lines=[
+            "У вас есть приглашение в команду GRAF.",
+            "Войдите в GRAF под этой почтой и самостоятельно решите, принимать ли приглашение.",
+            "Без вашего подтверждения доступ к команде не будет создан.",
+        ],
+        lang="ru",
+    )
+
+
+def _html_workspace_invitation_review_body(*, lang: str = "ru") -> str:
+    if lang == "en":
+        return render_brand_email(
+            heading="You have an invitation to join a GRAF team",
+            preheader="Sign in with this email to decide whether to accept the invitation",
+            eyebrow="Team access",
+            intro_html=(
+                "Sign in to GRAF with this email address to review and decide whether to accept the invitation.",
+            ),
+            blocks_html=(
+                render_notice_box(
+                    "Your choice",
+                    "No team access will be granted without your confirmation.",
+                ),
+            ),
+            lang="en",
+        )
+    return render_brand_email(
+        heading="У вас есть приглашение в команду GRAF",
+        preheader="Войдите под этой почтой и самостоятельно решите, принимать ли приглашение",
+        eyebrow="Командный доступ",
+        intro_html=(
+            "Войдите в GRAF под этой почтой и самостоятельно решите, принимать ли приглашение.",
+        ),
+        blocks_html=(
+            render_notice_box(
+                "Решение за вами",
+                "Без вашего подтверждения доступ к команде не будет создан.",
+            ),
+        ),
+        lang="ru",
+    )

@@ -106,13 +106,13 @@ public enum CaptureStatusItem {
     public static func accessibilityLabel(for session: CaptureSession) -> String {
         let prefix = statusLabel(for: session)
         if showsStopAction(for: session), session.stopActionAvailable {
-            return "\(prefix). Кнопка остановки доступна."
+            return GrafL10n.format("captureStatus.a11y.stopAvailable", ["prefix": prefix])
         }
         if session.state == .stopping {
-            return "\(prefix) Запись завершается."
+            return GrafL10n.format("captureStatus.a11y.stopping", ["prefix": prefix])
         }
         if session.state == .idle || session.state == .detecting || session.state == .ready {
-            return "\(prefix). Активной записи нет."
+            return GrafL10n.format("captureStatus.a11y.noActive", ["prefix": prefix])
         }
         return prefix
     }

@@ -71,12 +71,12 @@ struct DesktopLocalNotificationIncident {
 
     var cardMessage: String {
         if hasCaptureBlocker && !hasUploadIssue {
-            return "Откройте GRAF, чтобы проверить состояние записи и доступы."
+            return GrafL10n.tr("notif.incident.blockerOnly")
         }
         if hasCaptureBlocker && hasUploadIssue {
-            return "Откройте запись в GRAF, чтобы проверить ее состояние и отправку."
+            return GrafL10n.tr("notif.incident.blockerAndUpload")
         }
-        return "Откройте запись в GRAF, чтобы проверить ее сохранность и отправку."
+        return GrafL10n.tr("notif.incident.uploadOnly")
     }
 }
 
@@ -86,9 +86,9 @@ public enum DesktopNotificationHistoryKind: Equatable, Sendable {
     case summaryReady
     public var message: String {
         switch self {
-        case .problem: return "Запись требует вашего внимания"
-        case .shortRecording: return "Запись не сохранена — короче 30 секунд"
-        case .summaryReady: return "Итоги встречи готовы"
+        case .problem: return GrafL10n.tr("notif.history.problem")
+        case .shortRecording: return GrafL10n.tr("notif.history.shortRecording")
+        case .summaryReady: return GrafL10n.tr("notif.history.summaryReady")
         }
     }
 }
@@ -242,6 +242,10 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         }
         observations.append(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in Task { @MainActor in await self?.refreshContext() } })
+        observations.append(NotificationCenter.default.publisher(for: GrafL10n.didChangeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.refreshLocale() }
+            })
         observations.append(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.setPresentationBlocked(.termination, blocked: true) } })
         for (name, blocked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
@@ -320,7 +324,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         do {
             try store.save(value, owner: owner)
             preferences = value; draft = value; saveFailed = false
-            message = "Сохранено на этом Mac"
+            message = GrafL10n.tr("notif.prefs.saved")
             if value.quiet { pendingProblems.removeAll(); pendingSummaries.removeAll(); pendingShort = nil }
             else {
                 if !value.showShortRecordings { pendingShort = nil }
@@ -330,7 +334,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             return true
         } catch {
             draft = value; saveFailed = true
-            message = "Не сохранено. Действуют прежние настройки."
+            message = GrafL10n.tr("notif.prefs.saveFailed")
             return false
         }
     }
@@ -410,7 +414,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             let occurred = snapshot.uploadItems.filter { $0.sessionId == incident.sessionID }.map(\.updatedAt).min() ?? now
             pendingProblems[incident.id] = ProblemCandidate(
                 id: incident.id, sessionID: incident.sessionID,
-                title: "Запись требует вашего внимания", message: incident.cardMessage,
+                title: GrafL10n.tr("notif.history.problem"), message: incident.cardMessage,
                 expires: incident.expires, occurredAt: occurred, isSummaryFailure: false
             )
         }
@@ -437,7 +441,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
                 appendHistory(.summaryReady, now: now)
                 guard !preferences.quiet, preferences.showSummaryReady else { continue }
                 let rawTitle = item.recordingMetadata?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let displayTitle = rawTitle.isEmpty ? "Встреча в GRAF" : rawTitle
+                let displayTitle = rawTitle.isEmpty ? GrafL10n.tr("notif.meetingInGraf") : rawTitle
                 let id = "graf.local.summary-ready." + item.sessionId
                 pendingSummaries[id] = SummaryCandidate(id: id, sessionID: item.sessionId,
                     title: displayTitle, expires: now.addingTimeInterval(300), occurredAt: now)
@@ -449,8 +453,8 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
                 let id = "graf.local.summary-failed." + item.sessionId
                 pendingProblems[id] = ProblemCandidate(
                     id: id, sessionID: item.sessionId,
-                    title: "Не удалось собрать итоги",
-                    message: "Расшифровка на месте — можно повторить.",
+                    title: GrafL10n.tr("notif.summaryFailed.title"),
+                    message: GrafL10n.tr("notif.summaryFailed.message"),
                     expires: now.addingTimeInterval(300), occurredAt: now, isSummaryFailure: true
                 )
             }
@@ -496,40 +500,55 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             && now >= cardDue(for: event, offsetMinutes: offsetMinutes)
             && now < cardDeadline(for: event, offsetMinutes: offsetMinutes)
     }
-    private static let meetingTimeFormatter: DateFormatter = {
+    private static let _meetingTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ru_RU")
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
+    private static func meetingTimeFormatter(timeZone: TimeZone) -> DateFormatter {
+        let formatter = _meetingTimeFormatter
+        let current = GrafL10n.currentLocale
+        let locale = current.foundationLocale
+        let format = current == .en ? "h:mm a" : "HH:mm"
+        if formatter.locale != locale { formatter.locale = locale }
+        if formatter.dateFormat != format { formatter.dateFormat = format }
+        if formatter.timeZone != timeZone { formatter.timeZone = timeZone }
+        return formatter
+    }
     static func meetingCardContent(event: DesktopCalendarPromptEvent, preferences: DesktopNotificationPreferences,
                                    timeZone: TimeZone = .autoupdatingCurrent,
                                    joinState: DesktopNotificationJoinState = .idle,
                                    now: Date? = nil) -> DesktopNotificationCardContent {
-        let formatter = Self.meetingTimeFormatter
-        if formatter.timeZone != timeZone { formatter.timeZone = timeZone }
+        let formatter = Self.meetingTimeFormatter(timeZone: timeZone)
         let time = formatter.string(from: event.startsAt)
         let startText: String
+        var isLiveNow = false
         if let now {
             let secondsUntil = event.startsAt.timeIntervalSince(now)
             if secondsUntil >= 60 {
-                startText = "Через \(Int(ceil(secondsUntil / 60))) мин · \(time)"
+                startText = GrafL10n.format("notif.meeting.inMinutes", [
+                    "minutes": "\(Int(ceil(secondsUntil / 60)))",
+                    "time": time,
+                ])
             } else if secondsUntil > 0 {
-                startText = "Менее минуты · \(time)"
+                startText = GrafL10n.format("notif.meeting.lessThanMinute", ["time": time])
             } else if event.endsAt > now {
-                startText = "Идет сейчас · \(time)"
+                isLiveNow = true
+                startText = GrafL10n.format("notif.meeting.liveNow", ["time": time])
             } else {
-                startText = "Начало в \(time)"
+                startText = GrafL10n.format("notif.meeting.startsAt", ["time": time])
             }
         } else {
-            startText = "Начало в \(time)"
+            startText = GrafL10n.format("notif.meeting.startsAt", ["time": time])
         }
         let validatedURL = event.meetingLinkPresent ? safeMeetingURL(event.openMeetingURL) : nil
-        return .meeting(title: preferences.showTitles ? event.safeDisplayTitle() : "Встреча в календаре",
+        return .meeting(title: preferences.showTitles ? event.safeDisplayTitle() : GrafL10n.tr("notif.meeting.calendarMeeting"),
                         startText: startText,
                         hasJoinLink: validatedURL != nil,
                         joinState: joinState,
-                        service: DesktopMeetingService.detect(from: validatedURL))
+                        service: DesktopMeetingService.detect(from: validatedURL),
+                        isLiveNow: isLiveNow)
     }
     private func meetingEligible(_ event: DesktopCalendarPromptEvent, now: Date) -> Bool {
         !owner.isEmpty && preferences.reminders && !preferences.quiet
@@ -598,7 +617,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
                 current.content = content
                 if !card.update(content) { invalidateEnvelope(current) }
             } else if current.kind == .summaryReady, let candidate = current.summaryCandidate {
-                let title = preferences.showTitles ? candidate.title : "Встреча в GRAF"
+                let title = preferences.showTitles ? candidate.title : GrafL10n.tr("notif.meetingInGraf")
                 let content = DesktopNotificationCardContent.summaryReady(title: title, sessionID: candidate.sessionID)
                 current.content = content
                 if !card.update(content) { invalidateEnvelope(current) }
@@ -612,7 +631,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
                 deadline: now.addingTimeInterval(DesktopNotificationCardPresenter.noticeDisplayDuration),
                 content: .problem(title: problem.title,
                     message: problem.message,
-                    actionTitle: "Открыть запись", sessionID: problem.sessionID))
+                    actionTitle: GrafL10n.tr("notif.action.openRecording"), sessionID: problem.sessionID))
             envelope.sessionID = problem.sessionID
             if show(envelope) {
                 pendingProblems.removeValue(forKey: problem.id)
@@ -644,7 +663,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         if let summary = pendingSummaries.values.sorted(by: {
             $0.occurredAt == $1.occurredAt ? $0.id < $1.id : $0.occurredAt < $1.occurredAt
         }).first, active == nil || active!.kind.rawValue < Kind.summaryReady.rawValue {
-            let title = preferences.showTitles ? summary.title : "Встреча в GRAF"
+            let title = preferences.showTitles ? summary.title : GrafL10n.tr("notif.meetingInGraf")
             let envelope = Envelope(epoch: authEpoch, identity: summary.id, kind: .summaryReady,
                                     deadline: now.addingTimeInterval(DesktopNotificationCardPresenter.noticeDisplayDuration),
                                     content: .summaryReady(title: title, sessionID: summary.sessionID))
@@ -877,11 +896,18 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             content: .preview(title: title, message: message))
         return show(envelope)
     }
+    public func refreshLocale() {
+        reconcileCard(now: clock())
+        if let current = active, card.isVisible {
+            _ = card.update(current.content)
+        }
+    }
+
     public func testNotification(isCurrent: () -> Bool = { true }) async {
         guard isCurrent() else { return }
-        message = presentPreview(title: "Проверка уведомлений GRAF", message: "Так выглядит напоминание о встрече.")
-            ? "Проверочное уведомление показано."
-            : "Сейчас показано другое уведомление. Повторите проверку после его закрытия."
+        message = presentPreview(title: GrafL10n.tr("notif.test.title"), message: GrafL10n.tr("notif.test.message"))
+            ? GrafL10n.tr("notif.test.shown")
+            : GrafL10n.tr("notif.test.busy")
     }
     @discardableResult
     public func focusCurrentNotification() -> Bool { card.focus() }
@@ -946,6 +972,7 @@ private final class DesktopNotificationLifecycleObservations {
 @MainActor
 public struct DesktopNotificationsSettingsView: View {
     @ObservedObject private var presenter = DesktopNotificationPresenter.shared
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     public init() {}
     private func preference<Value>(_ keyPath: WritableKeyPath<DesktopNotificationPreferences, Value>) -> Binding<Value> {
         Binding(get: { presenter.draft[keyPath: keyPath] }, set: { value in
@@ -956,38 +983,39 @@ public struct DesktopNotificationsSettingsView: View {
         })
     }
     public var body: some View {
+        let _ = localeObserver.locale
         Form {
-            Section("Напоминания и приватность") {
-                Toggle("Напоминать о встречах", isOn: preference(\.reminders))
-                LabeledContent("Когда напоминать") {
-                    Picker("Когда напоминать", selection: preference(\.offsetMinutes)) {
-                        Text("В момент начала").tag(0)
-                        Text("За минуту").tag(1)
-                        Text("За 5 минут").tag(5)
+            Section(GrafL10n.tr("notif.settings.section")) {
+                Toggle(GrafL10n.tr("notif.settings.remindMeetings"), isOn: preference(\.reminders))
+                LabeledContent(GrafL10n.tr("notif.settings.whenToRemind")) {
+                    Picker(GrafL10n.tr("notif.settings.whenToRemind"), selection: preference(\.offsetMinutes)) {
+                        Text(GrafL10n.tr("notif.settings.atStart")).tag(0)
+                        Text(GrafL10n.tr("notif.settings.oneMinuteBefore")).tag(1)
+                        Text(GrafL10n.tr("notif.settings.fiveMinutesBefore")).tag(5)
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .frame(width: 190, alignment: .trailing)
-                    .accessibilityLabel("Когда напоминать")
+                    .accessibilityLabel(GrafL10n.tr("notif.settings.whenToRemind"))
                     .disabled(!presenter.draft.reminders)
                 }
-                Toggle("Показывать названия встреч", isOn: preference(\.showTitles))
-                Toggle("Сообщать о коротких записях", isOn: preference(\.showShortRecordings))
-                Toggle("Сообщать о готовности итогов", isOn: preference(\.showSummaryReady))
-                Toggle("Звук уведомлений", isOn: preference(\.sound))
-                Toggle("Тихий режим", isOn: preference(\.quiet))
-                Text("Тихий режим отключает необязательные сообщения и звук, но сохраняет вопрос о начале записи, индикатор и остановку записи.")
+                Toggle(GrafL10n.tr("notif.settings.showTitles"), isOn: preference(\.showTitles))
+                Toggle(GrafL10n.tr("notif.settings.showShortRecordings"), isOn: preference(\.showShortRecordings))
+                Toggle(GrafL10n.tr("notif.settings.showSummaryReady"), isOn: preference(\.showSummaryReady))
+                Toggle(GrafL10n.tr("notif.settings.sound"), isOn: preference(\.sound))
+                Toggle(GrafL10n.tr("notif.settings.quietMode"), isOn: preference(\.quiet))
+                Text(GrafL10n.tr("notif.settings.quietModeDetail"))
                     .font(.callout).foregroundStyle(.secondary)
             }.disabled(!presenter.canEdit)
             Section {
-                Text("Карточки показываются, пока GRAF запущен. Они не следуют настройкам фокусирования macOS автоматически.")
+                Text(GrafL10n.tr("notif.settings.focusNote"))
                     .font(.callout).foregroundStyle(.secondary)
-                Button("Проверить уведомление") { Task { await presenter.testNotification() } }
-                if !presenter.canEdit { Text("Войдите в GRAF, чтобы сохранить настройки для своего аккаунта.") }
+                Button(GrafL10n.tr("notif.settings.testButton")) { Task { await presenter.testNotification() } }
+                if !presenter.canEdit { Text(GrafL10n.tr("notif.settings.signInRequired")) }
                 if !presenter.message.isEmpty {
                     Text(presenter.message).font(.callout)
                 }
-                if presenter.saveFailed { Button("Повторить") { presenter.saveDraft() } }
+                if presenter.saveFailed { Button(GrafL10n.tr("common.retry")) { presenter.saveDraft() } }
             }
         }.formStyle(.columns).toggleStyle(.switch).font(.system(size: 13)).padding(24)
     }

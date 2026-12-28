@@ -292,15 +292,15 @@ void testOfflineLocalDocumentBinding() {
         f.host.setProtectedLocalRecordings(value, true, "https://rec.2brain.pro",
             "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 7);
         assert(f.timeReads.size() == 1 && "cached_local_scope_requires_own_document_read_without_network_binding");
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-1"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-1"));
         f.finishTime(0, f.timeMetadata());
-        assert(f.host.localRecordingActionAllowed("open", "synthetic-row-1")); // Server bound, nullable access.
+        assert(f.host.localRecordingActionAllowed("save", "synthetic-row-1")); // Server bound, nullable access.
         assert(!f.host.localRecordingActionAllowed("send", "synthetic-row-1"));
         assert(f.host.preferredUserTimeZone().empty()); // Cache is not reminder/network authority.
         for (const auto access : {"owner", "unknown", "access_revoked", "stale_device_identity"}) {
             f.host.setProtectedLocalRecordings(ProtectedUploadQueueValueTestPeer::accessInventory(access), true,
                 "https://rec.2brain.pro", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 7);
-            assert(f.host.localRecordingActionAllowed("open", "synthetic-row-1") == (std::string_view(access) == "owner"));
+            assert(f.host.localRecordingActionAllowed("save", "synthetic-row-1") == (std::string_view(access) == "owner"));
         }
         f.host.setProtectedLocalRecordings(value, true, "https://rec.2brain.pro",
             "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 7);
@@ -309,14 +309,14 @@ void testOfflineLocalDocumentBinding() {
         assert(!f.host.localPlaybackDocumentCurrent(oldDocument, "nonce-1"));
         assert(f.timeReads.size() == 2);
         f.finishTime(0, f.timeMetadata()); // Stale completion cannot authorize the new document.
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-1"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-1"));
         f.finishTime(1, f.timeMetadata("UTC", "11111111-1111-4111-8111-111111111111",
             "55555555-5555-4555-8555-555555555555")); // Offline document B versus cached A.
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-1"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-1"));
         f.newTimeDocument(); f.authTime(); f.finishTime(2, f.timeMetadata());
-        assert(f.host.localRecordingActionAllowed("open", "synthetic-row-1"));
+        assert(f.host.localRecordingActionAllowed("save", "synthetic-row-1"));
         f.authTime("other-session");
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-1"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-1"));
         f.host.close();
     }
     assert(CustodyOwnedMemory::usedBytes() == baseline);
@@ -333,18 +333,19 @@ void testProtectedPlaybackPermission() {
                 "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", epoch);
         };
         update();
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-0"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-0"));
         f.timeReader(); f.timeAccount(); update(); f.timeCookie(); f.finishTime(0, f.timeMetadata());
         const auto document = f.host.documentGeneration();
         assert(f.host.localPlaybackDocumentCurrent(document, "nonce-1"));
         assert(!f.host.localPlaybackDocumentCurrent(0, "nonce-1"));
         assert(!f.host.localPlaybackDocumentCurrent(document + 1, "nonce-1"));
         assert(!f.host.localPlaybackDocumentCurrent(document, "stale-nonce"));
-        assert(f.host.localRecordingActionAllowed("open", "synthetic-row-0") &&
+        assert(f.host.localRecordingActionAllowed("save", "synthetic-row-0") &&
             "protected_owned_local_row_must_allow_validation_request");
-        assert(f.host.localRecordingActionAllowed("open", "synthetic-row-5")); // Rejected deletion does not revoke content.
+        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-0"));
+        assert(f.host.localRecordingActionAllowed("save", "synthetic-row-5")); // Rejected deletion does not revoke content.
         for (unsigned n : {2U,3U,4U,6U,7U,8U})
-            assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-" + std::to_string(n)));
+            assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-" + std::to_string(n)));
         assert(f.host.localRecordingActionAllowed("send", "synthetic-row-0"));
         assert(f.host.localRecordingActionAllowed("send", "synthetic-row-1")); // Reconcile an existing server identity.
         assert(f.host.localRecordingActionAllowed("send", "synthetic-row-5"));
@@ -355,16 +356,16 @@ void testProtectedPlaybackPermission() {
         assert(f.host.localRecordingActionAllowed("delete", "synthetic-row-1") &&
             "local_copy_removal_must_not_be_disabled_by_server_history");
         assert(!f.host.localRecordingActionAllowed("read_file", "synthetic-row-0"));
-        assert(!f.host.localRecordingActionAllowed("open", "missing"));
-        assert(!f.host.localRecordingActionAllowed("open", ""));
-        assert(!f.host.localRecordingActionAllowed("open", std::string(301, 'x')));
+        assert(!f.host.localRecordingActionAllowed("save", "missing"));
+        assert(!f.host.localRecordingActionAllowed("save", ""));
+        assert(!f.host.localRecordingActionAllowed("save", std::string(301, 'x')));
         const auto message = f.inventoryMessage();
         const auto fields = json_detail::JsonReader<>(message).read(); assert(fields);
         const auto rows = json_detail::JsonReader<>(fields->at("rows")).readArray(); assert(rows);
         for (const auto row : *rows) {
             const auto rowFields = json_detail::JsonReader<>(row).read(); assert(rowFields);
             const bool allowed = rowFields->at("id") == "\"synthetic-row-0\"" || rowFields->at("id") == "\"synthetic-row-1\"" || rowFields->at("id") == "\"synthetic-row-5\"";
-            assert(rowFields->at("canOpen") == (allowed ? "true" : "false"));
+            assert(rowFields->at("canSave") == (allowed ? "true" : "false"));
             const bool sendAllowed = allowed || rowFields->at("id") == "\"synthetic-row-1\"";
             assert(rowFields->at("canSend") == (sendAllowed ? "true" : "false"));
             assert(rowFields->at("canDelete") == (rowFields->at("id") == "\"synthetic-row-3\"" ? "false" : "true"));
@@ -372,27 +373,27 @@ void testProtectedPlaybackPermission() {
         f.host.setProtectedLocalRecordings(value, true, "https://rec.2brain.pro",
             "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 1,
             {}, value->items().front().sessionId);
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-0") &&
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-0") &&
             !f.host.localRecordingActionAllowed("send", "synthetic-row-0") &&
             !f.host.localRecordingActionAllowed("delete", "synthetic-row-0"));
         assert(f.inventoryMessage().find("synthetic-row-0") == CustodyString::npos);
         update();
-        assert(f.host.localRecordingActionAllowed("open", "synthetic-row-0"));
+        assert(f.host.localRecordingActionAllowed("save", "synthetic-row-0"));
         update(false);
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-0"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-0"));
         assert(!f.host.localRecordingActionAllowed("send", "synthetic-row-0"));
         assert(!f.host.localRecordingActionAllowed("delete", "synthetic-row-0"));
         assert(f.host.localPlaybackDocumentCurrent(document, "nonce-1")); // Pause/Close need no full-queue grant.
         update(true, 2);
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-0")); // Epoch mismatch.
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-0")); // Epoch mismatch.
         assert(!f.host.localRecordingActionAllowed("send", "synthetic-row-0"));
         assert(!f.host.localRecordingActionAllowed("delete", "synthetic-row-0"));
         update();
         f.newTimeDocument();
         assert(!f.host.localPlaybackDocumentCurrent(document, "nonce-1"));
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-0"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-0"));
         f.host.close();
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-0"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-0"));
     }
     for (unsigned edge = 0; edge != 4; ++edge) {
         WebView2CalendarJoinFixture f;
@@ -407,27 +408,23 @@ void testProtectedPlaybackPermission() {
         if (edge == 2) f.timeAccount("synthetic-session", 2, "11111111-1111-4111-8111-111111111111", "55555555-5555-4555-8555-555555555555");
         if (edge == 3) f.timeCookie("replacement-session");
         assert(!f.host.localPlaybackDocumentCurrent(document, "nonce-1"));
-        assert(!f.host.localRecordingActionAllowed("open", "synthetic-row-0"));
+        assert(!f.host.localRecordingActionAllowed("save", "synthetic-row-0"));
     }
-    // queued/sending/resolving/accepted/rejected/verified, then wrong ID,
-    // wrong target type, foreign actor, foreign workspace. Expected grants
-    // are explicit: agreement with deletionBlocks alone is not an oracle.
-    constexpr bool allowedCases[]{false, false, false, false, true, false, true, true, true, true};
     for (unsigned edge = 1; edge <= 10; ++edge) {
         WebView2CalendarJoinFixture f;
         const auto value = ProtectedUploadQueueValueTestPeer::playbackInventory(edge);
-        const bool allowed = allowedCases[edge - 1];
+        const bool allowed = (std::array<bool, 10>{false, false, false, false, true, false, true, true, true, true})[edge - 1];
         assert(value->deletionBlocks(value->items().front()) == !allowed);
         f.timeReader(); f.timeAccount(); f.timeCookie(); f.finishTime(0, f.timeMetadata());
         f.host.setProtectedLocalRecordings(value, true, "https://rec.2brain.pro",
             "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 1);
-        assert(f.host.localRecordingActionAllowed("open", "synthetic-row-0") == allowed);
+        assert(f.host.localRecordingActionAllowed("save", "synthetic-row-0") == allowed);
         const auto message = f.inventoryMessage();
         const auto fields = json_detail::JsonReader<>(message).read(); assert(fields);
         const auto rows = json_detail::JsonReader<>(fields->at("rows")).readArray(); assert(rows && !rows->empty());
         const auto first = json_detail::JsonReader<>(rows->front()).read(); assert(first);
         assert(first->at("id") == "\"synthetic-row-0\"");
-        assert(first->at("canOpen") == (allowed ? "true" : "false"));
+        assert(first->at("canSave") == (allowed ? "true" : "false"));
     }
     assert(CustodyOwnedMemory::usedBytes() == before);
 }
@@ -486,7 +483,7 @@ void testVisibleRecordingsAreAccountBoundPriorityOnly() {
             R"({"action":"visibleRecordings","version":"1","ids":[]})",
             R"({"action":"visibleRecordings","version":1,"ids":[7]})",
             R"({"action":"visibleRecordings","version":1,"ids":"synthetic-row-0"})",
-            R"({"action":"open","version":1,"ids":["synthetic-row-0"]})"
+            R"({"action":"save","version":1,"ids":["synthetic-row-0"]})"
         }) { send(body); assert(hints.size() == 1 && hints.back().ids.front() == "synthetic-row-0"); }
         send("{\"action\":\"visibleRecordings\",\"version\":1,\"ids\":[\"" + std::string(301, 'x') + "\"]}");
         assert(hints.size() == 1);
@@ -609,7 +606,7 @@ void testProtectedInventoryPresentation() {
             for (const auto row : *rows) {
                 const auto rowFields = json_detail::JsonReader<>(row).read(); assert(rowFields);
                 const auto status = static_cast<UploadQueueStatus>(index++ % 7);
-                assert(rowFields->at("canOpen") == (status == UploadQueueStatus::quarantined ? "false" : "true"));
+                assert(rowFields->at("canSave") == (status == UploadQueueStatus::quarantined ? "false" : "true"));
                 const bool send = status == UploadQueueStatus::pending || status == UploadQueueStatus::retry ||
                     status == UploadQueueStatus::needsAuth || status == UploadQueueStatus::blocked;
                 assert(rowFields->at("canSend") == (send ? "true" : "false"));
@@ -618,7 +615,7 @@ void testProtectedInventoryPresentation() {
                     assert(rowFields->count(unknown) == 0);
             }
         }
-        assert(f.host.localRecordingActionAllowed("open", "synthetic-row-0"));
+        assert(f.host.localRecordingActionAllowed("save", "synthetic-row-0"));
         assert(f.host.localRecordingActionAllowed("send", "synthetic-row-0"));
         assert(f.host.localRecordingActionAllowed("delete", "synthetic-row-0"));
         update(false);
@@ -673,12 +670,37 @@ void testProtectedDegradedPlaybackPermission() {
         if (edge == 12) f.timeAccount({}, 2);
         if (edge == 13) f.document("new-degraded-document");
         const bool allowed = edge == 0;
-        assert(f.host.localRecordingActionAllowed("open", id) == allowed);
+        assert(f.host.localRecordingActionAllowed("save", id) == allowed);
         assert(!f.host.localRecordingActionAllowed("send", id));
         const auto message = f.inventoryMessage();
-        assert((message.find("\"canOpen\":true") != CustodyString::npos) == allowed);
+        assert((message.find("\"canSave\":true") != CustodyString::npos) == allowed);
         assert(message.find("\"canSend\":true") == CustodyString::npos &&
             message.find("\"uploadComplete\":true") == CustodyString::npos);
+    }
+    // Playable sealedDegraded owned recording with WAV + AAC + fileStem allows BOTH save and manual send on list,
+    // and rejects "save" on meetingDetail.
+    {
+        WebView2CalendarJoinFixture f;
+        const auto value = ProtectedUploadQueueValueTestPeer::degradedInventory(0);
+        auto timings = std::allocate_shared<ProtectedLocalRecordingTimings>(CustodyAllocator<ProtectedLocalRecordingTimings>{});
+        timings->snapshot = value;
+        timings->rows.resize(1);
+        ProtectedLocalRecordingTiming t{1000, 1'700'000'000'000ULL, 1'700'000'005'000ULL, 180, true, false, false, true};
+        constexpr std::string_view stem = "2023-11-15_01-13_Запись_abcdef";
+        std::copy(stem.begin(), stem.end(), t.fileStem.data());
+        t.fileStemLength = static_cast<std::uint8_t>(stem.size());
+        timings->rows[0] = t;
+        f.timeReader(); f.timeAccount(); f.timeCookie(); f.finishTime(0, f.timeMetadata());
+        f.host.setProtectedLocalRecordings(value, true, "https://rec.2brain.pro",
+            "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 1, timings);
+        assert(f.host.localRecordingActionAllowed("save", id));
+        assert(f.host.localRecordingActionAllowed("send", id));
+        const auto message = f.inventoryMessage();
+        assert(message.find("\"canSave\":true") != CustodyString::npos);
+        assert(message.find("\"canSend\":true") != CustodyString::npos);
+        assert(message.find("\"fileStem\":\"2023-11-15_01-13_Запись_abcdef\"") != CustodyString::npos);
+        f.document("https://rec.2brain.pro/desktop/meetings/11111111-1111-4111-8111-111111111111");
+        assert(!f.host.localRecordingActionAllowed("save", id));
     }
     assert(CustodyOwnedMemory::usedBytes() == before);
 }
@@ -701,10 +723,10 @@ void testProtectedUnassignedSendPermission() {
         if (edge == 13) f.document("new-unassigned-document");
         const bool allowed = edge == 0;
         assert(f.host.localRecordingActionAllowed("send", id) == allowed);
-        assert(!f.host.localRecordingActionAllowed("open", id) && !f.host.localRecordingActionAllowed("delete", id));
+        assert(!f.host.localRecordingActionAllowed("save", id) && !f.host.localRecordingActionAllowed("delete", id));
         const auto message = f.inventoryMessage();
         assert((message.find("\"canSend\":true") != CustodyString::npos) == allowed);
-        assert(message.find("\"canOpen\":true") == CustodyString::npos && message.find("\"canDelete\":true") == CustodyString::npos);
+        assert(message.find("\"canSave\":true") == CustodyString::npos && message.find("\"canDelete\":true") == CustodyString::npos);
         if (allowed) assert(message.find("Не назначена") != CustodyString::npos);
         assert(value->items()[0].ownerWorkspaceId.empty()); // Presentation cannot bind an owner.
     }
@@ -745,7 +767,7 @@ void testProtectedInventoryTimings() {
             for (const auto field : {"startedAt", "generatedTitlePrefix", "durationSeconds", "sessionDurationSeconds"})
                 assert(second->count(field) == 0); // Unknown is not a measured subsecond duration.
             for (const auto* row : {&*first, &*second}) {
-                assert(row->at("canOpen") == "true"); // Permission is independent of timing availability.
+                assert(row->at("canSave") == "true"); // Permission is independent of timing availability.
                 assert(row->at("canSend") == (row == &*first ? "true" : "false")); // Second row is already uploading.
                 assert(row->at("canDelete") == (row == &*first ? "true" : "false"));
                 assert(row->at("showsPartialDuration") == "false");

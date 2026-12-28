@@ -5,7 +5,7 @@
   <p class="sr-only" id="playback-live-status" data-playback-live-status role="status" aria-live="polite" aria-atomic="true">{{ playback_live_label }}</p>
   <div class="meeting-detail-header" data-meeting-detail-header>
     <div class="meeting-detail-actions">
-      <a class="meeting-detail-back" href="{{ base_path }}" aria-label="К списку встреч" title="К списку встреч"><span aria-hidden="true">{{ icons.icon("chevron-left") }}</span></a>
+      <a class="meeting-detail-back" href="{{ base_path }}" aria-label="{{ _('К списку встреч', 'Back to meetings') }}" title="{{ _('К списку встреч', 'Back to meetings') }}"><span aria-hidden="true">{{ icons.icon("chevron-left") }}</span></a>
       <div class="action-row">
         {{ top_actions }}
         {% if more_actions_available %}
@@ -20,102 +20,118 @@
           <input type="hidden" name="csrf_token" value="{{ title_csrf_token }}">
           <input type="hidden" name="expected_version" value="{{ title_version }}">
           <h1>
-            <button type="button" class="meeting-title-display" data-meeting-title-open aria-label="Переименовать встречу: {{ meeting_title }}" hidden>{{ meeting_title }}</button>
-            <input type="text" class="meeting-title-input" name="title" value="{{ title_edit.get('draft', meeting_title) }}" aria-label="Название встречи" aria-describedby="meeting-title-error" autocomplete="off" data-meeting-title-input{% if title_edit.get('error') %} aria-invalid="true"{% endif %}>
+            <button type="button" class="meeting-title-display" data-meeting-title-open aria-label="{{ _('Переименовать встречу: {title}', 'Rename meeting: {title}', title=meeting_title) }}" hidden>{{ meeting_title }}</button>
+            <input type="text" class="meeting-title-input" name="title" value="{{ title_edit.get('draft', meeting_title) }}" aria-label="{{ _('Название встречи', 'Meeting title') }}" aria-describedby="meeting-title-error" autocomplete="off" data-meeting-title-input{% if title_edit.get('error') %} aria-invalid="true"{% endif %}>
           </h1>
           <p id="meeting-title-error" class="meeting-title-error" role="alert"{% if not title_edit.get('error') %} hidden{% endif %}>{{ title_edit.get('error', '') }}</p>
           <span class="sr-only" data-meeting-title-status role="status" aria-live="polite"></span>
-          <noscript><span class="muted">Введите название и нажмите Enter.</span></noscript>
+          <noscript><span class="muted">{{ _("Введите название и нажмите Enter.", "Enter a title and press Enter.") }}</span></noscript>
         </form>
         {% else %}
         <h1>{{ meeting_title }}</h1>
         {% endif %}
         {% if protocol %}
-        <p class="meeting-about"><span class="meeting-meta-label">{{ 'О чем встреча' if protocol_about else 'Тип встречи' }}:</span> {{ protocol.meeting_type }}</p>
+        <p class="meeting-about"><span class="meeting-meta-label">{{ _("О чем встреча", "About this meeting") if protocol_about else _("Тип встречи", "Meeting type") }}:</span> {{ protocol.meeting_type }}</p>
         {% endif %}
         <div class="row-meta">
           <span class="row-meta__date">{{ icons.icon("calendar-days") }}<span>{{ meeting_date }}</span></span><span aria-hidden="true">·</span><span>{{ meeting_duration }}</span><span class="detail-status-pill" data-meeting-status-label>{{ status_label }}</span>
         </div>
         {% if protocol %}
-        <p class="meeting-participants"><span class="meeting-meta-label">Участники:</span> {{ protocol.participants | join(', ') or 'Не определено' }}</p>
+        <p class="meeting-participants"><span class="meeting-meta-label">{{ _("Участники", "Participants") }}:</span> {{ protocol.participants | join(', ') or _("Не определено", "Not identified") }}</p>
         {% endif %}
       </div>
     </div>
-    {% for shared_alt in shared_parallel_meetings or [] %}
-    <aside class="cabinet-banner cabinet-banner--subtle" data-parallel-shared-banner>
-      <span>Доступна также запись от <strong>{{ shared_alt.sender_name }}</strong> ({{ shared_alt.duration_label }}, {{ shared_alt.scope_label }})</span>
-      <div class="action-row">
-        <a class="button quiet" href="{{ shared_alt.href }}">Открыть →</a>
+    <div class="meeting-detail-banners">
+      {% for shared_alt in shared_parallel_meetings or [] %}
+      <aside class="cabinet-banner cabinet-banner--subtle" data-parallel-shared-banner>
+        <span>{% if current_lang() == 'en' %}A recording from <strong>{{ shared_alt.sender_name }}</strong> is also available ({{ shared_alt.duration_label }}, {{ shared_alt.scope_label }}){% else %}Доступна также запись от <strong>{{ shared_alt.sender_name }}</strong> ({{ shared_alt.duration_label }}, {{ shared_alt.scope_label }}){% endif %}</span>
+        <div class="action-row">
+          <a class="button quiet" href="{{ shared_alt.href }}">{{ _("Открыть", "Open") }} →</a>
+        </div>
+      </aside>
+      {% endfor %}
+      {% if is_meeting_owner %}
+      <aside class="cabinet-banner cabinet-banner--subtle" data-first-result-hint data-first-result-hint-dismissed="{{ 'true' if first_result_hint_dismissed|default(false) else 'false' }}" hidden>
+        <span>{{ _("Первые итоги готовы! Попробуйте другой формат, переименуйте спикеров или отправьте итоги участникам по почте.", "Your first AI Notes are ready! Try another template, rename speakers, or email the notes to participants.") }}</span>
+        <div class="action-row">
+          <button type="button" class="button quiet" data-first-result-hint-dismiss>{{ _("Понятно", "Got it") }}</button>
+        </div>
+      </aside>
+      <div class="cabinet-banner" data-summary-send-all-banner hidden>
+        <span data-summary-send-all-label></span>
+        <div class="action-row">
+          <button type="button" class="button primary" data-summary-send-all-btn>{{ _("Отправить всем", "Send to all") }}</button>
+          <button type="button" class="button quiet" data-summary-send-all-suppress hidden>{{ _("Не отправлять", "Don't send") }}</button>
+          <button type="button" class="button quiet" data-summary-send-all-toggle hidden>{{ _("Выбрать…", "Choose…") }}</button>
+          <button type="button" class="icon-button" aria-label="{{ _('Скрыть', 'Hide') }}" data-summary-send-all-dismiss>{{ icons.icon("x") }}</button>
+        </div>
+        <div data-summary-send-all-roster hidden></div>
       </div>
-    </aside>
-    {% endfor %}
-    {% if is_meeting_owner %}
-    <div class="cabinet-banner" data-summary-send-all-banner hidden>
-      <span data-summary-send-all-label></span>
-      <div class="action-row">
-        <button type="button" class="button primary" data-summary-send-all-btn>Отправить итоги всем</button>
-        <button type="button" class="button quiet" data-summary-send-all-suppress hidden>Не отправлять</button>
-        <button type="button" class="button quiet" data-summary-send-all-toggle hidden>Выбрать участников</button>
-        <button type="button" class="icon-button" aria-label="Скрыть" data-summary-send-all-dismiss>{{ icons.icon("x") }}</button>
-      </div>
-      <div data-summary-send-all-roster hidden></div>
+      {% endif %}
     </div>
-    {% endif %}
-    <button type="button" class="button quiet" data-summary-share-ask hidden>Отправить итоги</button>
     <div id="meeting-share-host" data-share-dialog-host></div>
     <div class="meeting-detail-navigation" data-meeting-detail-navigation>
-    <div class="tabs meeting-detail-tabs" role="tablist" aria-label="Содержимое встречи">
-      <button type="button" class="tab{% if outcomes_selected %} active{% endif %}" role="tab" id="detail-tab-outcomes" aria-selected="{{ 'true' if outcomes_selected else 'false' }}" aria-controls="detail-panel-outcomes" data-detail-tab="outcomes" tabindex="{{ '0' if outcomes_selected else '-1' }}">Итоги</button>
-      <button type="button" class="tab{% if not outcomes_selected %} active{% endif %}" role="tab" id="detail-tab-recording" aria-selected="{{ 'false' if outcomes_selected else 'true' }}" aria-controls="detail-panel-recording" data-detail-tab="recording" tabindex="{{ '-1' if outcomes_selected else '0' }}">Расшифровка</button>
+    <div class="tabs meeting-detail-tabs" role="tablist" aria-label="{{ _('Содержимое встречи', 'Meeting content') }}">
+      <button type="button" class="tab{% if outcomes_selected %} active{% endif %}" role="tab" id="detail-tab-outcomes" aria-selected="{{ 'true' if outcomes_selected else 'false' }}" aria-controls="detail-panel-outcomes" data-detail-tab="outcomes" tabindex="{{ '0' if outcomes_selected else '-1' }}">{{ _("Итоги", "AI Notes") }}</button>
+      <button type="button" class="tab{% if not outcomes_selected %} active{% endif %}" role="tab" id="detail-tab-recording" aria-selected="{{ 'false' if outcomes_selected else 'true' }}" aria-controls="detail-panel-recording" data-detail-tab="recording" tabindex="{{ '-1' if outcomes_selected else '0' }}">{{ _("Расшифровка", "Transcript") }}</button>
     </div>
     {% if summary_controls_available %}
       <div class="summary-format-toolbar" data-summary-format-controls{% if not outcomes_selected %} hidden{% endif %} data-meeting-id="{{ meeting_id }}" data-summary-result-state="{{ summary_lifecycle.result_state }}" data-summary-generation-state="{{ summary_lifecycle.generation_state }}" data-summary-source-state="{{ summary_lifecycle.source_state }}" data-summary-availability-state="{{ summary_lifecycle.availability_state }}" data-summary-reason-code="{{ summary_lifecycle.reason_code }}" data-current-outcome-set-id="{{ current_outcome_set_id }}" data-current-summary-format-key="{{ current_summary_format_key }}" data-current-summary-format-template-id="{{ current_summary_format_template_id }}" data-current-summary-format-version="{{ current_summary_format_version }}" data-current-template-id="{{ current_summary_format_id }}" data-current-template-key="{{ current_summary_format_key }}" data-current-template-version="{{ current_summary_format_version }}" data-current-template-name="{{ current_summary_format }}">
         <div class="summary-format-picker">
           <button type="button" class="summary-format-button" data-summary-format-button aria-haspopup="listbox" aria-controls="summary-format-listbox" aria-expanded="false" aria-describedby="summary-format-help">
             <span class="summary-format-button__spark" aria-hidden="true">{{ icons.icon("sparkles") }}</span>
-            <span><span class="sr-only">Формат: </span><strong data-summary-format-label>{{ current_summary_format }}</strong></span>
+            <span><span class="sr-only">{{ _("Формат: ", "Format: ") }}</span><strong data-summary-format-label>{{ current_summary_format }}</strong></span>
             <span class="summary-format-button__chevron" aria-hidden="true">{{ icons.icon("chevron-down") }}</span>
           </button>
           <span class="summary-format-pending" data-summary-pending-format-label hidden aria-hidden="true"></span>
           <div class="summary-format-popover" data-summary-format-popover popover="manual" hidden>
-            <button type="button" class="summary-format-back" data-summary-format-back hidden><span aria-hidden="true">←</span> Назад</button>
-            <div id="summary-format-listbox" class="summary-format-listbox" data-summary-format-listbox data-recommended-limit="4" role="listbox" aria-label="Формат итогов">
+            <button type="button" class="summary-format-back" data-summary-format-back hidden><span aria-hidden="true">←</span> {{ _("Назад", "Back") }}</button>
+            <div id="summary-format-listbox" class="summary-format-listbox" data-summary-format-listbox data-recommended-limit="4" role="listbox" aria-label="{{ _('Формат итогов', 'AI Notes format') }}">
               {% set format_icon_names = ['transcript', 'list-checks', 'bookmark', 'activity', 'comment', 'users-round', 'audio', 'info'] %}
               {% for format in summary_formats %}
               <button type="button" role="option" tabindex="-1" aria-selected="{{ 'true' if format.key == current_summary_format_key else 'false' }}" aria-describedby="summary-format-description" data-summary-format-option data-template-key="{{ format.key }}" data-template-version="{{ format.version }}" data-template-name="{{ format.name }}" data-template-purpose="{{ format.purpose }}"{% if loop.index > 4 %} data-summary-format-extra hidden{% endif %}><span class="summary-format-icon" aria-hidden="true">{{ icons.icon(format_icon_names[loop.index0] if loop.index0 < format_icon_names|length else 'file') }}</span><span class="summary-format-name">{{ format.name }}</span><span class="summary-format-check" aria-hidden="true">✓</span></button>
               {% endfor %}
-              <div class="summary-personal-formats" data-summary-personal-options role="group" aria-label="Личные форматы" hidden></div>
+              <div class="summary-personal-formats" data-summary-personal-options role="group" aria-label="{{ _('Личные форматы', 'Personal formats') }}" hidden></div>
             </div>
-            <button type="button" class="summary-format-all" data-summary-format-all>Все форматы… <span aria-hidden="true">›</span></button>
-            <a class="summary-format-settings-link" href="{{ summary_settings_href }}" data-summary-format-settings hidden>Управлять личными форматами <span aria-hidden="true">↗</span></a>
-            <p class="summary-format-description" id="summary-format-description" data-summary-format-description>Выберите формат итогов</p>
+            <button type="button" class="summary-format-all" data-summary-format-all>{{ _("Все форматы…", "All formats…") }} <span aria-hidden="true">›</span></button>
+            <a class="summary-format-settings-link" href="{{ summary_settings_href }}" data-summary-format-settings hidden>{{ _("Управлять личными форматами", "Manage personal formats") }} <span aria-hidden="true">↗</span></a>
+            <p class="summary-format-description" id="summary-format-description" data-summary-format-description>{{ _("Выберите формат итогов", "Choose an AI Notes format") }}</p>
             <p class="summary-format-load-status" data-summary-format-load-status role="status" hidden></p>
           </div>
         </div>
+        <select class="summary-language-select" data-summary-output-language aria-label="{{ _('Язык AI-итогов', 'AI Notes language') }}">
+          {% set selected_summary_language = default_summary_output_language or 'auto' %}
+          {% for option in summary_language_options(locale=current_locale()) %}
+          <option value="{{ option.value }}"{% if option.value == selected_summary_language %} selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
         <details class="summary-format-info">
-          <summary aria-label="Создание и обновление итогов" title="Создание и обновление итогов">?</summary>
+          <summary aria-label="{{ _('Создание и обновление итогов', 'Creating and regenerating AI Notes') }}" title="{{ _('Создание и обновление итогов', 'Creating and regenerating AI Notes') }}">?</summary>
           <div class="summary-format-info-content">
-            <p class="summary-format-help" id="summary-format-help">{% if current_outcome_set_id %}Выбор другого формата создаст новую версию. Текущие итоги останутся доступны до полной проверки новой версии, после чего она заменит их автоматически.{% elif summary_lifecycle.generation_state in ['preparing', 'updating', 'blocked'] %}Готовим итоги. Они появятся здесь автоматически. Расшифровку и запись уже можно открыть.{% else %}Расшифровка готова. Выберите формат, чтобы подготовить итоги.{% endif %}</p>
+            <p class="summary-format-help" id="summary-format-help">{% if current_outcome_set_id %}{{ _("Выбор другого формата создаст новую версию. Текущие итоги останутся доступны до полной проверки новой версии, после чего она заменит их автоматически.", "Choosing another format generates a new version. Your current AI Notes stay visible until the new version is verified and replaces them automatically.") }}{% elif summary_lifecycle.generation_state in ['preparing', 'updating', 'blocked'] %}{{ _("Готовим итоги. Они появятся здесь автоматически. Расшифровку и запись уже можно открыть.", "Generating AI Notes. They will appear here automatically. You can already view the transcript and recording.") }}{% else %}{{ _("Расшифровка готова. Выберите формат, чтобы подготовить итоги.", "The transcript is ready. Choose a format to generate AI Notes.") }}{% endif %}</p>
           </div>
         </details>
-        {% if current_outcome_set_id %}<button type="button" class="button quiet summary-refresh-button" data-summary-refresh-button data-summary-refresh-mode="update" aria-describedby="summary-format-help">{{ icons.icon("refresh") }}<span>Обновить итоги</span></button>{% endif %}
-        {% if not current_outcome_set_id %}<button type="button" class="button primary summary-refresh-button summary-refresh-button--generate" data-summary-refresh-button data-summary-refresh-mode="generate" aria-describedby="summary-format-help">{{ icons.icon("sparkles") }}<span>Создать итоги</span></button>{% endif %}
+        {% if current_outcome_set_id %}<button type="button" class="button quiet summary-refresh-button summary-refresh-button--icon" data-summary-refresh-button data-summary-refresh-mode="update" aria-label="{{ _('Обновить итоги', 'Regenerate AI Notes') }}" title="{{ _('Обновить итоги', 'Regenerate AI Notes') }}" aria-describedby="summary-format-help">{{ icons.icon("refresh") }}</button>{% endif %}
+        {% if not current_outcome_set_id %}<button type="button" class="button primary summary-refresh-button summary-refresh-button--generate" data-summary-refresh-button data-summary-refresh-mode="generate" aria-describedby="summary-format-help">{{ icons.icon("sparkles") }}<span>{{ _("Создать итоги", "Generate AI Notes") }}</span></button>{% endif %}
       </div>
     {% endif %}
     <div class="meeting-detail-utility">
       {% if transcript_language_code %}
-      <span class="meeting-detail-lang" title="Язык встречи: {{ transcript_language_code }}">{{ icons.icon("globe") }}<span>{{ transcript_language_code }}</span></span>
+      <span class="meeting-detail-lang" title="{{ _('Язык встречи: {code}', 'Meeting language: {code}', code=transcript_language_code) }}">{{ icons.icon("globe") }}<span>{{ transcript_language_code }}</span></span>
       {% endif %}
       {% if content_export_available %}
-      <button type="button" class="meeting-detail-copy" data-detail-copy aria-describedby="detail-copy-status" hidden disabled><span class="meeting-detail-copy__icon" data-detail-copy-icon>{{ icons.icon("copy") }}</span><span class="meeting-detail-copy__icon meeting-detail-copy__icon--check" data-detail-copy-check hidden>{{ icons.icon("check") }}</span><span data-detail-copy-label>Копировать</span></button>
+      <button type="button" class="meeting-detail-copy" data-detail-copy aria-describedby="detail-copy-status" hidden disabled><span class="meeting-detail-copy__icon" data-detail-copy-icon>{{ icons.icon("copy") }}</span><span class="meeting-detail-copy__icon meeting-detail-copy__icon--check" data-detail-copy-check hidden>{{ icons.icon("check") }}</span><span data-detail-copy-label>{{ _("Копировать", "Copy") }}</span></button>
       <p id="detail-copy-status" class="sr-only meeting-detail-copy-status" data-detail-copy-status role="status" aria-live="polite"></p>
+      {% endif %}
+      {% if is_meeting_owner and summary_rendered_state in ['ready', 'available'] %}
+      <button type="button" class="meeting-detail-send" data-summary-send-open aria-haspopup="dialog" aria-controls="meeting-send-dialog" aria-expanded="false" title="{{ _('Отправить итоги по почте', 'Send AI Notes by email') }}">{{ icons.icon("send") }}<span>{{ _("Отправить", "Send") }}</span></button>
       {% endif %}
     </div>
     </div>
     <noscript>
-      <nav class="meeting-detail-fallback" aria-label="Содержимое встречи"><a href="#detail-panel-outcomes">Итоги</a> · <a href="#detail-panel-recording">Расшифровка</a></nav>
+      <nav class="meeting-detail-fallback" aria-label="{{ _('Содержимое встречи', 'Meeting content') }}"><a href="#detail-panel-outcomes">{{ _("Итоги", "AI Notes") }}</a> · <a href="#detail-panel-recording">{{ _("Расшифровка", "Transcript") }}</a></nav>
       {% for download in no_script_downloads %}<p><a href="{{ download.href }}">{{ download.label }}</a></p>{% endfor %}
-      {% if summary_controls_available %}<p class="muted">Для выбора формата и обновления итогов включите JavaScript. <a href="{{ summary_settings_href }}">Личные форматы</a></p>{% endif %}
+      {% if summary_controls_available %}<p class="muted">{{ _("Для выбора формата и обновления итогов включите JavaScript.", "Enable JavaScript to choose formats and regenerate AI Notes.") }} <a href="{{ summary_settings_href }}">{{ _("Личные форматы", "Personal formats") }}</a></p>{% endif %}
     </noscript>
   </div>
   <section class="detail-main">
@@ -124,27 +140,37 @@
     <section class="processing-recovery" data-processing-recovery data-processing-replacement="{{ 'true' if replacement_attempt else 'false' }}" data-state="{% if processing_state in ['failed', 'blocked', 'unavailable'] %}terminal{% elif processing_state == 'ready' %}ready{% else %}active{% endif %}"{% if processing_state == 'ready' %} hidden{% endif %} aria-labelledby="processing-recovery-title" aria-busy="{{ 'true' if processing_state not in ['ready', 'failed', 'blocked', 'unavailable'] else 'false' }}">
       <div class="processing-recovery-header">
         <div>
-          <p class="processing-recovery-kicker">Обработка записи</p>
-          <h2 id="processing-recovery-title" data-processing-recovery-title tabindex="-1">{% if replacement_active %}Готовим новую версию{% elif replacement_failed %}Не удалось подготовить новую версию{% elif processing_state == 'failed' %}Обработка остановилась{% elif processing_state == 'blocked' %}Обработка требует проверки{% elif processing_state == 'ready' %}Обработка завершена{% else %}Обработка записи{% endif %}</h2>
-          <p class="processing-recovery-copy" id="processing-recovery-copy" data-processing-recovery-copy>{% if replacement_failed %}Текущая версия не изменилась.{% elif processing_reason_label %}{{ processing_reason_label }}{% elif transcript_degraded_reason == 'diarization_pending' %}Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится.{% elif processing_state in ['processing', 'submitted'] %}GRAF проверяет запись. Спикеры и итоги могут появиться по отдельности.{% elif processing_state == 'failed' %}Проверьте статус обработки или начните новую попытку.{% elif processing_state == 'blocked' %}Проверьте настройки и повторите обработку позже.{% else %}Проверяем статус обработки…{% endif %}</p>
+          <p class="processing-recovery-kicker">{{ _("Обработка записи", "Recording processing") }}</p>
+          <h2 id="processing-recovery-title" data-processing-recovery-title tabindex="-1">{% if replacement_active %}{{ _("Готовим новую версию", "Preparing new version") }}{% elif replacement_failed %}{{ _("Не удалось подготовить новую версию", "Could not prepare a new version") }}{% elif processing_state == 'failed' %}{{ _("Обработка остановилась", "Processing stopped") }}{% elif processing_state == 'blocked' %}{{ _("Обработка требует проверки", "Processing needs attention") }}{% elif processing_state == 'ready' %}{{ _("Обработка завершена", "Processing complete") }}{% else %}{{ _("Обработка записи", "Processing recording") }}{% endif %}</h2>
+          <p class="processing-recovery-copy" id="processing-recovery-copy" data-processing-recovery-copy>{% if replacement_failed %}{{ _("Текущая версия не изменилась.", "The current version was kept unchanged.") }}{% elif processing_reason_label %}{{ processing_reason_label }}{% elif transcript_degraded_reason == 'diarization_pending' %}{{ _("Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится.", "We're still identifying speakers. The transcript will appear once that completes.") }}{% elif processing_state in ['processing', 'submitted'] %}{{ _("GRAF проверяет запись. Спикеры и итоги могут появиться по отдельности.", "GRAF is processing the recording. Speakers and AI Notes may appear separately.") }}{% elif processing_state == 'failed' %}{{ _("Проверьте статус обработки или начните новую попытку.", "Check processing status or start a new attempt.") }}{% elif processing_state == 'blocked' %}{{ _("Проверьте настройки и повторите обработку позже.", "Check your settings and try processing again later.") }}{% else %}{{ _("Проверяем статус обработки…", "Checking processing status…") }}{% endif %}</p>
         </div>
         <p class="processing-recovery-countdown" data-processing-countdown aria-live="off" hidden></p>
       </div>
+      <ol class="processing-stepper" data-processing-stepper aria-label="{{ _('Ход обработки', 'Processing progress') }}">
+        <li data-processing-step="upload" class="is-ready"><span class="processing-stepper__dot" aria-hidden="true"></span><span>{{ _("Загружено", "Uploaded") }}</span></li>
+        <li data-processing-step="transcript" class="{% if transcript_available %}is-ready{% elif processing_state in ['failed', 'blocked', 'unavailable'] %}is-unavailable{% else %}is-active{% endif %}"><span class="processing-stepper__dot" aria-hidden="true"></span><span>{{ _("Расшифровка", "Transcript") }}</span></li>
+        <li data-processing-step="summary" class="{% if processing_state == 'ready' %}is-ready{% elif transcript_available %}is-active{% else %}is-pending{% endif %}"><span class="processing-stepper__dot" aria-hidden="true"></span><span>{{ _("Итоги", "AI Notes") }}</span></li>
+      </ol>
+      <div class="processing-skeleton" data-processing-skeleton aria-hidden="true"{% if processing_state in ['ready', 'failed', 'blocked', 'unavailable'] or transcript_available %} hidden{% endif %}>
+        <span style="width: 100%"></span>
+        <span style="width: 86%"></span>
+        <span style="width: 60%"></span>
+      </div>
       <details class="processing-stage-details">
-        <summary>Этапы обработки</summary>
-        <ol class="processing-stage-list" aria-label="Этапы обработки записи" data-processing-stage-list>
-          <li data-processing-stage-item="source"><span>Запись</span><span data-processing-stage-status>Проверяем…</span></li>
-          <li data-processing-stage-item="transcript"><span>Расшифровка</span><span data-processing-stage-status>Проверяем…</span></li>
-          <li data-processing-stage-item="diarization"><span>Спикеры</span><span data-processing-stage-status>Проверяем…</span></li>
-          <li data-processing-stage-item="summary"><span>Итоги</span><span data-processing-stage-status>Проверяем…</span></li>
+        <summary>{{ _("Этапы обработки", "Processing stages") }}</summary>
+        <ol class="processing-stage-list" aria-label="{{ _('Этапы обработки записи', 'Recording processing stages') }}" data-processing-stage-list>
+          <li data-processing-stage-item="source"><span>{{ _("Запись", "Recording") }}</span><span data-processing-stage-status>{{ _("Проверяем…", "Checking…") }}</span></li>
+          <li data-processing-stage-item="transcript"><span>{{ _("Расшифровка", "Transcript") }}</span><span data-processing-stage-status>{{ _("Проверяем…", "Checking…") }}</span></li>
+          <li data-processing-stage-item="diarization"><span>{{ _("Спикеры", "Speakers") }}</span><span data-processing-stage-status>{{ _("Проверяем…", "Checking…") }}</span></li>
+          <li data-processing-stage-item="summary"><span>{{ _("Итоги", "AI Notes") }}</span><span data-processing-stage-status>{{ _("Проверяем…", "Checking…") }}</span></li>
         </ol>
       </details>
       <div class="processing-recovery-actions">
-        <button type="button" class="button primary" data-processing-check aria-describedby="processing-recovery-copy" aria-busy="true" disabled>Проверить обработку</button>
-        <button type="button" class="button primary" data-processing-new-attempt aria-describedby="processing-recovery-copy" aria-busy="false" hidden>Начать обработку заново</button>
-        <button type="button" class="button primary" data-processing-reprocess-open aria-describedby="processing-recovery-copy" aria-haspopup="dialog" aria-controls="processing-reprocess-dialog" aria-busy="false"{% if not replacement_failed or not reprocess_available %} hidden{% endif %}>Попробовать снова</button>
-        <a class="button primary" href="{{ base_path }}#manual-upload" data-processing-upload-another data-default-href="{{ base_path }}#manual-upload" data-no-archive-href="{{ base_path }}?archive_audio=false#manual-upload" hidden>Загрузить другой файл</a>
-        <button type="button" class="button quiet" data-processing-refresh{% if processing_state not in ['failed', 'blocked'] %} hidden{% endif %}>Обновить страницу</button>
+        <button type="button" class="button primary" data-processing-check aria-describedby="processing-recovery-copy" aria-busy="true" disabled>{{ _("Проверить обработку", "Check status") }}</button>
+        <button type="button" class="button primary" data-processing-new-attempt aria-describedby="processing-recovery-copy" aria-busy="false" hidden>{{ _("Начать обработку заново", "Retry processing") }}</button>
+        <button type="button" class="button primary" data-processing-reprocess-open aria-describedby="processing-recovery-copy" aria-haspopup="dialog" aria-controls="processing-reprocess-dialog" aria-busy="false"{% if not replacement_failed or not reprocess_available %} hidden{% endif %}>{{ _("Попробовать снова", "Try again") }}</button>
+        <a class="button primary" href="{{ base_path }}#manual-upload" data-processing-upload-another data-default-href="{{ base_path }}#manual-upload" data-no-archive-href="{{ base_path }}?archive_audio=false#manual-upload" hidden>{{ _("Загрузить другой файл", "Upload another file") }}</a>
+        <button type="button" class="button quiet" data-processing-refresh{% if processing_state not in ['failed', 'blocked'] %} hidden{% endif %}>{{ _("Обновить страницу", "Refresh page") }}</button>
       </div>
     </section>
     <p class="sr-only" data-processing-live role="status" aria-live="polite" aria-atomic="true"></p>
@@ -156,9 +182,9 @@
     </section>
     {% endif %}
     <section class="tab-panel{% if outcomes_selected %} active{% endif %}" role="tabpanel" id="detail-panel-outcomes" aria-labelledby="detail-tab-outcomes" data-detail-panel="outcomes" data-summary-current-result tabindex="-1"{% if not outcomes_selected %} hidden{% endif %} data-summary-result-state="{{ summary_lifecycle.result_state }}" data-summary-generation-state="{{ summary_lifecycle.generation_state }}" data-summary-source-state="{{ summary_lifecycle.source_state }}" data-summary-availability-state="{{ summary_lifecycle.availability_state }}" data-summary-reason-code="{{ summary_lifecycle.reason_code }}">
-      <h2 class="sr-only">Итоги</h2>
+      <h2 class="sr-only">{{ _("Итоги", "AI Notes") }}</h2>
       {% if summary_source_stale %}
-      <p class="cabinet-banner summary-source-stale-notice" role="status" data-summary-source-stale>По предыдущей версии расшифровки</p>
+      <p class="cabinet-banner summary-source-stale-notice" role="status" data-summary-source-stale>{{ _("По предыдущей версии расшифровки", "Generated from a previous transcript version") }}</p>
       {% endif %}
       <div class="summary-candidate-status" data-summary-candidate-status hidden>
         <p class="summary-candidate-live" data-summary-candidate-live role="status" aria-live="polite" aria-atomic="true"></p>
@@ -168,34 +194,37 @@
       {{ outcomes }}
     </section>
     <section class="tab-panel{% if not outcomes_selected %} active{% endif %}" role="tabpanel" id="detail-panel-recording" aria-labelledby="detail-tab-recording" data-detail-panel="recording"{% if outcomes_selected %} hidden{% endif %}>
-      <button type="button" class="source-return" data-source-return hidden>Вернуться к итогам</button>
+      <button type="button" class="source-return" data-source-return hidden>{{ _("Вернуться к итогам", "Back to AI Notes") }}</button>
       {% if media_revision_id and not transcript_available and processing_state in ["processing", "submitted", "partial"] and processing_reason_code != "no_recognizable_speech" and transcript_degraded_reason in ["diarization_pending", "processing"] %}
       <div class="transcript-processing-placeholder" data-transcript-pending>
-        <span>Здесь появится расшифровка.</span>
+        <span>{{ _("Здесь появится расшифровка.", "The transcript will appear here.") }}</span>
       </div>
       {% endif %}
-      <form class="transcript-search" role="search" data-transcript-search aria-label="Поиск по расшифровке"{% if not transcript_available %} hidden{% endif %} novalidate>
+      <form class="transcript-search" role="search" data-transcript-search aria-label="{{ _('Поиск по расшифровке', 'Search transcript') }}"{% if not transcript_available %} hidden{% endif %} novalidate>
         <label class="transcript-search__field" for="transcript-search-input">
           <span class="transcript-search__icon">{{ icons.icon("search") }}</span>
-          <span class="sr-only">Найти в расшифровке</span>
-          <input type="search" id="transcript-search-input" name="q" placeholder="Найти в расшифровке" autocomplete="off" spellcheck="false" data-transcript-search-input aria-describedby="transcript-search-count">
+          <span class="sr-only">{{ _("Найти в расшифровке", "Find in transcript") }}</span>
+          <input type="search" id="transcript-search-input" name="q" placeholder="{{ _('Найти в расшифровке', 'Find in transcript') }}" autocomplete="off" spellcheck="false" data-transcript-search-input aria-describedby="transcript-search-count">
         </label>
         <span class="transcript-search__count" id="transcript-search-count" data-transcript-search-count role="status" aria-live="polite"></span>
-        <button type="button" class="icon-button" data-transcript-search-prev aria-label="Предыдущее совпадение" title="Предыдущее совпадение (Shift+Enter)" disabled>{{ icons.icon("chevron-up") }}</button>
-        <button type="button" class="icon-button" data-transcript-search-next aria-label="Следующее совпадение" title="Следующее совпадение (Enter)" disabled>{{ icons.icon("chevron-down") }}</button>
+        <button type="button" class="icon-button" data-transcript-search-prev aria-label="{{ _('Предыдущее совпадение', 'Previous match') }}" title="{{ _('Предыдущее совпадение (Shift+Enter)', 'Previous match (Shift+Enter)') }}" disabled>{{ icons.icon("chevron-up") }}</button>
+        <button type="button" class="icon-button" data-transcript-search-next aria-label="{{ _('Следующее совпадение', 'Next match') }}" title="{{ _('Следующее совпадение (Enter)', 'Next match (Enter)') }}" disabled>{{ icons.icon("chevron-down") }}</button>
       </form>
       <div class="transcript" data-playback-transcript{% if media_revision_id and not transcript_available %} hidden aria-hidden="true"{% endif %}>{{ transcript }}</div>
     </section>
   </section>
+  {% if is_meeting_owner and summary_rendered_state in ['ready', 'available'] %}
+    {% include "cabinet/fragments/meeting_send_summary.html" %}
+  {% endif %}
   {{ content_export_dialog }}
 
 </main>
 {{ playback }}
 <template data-meeting-detail-recovery-template>
   {{ sections.full_page_state(
-    "Встреча больше недоступна",
-    "Запись удалена или доступ закрыт.",
-    "К списку встреч",
+    _("Встреча больше недоступна", "Meeting is no longer available"),
+    _("Запись удалена или доступ закрыт.", "The recording was deleted or access was removed."),
+    _("К списку встреч", "Back to meetings"),
     "#",
     heading_id="meeting-detail-recovery-title",
     live=True

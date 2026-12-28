@@ -35,6 +35,7 @@ ALLOWED_MAINTENANCE_OPERATIONS = frozenset(
         "account_merge",
         "calendar_sync_reconciliation",
         "processing_recovery_reconciliation",
+        "agent_access_maintenance",
     }
 )
 
@@ -293,6 +294,17 @@ class SharedWithMeLookupContext:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class AgentAccessLookupContext:
+    """Before the user is known: only the row with this secret hash, client or request id."""
+
+    lookup_key: str
+
+    def __post_init__(self) -> None:
+        if not self.lookup_key:
+            raise ValueError("agent access lookup key is required")
+
+
 def tenant_context_from_scope(
     scope: TenantScope,
     *,
@@ -443,6 +455,7 @@ async def apply_tenant_context(
         | ReferralLandingLookupContext
         | ShareInvitationLookupContext
         | SharedWithMeLookupContext
+        | AgentAccessLookupContext
     ),
 ) -> None:
     if isinstance(context, TenantDatabaseContext):
@@ -469,6 +482,11 @@ async def apply_tenant_context(
         settings = referral_landing_lookup_settings(context)
     elif isinstance(context, ShareInvitationLookupContext):
         settings = share_invitation_lookup_settings(context)
+    elif isinstance(context, AgentAccessLookupContext):
+        settings = {
+            "app.context_kind": "agent_access_lookup",
+            "app.agent_lookup_key": context.lookup_key,
+        }
     else:
         settings = shared_with_me_lookup_settings(context)
     session.info["tenant_context"] = settings
@@ -496,6 +514,7 @@ async def apply_tenant_context_to_connection(
         | ReferralLandingLookupContext
         | ShareInvitationLookupContext
         | SharedWithMeLookupContext
+        | AgentAccessLookupContext
     ),
 ) -> None:
     if isinstance(context, TenantDatabaseContext):
@@ -522,6 +541,11 @@ async def apply_tenant_context_to_connection(
         settings = referral_landing_lookup_settings(context)
     elif isinstance(context, ShareInvitationLookupContext):
         settings = share_invitation_lookup_settings(context)
+    elif isinstance(context, AgentAccessLookupContext):
+        settings = {
+            "app.context_kind": "agent_access_lookup",
+            "app.agent_lookup_key": context.lookup_key,
+        }
     else:
         settings = shared_with_me_lookup_settings(context)
     connection.info["tenant_context"] = settings

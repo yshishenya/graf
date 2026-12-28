@@ -16,9 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.fakes.fake_minio import FakeMinioStorage
 from twobrain_rec_server.config import Settings, get_settings
 from twobrain_rec_server.db.models import (
-    Meeting,
     Organization,
-    PurgeJournal,
     RegisteredDevice,
     UserIdentity,
     Workspace,
@@ -262,7 +260,7 @@ def test_production_share_head_upgrades_to_regeneration_merge(
         promotion_counter_function,
         promotion_counter_config,
     ) = asyncio.run(inspect_schema())
-    assert versions == ["0119_viral_summary_sharing"]
+    assert versions == ["0126_bilingual_language_support"]
     assert "public.promotion_campaigns" in promotion_counter_function
     assert "search_path=pg_catalog, pg_temp" in promotion_counter_config
     assert {
@@ -273,7 +271,7 @@ def test_production_share_head_upgrades_to_regeneration_merge(
         "billing_registry_gaps",
     }.issubset(tables)
     required_columns = {
-        "meetings": {"deletion_epoch"},
+        "meetings": {"deletion_epoch", "canonical_file_stem"},
         "processing_workflows": {"purpose", "source_fingerprint", "deletion_epoch_at_start"},
         "processing_results": {"processing_workflow_id", "deletion_epoch_at_start"},
         "mediascribe_jobs": {
@@ -1013,27 +1011,71 @@ def test_strict_upload_journal_downgrade_preserves_used_attempt_namespace(
             await engine.dispose()
 
     async def seed_legacy_journal() -> None:
+        from uuid import uuid4
+
         engine = create_async_engine(postgres_clean_database_url)
-        sessions = async_sessionmaker(engine)
         try:
-            await _seed_identity(sessions)
-            async with sessions.begin() as db:
-                meeting = Meeting(
-                    workspace_id=WORKSPACE_ID,
-                    created_by_user_id=USER_ID,
-                    device_id=DEVICE_ID,
-                    local_recording_id="test-journal",
-                    duration_seconds=1,
+            async with engine.begin() as conn:
+                meeting_id = uuid4()
+                await conn.execute(
+                    text(
+                        "INSERT INTO organizations (id, slug, name) "
+                        "VALUES (:org_id, 'local-org', 'Local Org')"
+                    ),
+                    {"org_id": ORG_ID},
                 )
-                db.add(meeting)
-                await db.flush()
-                db.add(
-                    PurgeJournal(
-                        workspace_id=WORKSPACE_ID,
-                        meeting_id=meeting.id,
-                        artifact_class="object_store",
-                        object_key="test-legacy",
-                    )
+                await conn.execute(
+                    text(
+                        "INSERT INTO workspaces (id, organization_id, slug, name, kind, "
+                        "default_summary_template_key, default_summary_template_version) "
+                        "VALUES (:ws_id, :org_id, 'local-workspace', 'Local Workspace', 'corporate', "
+                        "'graf-auto-v1', 1)"
+                    ),
+                    {"ws_id": WORKSPACE_ID, "org_id": ORG_ID},
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO user_identities (id, organization_id, external_subject, display_name, locale, theme, status) "
+                        "VALUES (:user_id, :org_id, :subject, 'Local User', 'ru-RU', 'system', 'active')"
+                    ),
+                    {"user_id": USER_ID, "org_id": ORG_ID, "subject": str(USER_ID)},
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO registered_devices (id, workspace_id, user_id, device_public_id, "
+                        "status, registration_state) "
+                        "VALUES (:device_id, :ws_id, :user_id, 'local-macos-device', 'active', 'trusted')"
+                    ),
+                    {"device_id": DEVICE_ID, "ws_id": WORKSPACE_ID, "user_id": USER_ID},
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO meetings ("
+                        "id, workspace_id, created_by_user_id, device_id, local_recording_id, "
+                        "title_source, duration_seconds, status, processing_status, visibility, "
+                        "share_policy_state, download_policy_state, deletion_state, deletion_epoch, "
+                        "retention_policy_state"
+                        ") VALUES ("
+                        ":id, :workspace_id, :created_by_user_id, :device_id, :local_recording_id, "
+                        "'legacy_unknown', 1, 'draft', 'not_submitted', 'owner_only', "
+                        "'not_available', 'not_available', 'none', 0, 'not_configured'"
+                        ")"
+                    ),
+                    {
+                        "id": meeting_id,
+                        "workspace_id": WORKSPACE_ID,
+                        "created_by_user_id": USER_ID,
+                        "device_id": DEVICE_ID,
+                        "local_recording_id": "test-journal",
+                    },
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO meeting_purge_journal (id, workspace_id, meeting_id, artifact_class, "
+                        "object_key, state) "
+                        "VALUES (:pj_id, :ws_id, :meeting_id, 'object_store', 'test-legacy', 'pending')"
+                    ),
+                    {"pj_id": uuid4(), "ws_id": WORKSPACE_ID, "meeting_id": meeting_id},
                 )
         finally:
             await engine.dispose()

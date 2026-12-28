@@ -18,9 +18,11 @@ namespace graf::windows::app {
 
 struct UpdateWindowViews {
     winrt::Microsoft::UI::Xaml::Controls::StackPanel content{nullptr};
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock title{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::TextBlock detail{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::Button checkButton{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::Button installButton{nullptr};
+    winrt::Microsoft::UI::Xaml::Controls::Button storeButton{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::Button cancelButton{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::Button closeButton{nullptr};
 };

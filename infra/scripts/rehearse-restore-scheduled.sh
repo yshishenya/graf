@@ -34,7 +34,7 @@
 
 set -eu
 
-host="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
+host="${TWOBRAIN_DEPLOY_HOST:-ru-gpu}"
 path="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 mode="dry-run"
 backup_reference="${TWOBRAIN_RESTORE_BACKUP_REFERENCE:-}"

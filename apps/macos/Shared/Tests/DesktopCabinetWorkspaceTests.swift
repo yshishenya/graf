@@ -1568,6 +1568,14 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         XCTAssertEqual(DesktopCabinetAccessibilityIdentifier.navigationHome, "desktop-cabinet-navigation-home")
     }
 
+    @MainActor
+    func testUnifiedTitlebarChromeGeometryFitsCompactMacTitlebarWithoutClipping() {
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarHeight, 40)
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarControlHeight, 30)
+        XCTAssertLessThan(DesktopMeetingShellChrome.titlebarControlHeight, DesktopMeetingShellChrome.titlebarHeight)
+        XCTAssertGreaterThanOrEqual(DesktopMeetingShellChrome.titlebarTrafficLightsInset, 72)
+    }
+
     func testNativeNavigationShortcutsAreHumanReadableAndUnique() {
         XCTAssertEqual(
             DesktopCabinetNavigationShortcut.allCases.map(\.hint),

@@ -16,16 +16,18 @@ struct LocalCacheStatusCardView: View {
 
     @State private var userEnabled = true
     @State private var freeDiskSpaceLabel: String?
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     private static func readVolumeAvailableSpaceLabel() -> String? {
         let homeURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         guard let values = try? homeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
               let bytes = values.volumeAvailableCapacityForImportantUsage,
               bytes > 0 else { return nil }
-        return "Свободно на Mac: \(LocalCacheByteFormat.string(from: bytes))"
+        return GrafL10n.format("localCache.surface.freeOnMac", ["size": LocalCacheByteFormat.string(from: bytes)])
     }
 
     var body: some View {
+        let _ = localeObserver.locale
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Label(LocalCacheCleanupCopy.cacheTitle, systemImage: "internaldrive")
@@ -41,8 +43,8 @@ struct LocalCacheStatusCardView: View {
                 }
                 .buttonStyle(.borderless)
                 .frame(minWidth: 40, minHeight: 40)
-                .help("Обновить состояние локальных копий")
-                .accessibilityLabel("Обновить состояние локальных копий")
+                .help(GrafL10n.tr("localCache.surface.refreshA11y"))
+                .accessibilityLabel(GrafL10n.tr("localCache.surface.refreshA11y"))
                 .accessibilityIdentifier("local-cache-status-refresh")
             }
 
@@ -132,7 +134,7 @@ struct LocalCacheStatusCardView: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text("Состояние локальных копий пока недоступно.")
+                Text(GrafL10n.tr("localCache.surface.statusUnavailable"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -160,6 +162,9 @@ struct LocalCacheStatusCardView: View {
             freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
         }
         .onChange(of: status?.lastFreedBytes) { _, _ in
+            freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
+        }
+        .onChange(of: localeObserver.locale) { _, _ in
             freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
         }
     }
@@ -224,7 +229,7 @@ struct LocalCacheCleanupResultBanner: View {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("Закрыть сообщение")
+            .accessibilityLabel(GrafL10n.tr("localCache.surface.dismissMessageA11y"))
             .accessibilityIdentifier("local-cache-cleanup-result-dismiss")
         }
         .padding(12)
@@ -259,8 +264,10 @@ struct LocalCachePanelView: View {
     @State private var confirmPrompt: LocalCacheCleanupPrompt?
     @State private var cleanupInProgress = false
     @State private var cleanupFeedbackMessage: String?
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     var body: some View {
+        let _ = localeObserver.locale
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 Text(LocalCacheCleanupCopy.cacheTitle)
@@ -273,8 +280,8 @@ struct LocalCachePanelView: View {
                 .buttonStyle(.borderless)
                 .disabled(cleanupInProgress)
                 .frame(minWidth: 40, minHeight: 40)
-                .help("Закрыть")
-                .accessibilityLabel("Закрыть локальные копии")
+                .help(GrafL10n.tr("common.close"))
+                .accessibilityLabel(GrafL10n.tr("localCache.surface.closePanelA11y"))
                 .accessibilityIdentifier("local-cache-panel-close")
             }
 
@@ -335,22 +342,19 @@ struct LocalCachePanelView: View {
 
     private var candidatesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Временные аудиокопии, готовые к очистке")
+            Text(GrafL10n.tr("localCache.surface.readySectionTitle"))
                 .font(.subheadline)
                 .fontWeight(.semibold)
-            Text(
-                "Показаны записи, которые можно очистить после проверки серверной копии. " +
-                "Запись для прослушивания и описание остаются."
-            )
+            Text(GrafL10n.tr("localCache.surface.readySectionSubtitle"))
             .font(.caption2)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
             if candidates.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Нет файлов, готовых к очистке.")
+                    Text(GrafL10n.tr("localCache.surface.emptyTitle"))
                         .font(.callout)
-                    Text("Когда временные аудиокопии для расшифровки будут готовы к очистке, они появятся здесь.")
+                    Text(GrafL10n.tr("localCache.surface.emptyDetail"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -385,7 +389,7 @@ struct LocalCachePanelView: View {
                         .stroke(DesktopMeetingShellChrome.shellStrokeColor, lineWidth: 1)
                 )
                 if totalCandidateCount > candidates.count {
-                    Text("Показаны первые \(candidates.count) записей. Остальные доступны в общем списке.")
+                    Text(GrafL10n.format("localCache.surface.showingFirstCount", ["count": "\(candidates.count)"]))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

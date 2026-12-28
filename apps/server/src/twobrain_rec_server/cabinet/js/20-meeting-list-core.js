@@ -22,6 +22,7 @@
   };
 
   const announceUploadProgress = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     pruneUploadProgressTracking();
     const announcer = document.querySelector("[data-upload-progress-announcer]");
     if (!announcer) return;
@@ -40,7 +41,7 @@
           activeMeetingIds.add(meetingId);
           const title = row.querySelector(".row-title")?.textContent?.trim()
             || announcedUploadProgressMetadata.get(meetingId)?.title
-            || "Встреча";
+            || tr("common.meeting", "Встреча");
           rememberUploadProgressMetadata(meetingId, title);
           const previousState = announcedUploadProgressBuckets.get(meetingId);
           if (Number.isFinite(previousState?.bucket)) {
@@ -53,7 +54,7 @@
       activeMeetingIds.add(meetingId);
       const title = row.querySelector(".row-title")?.textContent?.trim()
         || announcedUploadProgressMetadata.get(meetingId)?.title
-        || "Встреча";
+        || tr("common.meeting", "Встреча");
       rememberUploadProgressMetadata(meetingId, title);
       const bucket = Math.floor(Math.max(0, Math.min(99, percent)) / 10) * 10;
       const previousBucket = announcedUploadProgressBuckets.get(meetingId)?.bucket;
@@ -71,13 +72,13 @@
       if (row && status?.textContent?.trim()) {
         const title = row.querySelector(".row-title")?.textContent?.trim()
           || announcedUploadProgressMetadata.get(meetingId)?.title
-          || "Встреча";
+          || tr("common.meeting", "Встреча");
         messages.push(`${title}: ${status.textContent.trim()}`);
       } else if (row) {
         const title = row.querySelector(".row-title")?.textContent?.trim()
           || announcedUploadProgressMetadata.get(meetingId)?.title
-          || "Встреча";
-        messages.push(`${title}: Отправка завершена`);
+          || tr("common.meeting", "Встреча");
+        messages.push(tr("list.upload_completed", "{title}: Отправка завершена", { title }));
       }
       announcedUploadProgressBuckets.delete(meetingId);
       announcedUploadProgressMetadata.delete(meetingId);
@@ -97,8 +98,8 @@
     const announcementVersion = meetingResultCountAnnouncementVersion;
     const message = count || (meetingResultCountHadRefinement
       ? resultIsComplete
-        ? "Показаны все встречи"
-        : "Показана первая часть встреч без поиска и фильтров"
+        ? tr("list.showing_all", "Показаны все встречи")
+        : tr("list.showing_first_part", "Показана первая часть встреч без поиска и фильтров")
       : "");
     meetingResultCountHadRefinement = false;
     if (!message) return;
@@ -200,6 +201,7 @@
   };
 
   const updateSelection = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const list = currentList();
     const toolbar = document.querySelector("[data-selection-toolbar]");
     const countLabel = document.querySelector("[data-selection-count]");
@@ -218,18 +220,22 @@
     }
     selectedMeetingIds.clear();
     rows.forEach((row) => selectedMeetingIds.add(recordingRowIdentity(row)));
-    countLabel.textContent = `Выбрано: ${rows.length}`;
+    countLabel.textContent = tr("list.selected_count", "Выбрано: {count}", { count: rows.length });
     toolbar.hidden = rows.length === 0;
     if (selectionToggle) {
       selectionToggle.checked = allSelected;
       selectionToggle.indeterminate = rows.length > 0 && !allSelected;
       selectionToggle.setAttribute(
         "aria-label",
-        allSelected ? "Снять выбор со всех видимых встреч" : "Выбрать все видимые встречи",
+        allSelected
+          ? tr("list.deselect_all_aria", "Снять выбор со всех видимых встреч")
+          : tr("list.select_all_aria", "Выбрать все видимые встречи"),
       );
     }
     if (selectionToggleLabel) {
-      selectionToggleLabel.textContent = allSelected ? "Снять выбор" : "Выбрать все";
+      selectionToggleLabel.textContent = allSelected
+        ? tr("list.deselect_all", "Снять выбор")
+        : tr("list.select_all", "Выбрать все");
     }
     allRows().forEach((row) => {
       const selected = row.querySelector("[data-meeting-select]")?.checked === true;
@@ -281,28 +287,31 @@
     if (!target) return;
     const copy = {
       offline: {
-        title: "Нет подключения",
-        description: platformText("Запись на Mac продолжает работать.", "Запись в Windows продолжает работать."),
-        action: "Повторить",
+        title: tr("list.recovery.offline_title", "Нет подключения"),
+        description: platformText(
+          tr("list.recovery.offline_desc_mac", "Запись на Mac продолжает работать."),
+          tr("list.recovery.offline_desc_win", "Запись в Windows продолжает работать."),
+        ),
+        action: tr("common.retry", "Повторить"),
       },
       service: {
-        title: "Не удалось загрузить встречи",
-        description: "Попробуйте еще раз.",
-        action: "Повторить",
+        title: tr("list.recovery.service_title", "Не удалось загрузить встречи"),
+        description: tr("list.recovery.service_desc", "Попробуйте еще раз."),
+        action: tr("common.retry", "Повторить"),
       },
       session: {
-        title: "Нужно войти снова",
-        description: "Сессия завершилась.",
-        action: "Войти",
+        title: tr("list.recovery.session_title", "Нужно войти снова"),
+        description: tr("list.recovery.session_desc", "Сессия завершилась."),
+        action: tr("common.sign_in", "Войти"),
       },
       workspace: {
-        title: "Нужно выбрать пространство",
-        description: "Доступ к выбранному пространству больше не подтвержден.",
-        action: "Войти и выбрать пространство",
+        title: tr("list.recovery.workspace_title", "Нужно выбрать пространство"),
+        description: tr("list.recovery.workspace_desc", "Доступ к выбранному пространству больше не подтвержден."),
+        action: tr("list.recovery.workspace_action", "Войти и выбрать пространство"),
       },
       access: {
-        title: "Нет доступа к встречам",
-        description: "Обратитесь к владельцу рабочего пространства.",
+        title: tr("list.recovery.access_title", "Нет доступа к встречам"),
+        description: tr("list.recovery.access_desc", "Обратитесь к владельцу рабочего пространства."),
         action: null,
       },
     }[kind];
@@ -350,7 +359,7 @@
       loading.setAttribute("role", "status");
       loading.setAttribute("aria-live", "polite");
       loading.hidden = true;
-      loading.textContent = "Загружаем встречи…";
+      loading.textContent = tr("list.loading", "Загружаем встречи…");
       current = document.createElement("div");
       current.setAttribute("data-list-current-content", "");
       target.replaceChildren(loading, current);
@@ -362,10 +371,16 @@
       && localRecordingRows.some(localRecordingIsRenderable)) {
       const localHost = document.createElement("section");
       localHost.className = "list-card cabinet-card";
-      localHost.setAttribute("aria-label", platformText("Записи на этом Mac", "Записи на этом компьютере"));
+      localHost.setAttribute("aria-label", platformText(
+        tr("list.local_heading_mac", "Записи на этом Mac"),
+        tr("list.local_heading_pc", "Записи на этом компьютере"),
+      ));
       const localNotice = document.createElement("p");
       localNotice.className = "muted";
-      localNotice.textContent = platformText("Запись сохранена на этом Mac и останется здесь до повторной проверки списка.", "Запись сохранена на этом компьютере и останется здесь до повторной проверки списка.");
+      localNotice.textContent = platformText(
+        tr("list.local_notice_mac", "Запись сохранена на этом Mac и останется здесь до повторной проверки списка."),
+        tr("list.local_notice_pc", "Запись сохранена на этом компьютере и останется здесь до повторной проверки списка."),
+      );
       localHost.append(localNotice);
       localHost.setAttribute("data-meeting-list", "");
       current.append(localHost);
@@ -726,9 +741,15 @@
     if (count) {
       const localCount = pendingDeleteSelection.filter(entry => entry.kind === "local" && entry.confirmedLocalOnly).length;
       count.textContent = deletingLabel(pendingDeleteSelection.length)
-        + (localCount ? `${platformText(" Только на этом Mac: ", " Только на этом компьютере: ")}${localCount}.`
-          + (localCount === pendingDeleteSelection.length ? " Эти записи еще не отправлялись на сервер." : "") : "")
-        + (localCount < pendingDeleteSelection.length ? ` На сервере или ожидают его подтверждения: ${pendingDeleteSelection.length - localCount}.` : "");
+        + (localCount
+          ? " " + platformText(
+              tr("list.delete_local_only_mac", "Только на этом Mac: {count}.", { count: localCount }),
+              tr("list.delete_local_only_pc", "Только на этом компьютере: {count}.", { count: localCount }),
+            ) + (localCount === pendingDeleteSelection.length ? " " + tr("list.delete_never_uploaded", "Эти записи еще не отправлялись на сервер.") : "")
+          : "")
+        + (localCount < pendingDeleteSelection.length
+          ? " " + tr("list.delete_on_server", "На сервере или ожидают его подтверждения: {count}.", { count: pendingDeleteSelection.length - localCount })
+          : "");
     }
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
@@ -817,7 +838,9 @@
     filterDisclosure?.classList.toggle("is-active", activeFilterCount > 0);
     const filterSummary = filterDisclosure?.querySelector("summary");
     const visibleFilterLabel = filterSummary?.querySelector(".cabinet-control-label");
-    const filterLabel = activeFilterCount > 0 ? `Фильтры: ${activeFilterCount}` : "Фильтры";
+    const filterLabel = activeFilterCount > 0
+      ? tr("list.filters_count", "Фильтры: {count}", { count: activeFilterCount })
+      : tr("list.filters", "Фильтры");
     if (filterSummary) filterSummary.setAttribute("aria-label", filterLabel);
     if (visibleFilterLabel) visibleFilterLabel.textContent = filterLabel;
     if (reset) reset.hidden = !(search?.value.trim() || activeFilterCount > 0);
@@ -826,7 +849,7 @@
       const visibleSortLabel = form?.querySelector("[data-sort-disclosure] .cabinet-control-label");
       if (visibleSortLabel) visibleSortLabel.textContent = sortLabel;
       form?.querySelector("[data-sort-disclosure] > summary")
-        ?.setAttribute("aria-label", `Сортировка: ${sortLabel}`);
+        ?.setAttribute("aria-label", tr("list.sort_aria", "Сортировка: {label}", { label: sortLabel }));
     }
   };
 

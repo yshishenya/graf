@@ -122,9 +122,10 @@
   };
 
   const speakerNameErrorText = (status) => {
-    if (status === 422) return "Имя не подошло: не больше 80 знаков, без символов < и >. Исправьте имя и попробуйте еще раз.";
-    if (status === 409) return "Встреча удаляется, поэтому имя сохранить нельзя.";
-    return "Не удалось сохранить имя. Проверьте имя и попробуйте еще раз.";
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    if (status === 422) return tr("speaker.err_invalid", "Имя не подошло: не больше 80 знаков, без символов < и >. Исправьте имя и попробуйте еще раз.");
+    if (status === 409) return tr("speaker.err_deleting", "Встреча удаляется, поэтому имя сохранить нельзя.");
+    return tr("speaker.err_save_failed", "Не удалось сохранить имя. Проверьте имя и попробуйте еще раз.");
   };
 
   let inlineSpeakerFormCounter = 0;
@@ -132,6 +133,7 @@
   // Окно имени прямо у реплики. Отправка идет тем же маршрутом, что и у формы
   // в списке спикеров: адрес и CSRF-защита те же, права проверяет сервер.
   const openInlineSpeakerRename = (button) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const turn = button.closest("[data-transcript-turn]");
     const action = button.dataset.speakerRenameAction || "";
     if (!turn || !action) return;
@@ -164,23 +166,23 @@
     const label = document.createElement("label");
     label.className = "sr-only";
     label.htmlFor = `${formId}-name`;
-    label.textContent = `Имя для ${labelText}`;
+    label.textContent = tr("speaker.name_for", "Имя для {label}", { label: labelText });
     const input = document.createElement("input");
     input.id = `${formId}-name`;
     input.name = "display_name";
     input.value = button.dataset.speakerNameValue || "";
-    input.placeholder = "Имя спикера";
+    input.placeholder = tr("speaker.name_placeholder", "Имя спикера");
     input.maxLength = 80;
     input.autocomplete = "off";
     const save = document.createElement("button");
     save.type = "submit";
     save.className = "quiet";
-    save.textContent = "Сохранить";
+    save.textContent = tr("common.save", "Сохранить");
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "quiet";
     cancel.setAttribute("data-speaker-name-cancel", "");
-    cancel.textContent = "Отмена";
+    cancel.textContent = tr("common.cancel", "Отмена");
     const error = document.createElement("span");
     error.className = "speaker-name-error";
     error.id = `${formId}-error`;
@@ -219,6 +221,7 @@
   };
 
   const replaceSpeakerNameInPlace = (form, displayLabel, confirmedValue) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const speakerKey = form.dataset.speakerKey || "";
     if (!speakerKey) return;
     const nodes = Array.from(document.querySelectorAll("[data-speaker-key]"))
@@ -240,15 +243,15 @@
       node.querySelectorAll?.("[data-speaker-initials]").forEach((initials) => { initials.textContent = displayLabel.slice(0, 1).toUpperCase(); });
       if (node.hasAttribute?.("data-playback-avatar")) {
         node.title = displayLabel;
-        node.setAttribute("aria-label", `Следующая реплика: ${displayLabel}`);
+        node.setAttribute("aria-label", tr("speaker.next_turn_aria", "Следующая реплика: {label}", { label: displayLabel }));
       }
       const listen = node.querySelector?.("[data-listen-speaker]");
-      listen?.setAttribute("aria-label", `Слушать: ${displayLabel}`);
+      listen?.setAttribute("aria-label", tr("speaker.listen_aria", "Слушать: {label}", { label: displayLabel }));
       const track = node.querySelector?.("[data-timeline-track]");
-      node.querySelector?.("[data-timeline-intervals]")?.setAttribute("aria-label", `Интервалы речи: ${displayLabel}`);
+      node.querySelector?.("[data-timeline-intervals]")?.setAttribute("aria-label", tr("speaker.intervals_aria", "Интервалы речи: {label}", { label: displayLabel }));
       if (track) track.setAttribute(
         "aria-label",
-        `Дорожка ${displayLabel}: стрелки перемещают позицию`,
+        tr("speaker.track_aria", "Дорожка {label}: стрелки перемещают позицию", { label: displayLabel }),
       );
       node.querySelectorAll?.("[data-lane-segment]").forEach((segment) => {
         const label = `${displayLabel} ${formatTime(Number(segment.dataset.startSeconds))}-${formatTime(Number(segment.dataset.endSeconds))}`;
@@ -259,11 +262,12 @@
       const nameInput = node.querySelector?.("input[name='display_name']");
       if (nameInput) nameInput.value = confirmedValue;
       const label = node.querySelector?.("label[for]");
-      if (label) label.textContent = `Имя для ${displayLabel}`;
+      if (label) label.textContent = tr("speaker.name_for", "Имя для {label}", { label: displayLabel });
     });
   };
 
   const initContentExport = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const dialog = document.querySelector("[data-content-export-dialog]");
     const form = dialog?.querySelector("[data-content-export-form]");
     if (!dialog || !form || dialog.dataset.contentExportReady === "true") return;
@@ -287,19 +291,19 @@
       format?.setAttribute?.("tabindex", "-1");
     }
     const pillFormatMeta = [
-      ["txt", "Текст", ".txt"],
+      ["txt", tr("export.format.text_short", "Текст"), ".txt"],
       ["md", "Markdown", ".md"],
-      ["srt", "Субтитры", ".srt"],
+      ["srt", tr("export.format.subtitles_short", "Субтитры"), ".srt"],
       ["vtt", "WebVTT", ".vtt"],
       ["json", "JSON", ".json"],
       ["csv", "CSV", ".csv"],
       ["xlsx", "Excel", ".xlsx"]
     ];
     const formatGroups = [
-      ["Текст", [["txt", "Текст (.txt)"], ["md", "Markdown (.md)"]]],
-      ["Таблицы", [["csv", "Таблица CSV (.csv)"], ["xlsx", "Excel (.xlsx)"]]],
-      ["Данные", [["json", "JSON (.json)"]]],
-      ["Субтитры", [["srt", "Субтитры (.srt)"], ["vtt", "WebVTT (.vtt)"]]]
+      [tr("export.group.text", "Текст"), [["txt", tr("export.format.txt", "Текст (.txt)")], ["md", "Markdown (.md)"]]],
+      [tr("export.group.tables", "Таблицы"), [["csv", tr("export.format.csv", "Таблица CSV (.csv)")], ["xlsx", "Excel (.xlsx)"]]],
+      [tr("export.group.data", "Данные"), [["json", "JSON (.json)"]]],
+      [tr("export.group.subtitles", "Субтитры"), [["srt", tr("export.format.srt", "Субтитры (.srt)")], ["vtt", "WebVTT (.vtt)"]]]
     ];
     let returnFocus = null;
     let submitting = false;
@@ -361,12 +365,14 @@
         directCopy.hidden = false;
         directCopy.disabled = submitting || !allowed;
         directCopy.setAttribute("aria-busy", submitting ? "true" : "false");
-        const copyLabel = detailScope() === "summary" ? "Копировать итоги" : "Копировать расшифровку";
+        const copyLabel = detailScope() === "summary"
+          ? tr("export.copy_summary", "Копировать итоги")
+          : tr("export.copy_transcript", "Копировать расшифровку");
         directCopy.title = copyLabel;
         directCopy.setAttribute("aria-label", copyLabel);
         if (directCopyLabel) {
           const isCopied = directCopy.dataset?.copyState === "copied" && allowed && !submitting;
-          directCopyLabel.textContent = isCopied ? "Скопировано" : "Копировать";
+          directCopyLabel.textContent = isCopied ? tr("common.copied", "Скопировано") : tr("common.copy", "Копировать");
           if (directCopyIcon) directCopyIcon.hidden = isCopied;
           if (directCopyCheck) directCopyCheck.hidden = !isCopied;
         } else {
@@ -374,7 +380,7 @@
         }
         if (!allowed && !submitting) {
           clearCopiedFeedback();
-          setStatus("Содержимое этой вкладки пока недоступно для копирования.", "unavailable", directStatus);
+          setStatus(tr("export.tab_copy_unavailable", "Содержимое этой вкладки пока недоступно для копирования."), "unavailable", directStatus);
         } else if (directStatus?.dataset.state === "unavailable") setStatus("", "", directStatus);
       }
     };
@@ -542,17 +548,17 @@
       else dialog.removeAttribute("aria-busy");
     };
     const errorMessage = (code) => ({
-      export_revision_stale: "Данные изменились. Закройте окно, обновите встречу и повторите.",
-      meeting_deletion_active: "Экспорт недоступен: встреча удаляется.",
-      meeting_not_found: "Доступ к встрече изменился. Обновите страницу.",
-      export_policy_denied: "Права на эту часть встречи изменились. Обновите страницу.",
-      export_unavailable: "Эта часть встречи сейчас недоступна: она еще не готова или закрыта правами доступа.",
-      subtitle_timing_unavailable: "Не удалось подготовить субтитры: у одного из фрагментов нет корректного времени. Выберите другой формат, чтобы сохранить весь текст.",
-      export_generation_failed: "Не удалось собрать файл. Повторите экспорт.",
-      audit_unavailable: "Экспорт остановлен: не удалось записать его в журнал действий. Повторите позже.",
-      unsupported_export_combination: "Выберите совместимый формат.",
-      clipboard_unavailable: "Не удалось скопировать текст. Используйте скачивание TXT."
-    }[code] || "Не удалось подготовить файл. Попробуйте еще раз.");
+      export_revision_stale: tr("export.err.revision_stale", "Данные изменились. Закройте окно, обновите встречу и повторите."),
+      meeting_deletion_active: tr("export.err.meeting_deleting", "Экспорт недоступен: встреча удаляется."),
+      meeting_not_found: tr("export.err.access_changed", "Доступ к встрече изменился. Обновите страницу."),
+      export_policy_denied: tr("export.err.policy_denied", "Права на эту часть встречи изменились. Обновите страницу."),
+      export_unavailable: tr("export.err.unavailable", "Эта часть встречи сейчас недоступна: она еще не готова или закрыта правами доступа."),
+      subtitle_timing_unavailable: tr("export.err.subtitle_timing", "Не удалось подготовить субтитры: у одного из фрагментов нет корректного времени. Выберите другой формат, чтобы сохранить весь текст."),
+      export_generation_failed: tr("export.err.generation_failed", "Не удалось собрать файл. Повторите экспорт."),
+      audit_unavailable: tr("export.err.audit_unavailable", "Экспорт остановлен: не удалось записать его в журнал действий. Повторите позже."),
+      unsupported_export_combination: tr("export.err.unsupported_combo", "Выберите совместимый формат."),
+      clipboard_unavailable: tr("export.err.clipboard_unavailable", "Не удалось скопировать текст. Используйте скачивание TXT.")
+    }[code] || tr("export.err.generic", "Не удалось подготовить файл. Попробуйте еще раз."));
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -561,14 +567,19 @@
       const selectedFormat = format.value;
       if (!available(selectedScope, selectedFormat)) return;
       setBusy(true);
-      setStatus("Готовим файл…", "progress");
+      setStatus(tr("export.preparing_file", "Готовим файл…"), "progress");
       try {
         const response = await requestExport(selectedFormat, selectedScope);
         if (!response) return;
         const blob = await response.blob();
         if (!submit.isConnected || !available(selectedScope, selectedFormat)) throw new Error("export_unavailable");
         const disposition = response.headers.get("Content-Disposition") || "";
-        const filename = disposition.match(/filename="([^"]+)"/)?.[1] || "graf-export." + selectedFormat;
+        const utf8Match = disposition.match(/filename\*\s*=\s*UTF-8''([^;\s"]+)/i);
+        let decodedFilename = "";
+        if (utf8Match?.[1]) {
+          try { decodedFilename = decodeURIComponent(utf8Match[1]); } catch {}
+        }
+        const filename = decodedFilename || disposition.match(/filename="([^"]+)"/)?.[1] || "graf-export." + selectedFormat;
         const href = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = href;
@@ -579,7 +590,9 @@
         link.remove();
         window.setTimeout(() => URL.revokeObjectURL(href), 60000);
         setStatus(
-          form.dataset.exportDelivery === "save" ? "Файл готов к сохранению." : "Скачивание началось.",
+          form.dataset.exportDelivery === "save"
+            ? tr("export.file_ready_to_save", "Файл готов к сохранению.")
+            : tr("export.download_started", "Скачивание началось."),
           "success"
         );
         setBusy(false);
@@ -598,7 +611,7 @@
       if (submitting || !trigger.isConnected || !available(selectedScope, "txt")) return;
       const feedback = trigger === directCopy ? directStatus : status;
       setBusy(true);
-      setStatus("Готовим текст для копирования…", "progress", feedback);
+      setStatus(tr("export.preparing_copy", "Готовим текст для копирования…"), "progress", feedback);
       try {
         const response = await requestExport("txt", selectedScope);
         if (!response) return;
@@ -622,8 +635,12 @@
               }
             } catch (_) {}
           }
-          if (!footerUrl) footerUrl = `${window.location.origin}/`;
-          text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+          const rawOrigin = window?.location?.origin || "";
+          const origin = rawOrigin && rawOrigin !== "null" ? rawOrigin : "";
+          if (!footerUrl && origin) footerUrl = `${origin}/`;
+          if (footerUrl) {
+            text = `${text.trimEnd()}\n\n${tr("export.viral_footer", "— Итоги подготовлены в GRAF: {url}", { url: footerUrl })}`;
+          }
         }
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
         await (typeof writeClipboardText === "function"
@@ -632,7 +649,7 @@
               if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
               await navigator.clipboard.writeText(text);
             })());
-        setStatus("Текст скопирован.", "success", feedback);
+        setStatus(tr("export.text_copied", "Текст скопирован."), "success", feedback);
         if (trigger === directCopy && directCopyLabel) {
           if (copyResetTimer) clearTimeout(copyResetTimer);
           directCopy.dataset.copyState = "copied";
@@ -657,6 +674,7 @@
   };
 
   const initMeetingDeleteDialog = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const dialog = document.querySelector("[data-meeting-delete-dialog]");
     const opener = document.querySelector("[data-meeting-delete-dialog-open]");
     if (!dialog || !opener || dialog.dataset.ready === "true") return;
@@ -678,9 +696,11 @@
         if (submit) submit.disabled = false;
         let error = dialog.querySelector('[data-native-delete-error]');
         if (!error) { error = document.createElement("p"); error.dataset.nativeDeleteError = ""; error.setAttribute("role","alert"); dialog.append(error); }
-        error.textContent = result.rejected ? "Нет права удалить запись." : result.unknown
-          ? "Ответ приложения пока не получен. Проверьте раздел «Удаления»."
-          : "Не удалось сохранить запрос удаления. Повторите попытку.";
+        error.textContent = result.rejected
+          ? tr("detail.delete_no_permission", "Нет права удалить запись.")
+          : result.unknown
+          ? tr("detail.delete_app_timeout", "Ответ приложения пока не получен. Проверьте раздел «Удаления».")
+          : tr("list.delete_save_failed", "Не удалось сохранить запрос удаления. Повторите попытку.");
       }
     }, true);
     let returnFocus = null;
@@ -723,7 +743,7 @@
           button.dataset.copyState = "copied";
           if (linkIcon) linkIcon.hidden = true;
           if (checkIcon) checkIcon.hidden = false;
-          if (status) status.textContent = "Ссылка на встречу скопирована.";
+          if (status) status.textContent = tr("detail.link_copied", "Ссылка на встречу скопирована.");
           resetTimer = setTimeout(() => {
             resetTimer = null;
             if (!button.isConnected) return;
@@ -733,7 +753,7 @@
           }, 2000);
           resetTimer?.unref?.();
         } catch {
-          if (status) status.textContent = "Не удалось скопировать ссылку.";
+          if (status) status.textContent = tr("detail.link_copy_failed", "Не удалось скопировать ссылку.");
         }
       });
     });
@@ -841,9 +861,9 @@
         }
         try {
           await writeClipboardText(value);
-          status.textContent = "Скопировано.";
+          status.textContent = tr("billing.copied", "Скопировано.");
         } catch {
-          status.textContent = "Не удалось скопировать. Выделите текст вручную.";
+          status.textContent = tr("billing.copy_failed", "Не удалось скопировать. Выделите текст вручную.");
         }
       });
       button.hidden = false;
@@ -855,6 +875,7 @@
   const titleEditorActive = () => meetingTitleEditor?.active() || false;
 
   const initMeetingTitleEditor = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const form = document.querySelector("[data-meeting-title-form]");
     if (form?.dataset.ready === "true") return;
     meetingTitleHeaderObserver?.disconnect();
@@ -901,7 +922,7 @@
       version.value = token;
       input.value = title;
       display.textContent = title;
-      display.setAttribute("aria-label", `Переименовать встречу: ${title}`);
+      display.setAttribute("aria-label", tr("title.rename_aria", "Переименовать встречу: {title}", { title }));
       document.title = `${title} - GRAF`;
       uncertain = false;
       needsExplicitRetry = false;
@@ -922,7 +943,7 @@
       if ([401, 403, 404, 410].includes(response.status)) {
         terminal = true;
         input.readOnly = true;
-        showError("Сессия страницы устарела. Обновите страницу.");
+        showError(tr("title.session_expired", "Сессия страницы устарела. Обновите страницу."));
         return true;
       }
       return false;
@@ -943,7 +964,9 @@
         return Promise.resolve(true);
       }
       if (!input.value.trim() || Array.from(input.value.trim()).length > 500) {
-        showError(!input.value.trim() ? "Введите название встречи" : "Название должно содержать не больше 500 символов");
+        showError(!input.value.trim()
+          ? tr("title.empty_error", "Введите название встречи")
+          : tr("title.too_long_error", "Название должно содержать не больше 500 символов"));
         needsExplicitRetry = true;
         return Promise.resolve(false);
       }
@@ -967,10 +990,10 @@
               confirmed = data.title;
               version.value = data.title_version;
               uncertain = false;
-              showError(`${data.message}. Текущее название: ${data.title}`);
+              showError(tr("title.conflict_current", "{message}. Текущее название: {title}", { message: data.message, title: data.title }));
             } else {
               uncertain = response.status >= 500;
-              showError(data.message || "Не удалось подтвердить сохранение. Нажмите Enter, чтобы повторить, или Esc, чтобы проверить название.");
+              showError(data.message || tr("title.save_uncertain", "Не удалось подтвердить сохранение. Нажмите Enter, чтобы повторить, или Esc, чтобы проверить название."));
             }
             return false;
           }
@@ -978,13 +1001,13 @@
           const focus = document.activeElement === input;
           accept(data.title, data.title_version);
           showEditor(false, focus);
-          status.textContent = "Название сохранено";
+          status.textContent = tr("title.saved", "Название сохранено");
           return true;
         } catch {
           if (current()) {
             uncertain = true;
             needsExplicitRetry = true;
-            showError("Не удалось подтвердить сохранение. Нажмите Enter, чтобы повторить, или Esc, чтобы проверить название.");
+            showError(tr("title.save_uncertain", "Не удалось подтвердить сохранение. Нажмите Enter, чтобы повторить, или Esc, чтобы проверить название."));
           }
           return false;
         } finally {
@@ -1021,7 +1044,7 @@
           accept(fresh.dataset.confirmedTitle, fresh.elements.expected_version.value);
           showEditor(false, true);
         } catch {
-          if (current()) showError("Не удалось проверить название. Проверьте соединение и нажмите Esc еще раз.");
+          if (current()) showError(tr("title.check_failed", "Не удалось проверить название. Проверьте соединение и нажмите Esc еще раз."));
         } finally {
           window.clearTimeout(timer);
           finish();
@@ -1040,7 +1063,7 @@
     input.addEventListener("paste", (event) => {
       if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(event.clipboardData?.getData("text") || "")) {
         event.preventDefault();
-        showError("Название должно быть одной строкой");
+        showError(tr("title.single_line_error", "Название должно быть одной строкой"));
       }
     });
     showEditor(editing);

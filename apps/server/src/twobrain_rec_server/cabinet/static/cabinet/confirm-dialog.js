@@ -10,6 +10,7 @@
  */
 (() => {
   if (window.GRAFConfirm) return;
+  const tr = (key, fallback, vars) => (window.grafT ? window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
 
   let counter = 0;
   let chain = Promise.resolve();
@@ -31,7 +32,7 @@
 
     const heading = document.createElement('h2');
     heading.id = `${id}-title`;
-    heading.textContent = text(options.title) || 'Подтвердите действие';
+    heading.textContent = text(options.title) || tr('confirm.default_title', 'Подтвердите действие');
     dialog.append(heading);
 
     const message = text(options.message);
@@ -50,12 +51,12 @@
     cancel.type = 'button';
     cancel.className = 'quiet';
     cancel.dataset.confirmCancel = '';
-    cancel.textContent = text(options.cancelLabel) || 'Отмена';
+    cancel.textContent = text(options.cancelLabel) || tr('common.cancel', 'Отмена');
     const confirm = document.createElement('button');
     confirm.type = 'button';
     confirm.className = danger ? 'danger-button' : 'primary';
     confirm.dataset.confirmAccept = '';
-    confirm.textContent = text(options.confirmLabel) || 'Подтвердить';
+    confirm.textContent = text(options.confirmLabel) || tr('common.confirm', 'Подтвердить');
     actions.append(cancel, confirm);
     dialog.append(actions);
     return { dialog, cancel, confirm, danger };

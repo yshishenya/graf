@@ -119,7 +119,7 @@ final class RecordingAudioTimelineTests: XCTestCase {
         XCTAssertThrowsError(
             try timeline.append(
                 source: .systemAudio,
-                batch: batch(samples: Array(repeating: 0.2, count: 480), at: 1.0)
+                batch: batch(samples: Array(repeating: 0.2, count: 480), at: 2.5)
             )
         ) { error in
             XCTAssertEqual(error as? RecordingAudioTimelineError, .renderReferenceMissing)
@@ -144,10 +144,10 @@ final class RecordingAudioTimelineTests: XCTestCase {
         XCTAssertNoThrow(
             try atBoundary.append(
                 source: .systemAudio,
-                batch: batch(samples: Array(repeating: 0.2, count: 4_800), at: 0.6)
+                batch: batch(samples: Array(repeating: 0.2, count: 4_800), at: 2.1)
             )
         )
-        XCTAssertEqual(atBoundary.metrics.continuityGapBridgedFrames, 24_000)
+        XCTAssertEqual(atBoundary.metrics.continuityGapBridgedFrames, 96_000)
         XCTAssertTrue(atBoundary.finishPreservingAvailableAudio())
 
         let overBoundary = makeTimeline(
@@ -164,7 +164,7 @@ final class RecordingAudioTimelineTests: XCTestCase {
         XCTAssertThrowsError(
             try overBoundary.append(
                 source: .systemAudio,
-                batch: batch(samples: Array(repeating: 0.2, count: 4_800), at: 0.6001)
+                batch: batch(samples: Array(repeating: 0.2, count: 4_800), at: 2.1001)
             )
         ) { error in
             XCTAssertEqual(error as? RecordingAudioTimelineError, .renderReferenceMissing)
@@ -254,19 +254,19 @@ final class RecordingAudioTimelineTests: XCTestCase {
                 batch: routeMarker(at: 0.01, routeGeneration: 1)
             )
         )
-        // Previous batch ends at host time 100.1; 100.6 is exactly 500 ms.
+        // Previous batch ends at host time 100.1; 102.1 is exactly 2.0 s.
         XCTAssertNoThrow(
             try atBoundary.append(
                 source: .systemAudio,
                 batch: batch(
                     samples: Array(repeating: 0.2, count: 480),
                     at: 0,
-                    observedHostTimeSeconds: 100.6,
+                    observedHostTimeSeconds: 102.1,
                     routeGeneration: 2
                 )
             )
         )
-        XCTAssertEqual(atBoundary.metrics.continuityGapBridgedFrames, 24_000)
+        XCTAssertEqual(atBoundary.metrics.continuityGapBridgedFrames, 96_000)
         XCTAssertTrue(atBoundary.finishPreservingAvailableAudio())
 
         let overBoundary = makeTimeline(
@@ -297,7 +297,7 @@ final class RecordingAudioTimelineTests: XCTestCase {
                 batch: batch(
                     samples: Array(repeating: 0.2, count: 480),
                     at: 0,
-                    observedHostTimeSeconds: 100.6001,
+                    observedHostTimeSeconds: 102.1001,
                     routeGeneration: 2
                 )
             )
@@ -1204,6 +1204,162 @@ final class RecordingAudioTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.metrics.outputFrameCount, 480)
         XCTAssertEqual(collector.samples.count, 480)
         XCTAssertTrue(collector.samples.allSatisfy(\.isFinite))
+    }
+
+    func testMicrophoneShortGapIsSymmetricallyBridgedWithoutDegrading() throws {
+        let collector = TimelineCollector()
+        let timeline = makeTimeline(
+            configuration: .init(reorderWindowFrames: 0, maximumKnownGapSeconds: 15),
+            frameSink: collector.append
+        )
+        try timeline.append(
+            source: .systemAudio,
+            batch: batch(samples: Array(repeating: 0.2, count: 96_000), at: 0)
+        )
+        try timeline.append(
+            source: .microphone,
+            batch: batch(samples: Array(repeating: 0.4, count: 4_800), at: 0)
+        )
+        // 1.5s microphone gap (0.1s -> 1.6s) is within 2.0s bridge bound.
+        XCTAssertNoThrow(
+            try timeline.append(
+                source: .microphone,
+                batch: batch(samples: Array(repeating: 0.4, count: 19_200), at: 1.6)
+            )
+        )
+        try timeline.finish()
+
+        XCTAssertEqual(timeline.metrics.outputFrameCount, 96_000)
+        XCTAssertEqual(timeline.metrics.continuityGapBridgedFrames, 72_000)
+        XCTAssertFalse(timeline.metrics.microphoneGapDegraded)
+        XCTAssertFalse(timeline.metrics.microphoneStoppedDuringCapture)
+    }
+
+    func testMicrophoneRouteChangeRebasesNewSampleRateAndContinuity() throws {
+        let timeline = makeTimeline(
+            configuration: .init(reorderWindowFrames: 0, maximumKnownGapSeconds: 15)
+        )
+        try timeline.append(
+            source: .systemAudio,
+            batch: batch(samples: Array(repeating: 0.2, count: 19_200), at: 0)
+        )
+        try timeline.append(
+            source: .microphone,
+            batch: batch(samples: Array(repeating: 0.4, count: 4_800), at: 0, routeGeneration: 1)
+        )
+        XCTAssertNoThrow(
+            try timeline.append(
+                source: .microphone,
+                batch: RecordingAudioBatch(
+                    samples: [],
+                    format: RecordingAudioFormat(sampleRate: 48_000, channelCount: 1),
+                    presentationTime: RecordingAudioPresentationTimestamp(seconds: 0.1, clockDomain: .wallClock),
+                    discontinuity: .routeChanged,
+                    routeGeneration: 1
+                )
+            )
+        )
+        let newFormat = RecordingAudioFormat(sampleRate: 44_100, channelCount: 1)
+        XCTAssertNoThrow(
+            try timeline.append(
+                source: .microphone,
+                batch: RecordingAudioBatch(
+                    samples: Array(repeating: 0.4, count: 4_410),
+                    format: newFormat,
+                    presentationTime: RecordingAudioPresentationTimestamp(seconds: 0, clockDomain: .wallClock),
+                    discontinuity: .none,
+                    routeGeneration: 2
+                )
+            )
+        )
+        XCTAssertEqual(timeline.metrics.continuityRouteChangeCount, 1)
+        XCTAssertGreaterThan(timeline.metrics.outputFrameCount, 4_800)
+        XCTAssertTrue(timeline.finishPreservingAvailableAudio())
+    }
+
+    func testMicrophoneDisconnectContinuesSystemAudioAsDegradedPrefix() throws {
+        let collector = TimelineCollector()
+        let timeline = makeTimeline(
+            configuration: .init(reorderWindowFrames: 0, maximumKnownGapSeconds: 15),
+            frameSink: collector.append
+        )
+        try timeline.append(
+            source: .microphone,
+            batch: batch(samples: Array(repeating: 0.4, count: 4_800), at: 0)
+        )
+        try timeline.append(
+            source: .systemAudio,
+            batch: batch(samples: Array(repeating: 0.2, count: 4_800), at: 0)
+        )
+        XCTAssertNoThrow(
+            try timeline.append(
+                source: .microphone,
+                batch: batch(samples: [], at: 0.1, discontinuity: .sourceStopped)
+            )
+        )
+        // Subsequent system audio must still emit cleanly after microphone stops.
+        XCTAssertNoThrow(
+            try timeline.append(
+                source: .systemAudio,
+                batch: batch(samples: Array(repeating: 0.2, count: 4_800), at: 0.1)
+            )
+        )
+        XCTAssertTrue(timeline.metrics.microphoneStoppedDuringCapture)
+        XCTAssertTrue(timeline.finishPreservingAvailableAudio())
+        XCTAssertEqual(timeline.metrics.outputFrameCount, 9_600)
+        XCTAssertEqual(collector.samples.count, 9_600)
+    }
+
+    func testMicrophoneLongerGapWithinKnownLimitBridgesAsDegraded() throws {
+        let timeline = makeTimeline(
+            configuration: .init(reorderWindowFrames: 0, maximumKnownGapSeconds: 15)
+        )
+        try timeline.append(
+            source: .systemAudio,
+            batch: batch(samples: Array(repeating: 0.2, count: 192_000), at: 0)
+        )
+        try timeline.append(
+            source: .microphone,
+            batch: batch(samples: Array(repeating: 0.4, count: 4_800), at: 0)
+        )
+        // 3.0s gap (> 2.0s bridge bound, <= 15s max) bridges as degraded instead of killing capture.
+        XCTAssertNoThrow(
+            try timeline.append(
+                source: .microphone,
+                batch: batch(samples: Array(repeating: 0.4, count: 4_800), at: 3.1)
+            )
+        )
+        XCTAssertTrue(timeline.metrics.microphoneGapDegraded)
+        XCTAssertTrue(timeline.finishPreservingAvailableAudio())
+        XCTAssertGreaterThanOrEqual(timeline.metrics.outputFrameCount, 148_800)
+    }
+
+    func testMicrophoneStoppedBeforeFirstSystemAudioBatchBootstrapsAndFinishes() throws {
+        let collector = TimelineCollector()
+        let timeline = makeTimeline(
+            configuration: .init(reorderWindowFrames: 0, maximumBufferedFramesPerSource: 48_000),
+            frameSink: collector.append
+        )
+
+        // Microphone stops permanently before system audio delivers its first batch.
+        try timeline.append(
+            source: .microphone,
+            batch: batch(samples: [], at: 0, discontinuity: .sourceStopped)
+        )
+
+        // Feed 4s (> 1s maximumBufferedFramesPerSource) of system audio in 1s chunks; epoch must
+        // establish on the first batch rather than overflowing the bootstrap buffer.
+        for second in 0..<4 {
+            try timeline.append(
+                source: .systemAudio,
+                batch: batch(samples: Array(repeating: 0.25, count: 48_000), at: Double(second))
+            )
+        }
+
+        XCTAssertTrue(timeline.metrics.microphoneStoppedDuringCapture)
+        XCTAssertTrue(timeline.finishPreservingAvailableAudio())
+        XCTAssertEqual(timeline.metrics.outputFrameCount, 192_000)
+        XCTAssertEqual(collector.samples.count, 192_000)
     }
 
     private func batch(

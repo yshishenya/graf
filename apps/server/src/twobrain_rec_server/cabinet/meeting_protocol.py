@@ -5,33 +5,118 @@ from html import escape
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 TASK_HEADING = "Задачи (Action Items)"
+TASK_HEADING_EN = "Action Items"
+
 EMPTY = {
     "Принятые решения": "Принятые решения в расшифровке не зафиксированы.",
     "Открытые вопросы и следующие шаги": "Открытые вопросы не зафиксированы.",
 }
 
+_PROTOCOL_STRINGS = {
+    "ru": {
+        "title": "Название встречи/проекта",
+        "date_and_time": "Дата и время",
+        "date_empty": "Не указано",
+        "input_type": "Тип входных данных",
+        "meeting_type": "Тип встречи",
+        "participants": "Участники",
+        "participants_empty": "Не определено",
+        "executive_summary": "Executive Summary (Ключевые итоги)",
+        "objectives": "Цели встречи",
+        "topics": "Ключевые обсуждения",
+        "context": "Контекст",
+        "discussion": "Обсуждение",
+        "proposals": "Предложения",
+        "outcome": "Итог",
+        "decisions": "Принятые решения",
+        "action_items": TASK_HEADING,
+        "open_questions": "Открытые вопросы и следующие шаги",
+        "notes": "Примечания",
+        "task_col": "Задача",
+        "owner_col": "Ответственный",
+        "due_col": "Срок",
+        "no_tasks": "Задачи не зафиксированы",
+        "unassigned": "Не назначен",
+        "unspecified": "Не указан",
+        "empty_decisions": "Принятые решения в расшифровке не зафиксированы.",
+        "empty_open_questions": "Открытые вопросы не зафиксированы.",
+    },
+    "en": {
+        "title": "Meeting / Project Title",
+        "date_and_time": "Date & Time",
+        "date_empty": "Not specified",
+        "input_type": "Input Type",
+        "meeting_type": "Meeting Type",
+        "participants": "Participants",
+        "participants_empty": "Not identified",
+        "executive_summary": "Executive Summary",
+        "objectives": "Meeting Objectives",
+        "topics": "Key Discussions",
+        "context": "Context",
+        "discussion": "Discussion",
+        "proposals": "Proposals",
+        "outcome": "Outcome",
+        "decisions": "Decisions",
+        "action_items": TASK_HEADING_EN,
+        "open_questions": "Open Questions & Next Steps",
+        "notes": "Notes",
+        "task_col": "Task",
+        "owner_col": "Owner",
+        "due_col": "Due Date",
+        "no_tasks": "No action items recorded",
+        "unassigned": "Unassigned",
+        "unspecified": "Not specified",
+        "empty_decisions": "No decisions were recorded in the transcript.",
+        "empty_open_questions": "No open questions were recorded.",
+    },
+}
 
-def protocol_blocks(document):
-    for heading, text in (
-        ("Название встречи/проекта", document["title"]),
-        ("Дата и время", document["date_and_time"] or "Не указано"),
-        ("Тип входных данных", document["input_type"]),
-        ("Тип встречи", document["meeting_type"]),
-        ("Участники", ", ".join(document["participants"]) or "Не определено"),
+
+def _protocol_lang(language: str | None) -> str:
+    if isinstance(language, str) and language.strip().lower().startswith("en"):
+        return "en"
+    return "ru"
+
+
+def protocol_strings(language: str | None = None) -> dict[str, str]:
+    return _PROTOCOL_STRINGS[_protocol_lang(language)]
+
+
+def protocol_blocks_with_keys(document, *, language: str | None = None):
+    s = protocol_strings(language)
+    for section_key, heading, text in (
+        ("title", s["title"], document["title"]),
+        ("date_and_time", s["date_and_time"], document["date_and_time"] or s["date_empty"]),
+        ("input_type", s["input_type"], document["input_type"]),
+        ("meeting_type", s["meeting_type"], document["meeting_type"]),
+        (
+            "participants",
+            s["participants"],
+            ", ".join(document["participants"]) or s["participants_empty"],
+        ),
     ):
-        yield 1, heading, [{"text": text, "source_refs": []}]
-    yield 2, "Executive Summary (Ключевые итоги)", document["executive_summary"]
-    yield 2, "Цели встречи", document["objectives"]
-    yield 2, "Ключевые обсуждения", []
+        yield 1, section_key, heading, [{"text": text, "source_refs": []}]
+    yield 2, "executive_summary", s["executive_summary"], document["executive_summary"]
+    yield 2, "objectives", s["objectives"], document["objectives"]
+    yield 2, "topics", s["topics"], []
     for topic in document["topics"]:
-        yield 3, topic["title"], []
-        for key, heading in (("context", "Контекст"), ("discussion", "Обсуждение"),
-                             ("proposals", "Предложения"), ("outcome", "Итог")):
-            yield 4, heading, topic[key]
-    yield 2, "Принятые решения", document["decisions"]
-    yield 2, TASK_HEADING, document["action_items"]
-    yield 2, "Открытые вопросы и следующие шаги", document["open_questions"] + document["next_steps"]
-    yield 2, "Примечания", document["notes"]
+        yield 3, "topic_title", topic["title"], []
+        for part_key in ("context", "discussion", "proposals", "outcome"):
+            yield 4, f"topic_{part_key}", s[part_key], topic[part_key]
+    yield 2, "decisions", s["decisions"], document["decisions"]
+    yield 2, "action_items", s["action_items"], document["action_items"]
+    yield (
+        2,
+        "open_questions",
+        s["open_questions"],
+        document["open_questions"] + document["next_steps"],
+    )
+    yield 2, "notes", s["notes"], document["notes"]
+
+
+def protocol_blocks(document, *, language: str | None = None):
+    for level, _section_key, heading, rows in protocol_blocks_with_keys(document, language=language):
+        yield level, heading, rows
 
 
 def protocol_markdown_text(text):
@@ -55,7 +140,13 @@ def protocol_source_url(meeting_url, ref):
                                     fragment="graf-source=" + ref["transcript_segment_id"]))
 
 
-def protocol_lines(document, *, markdown, include_evidence, meeting_url):
+def protocol_lines(document, *, markdown, include_evidence, meeting_url, language: str | None = None):
+    s = protocol_strings(language)
+    empty_by_key = {
+        "decisions": s["empty_decisions"],
+        "open_questions": s["empty_open_questions"],
+    }
+
     def literal(text):
         return protocol_markdown_text(text) if markdown else text
 
@@ -69,18 +160,22 @@ def protocol_lines(document, *, markdown, include_evidence, meeting_url):
             values.append(f"[{time}]({url})" if markdown else f"{time} ({url})")
         return (" " + " ".join(values)) if values else ""
 
-    for level, heading, rows in protocol_blocks(document):
+    for level, section_key, heading, rows in protocol_blocks_with_keys(document, language=language):
         yield ("#" * level + " " if markdown else "") + literal(heading)
         yield ""
-        if heading == TASK_HEADING and level == 2:
-            yield "| Задача | Ответственный | Срок |" if markdown else "Задача | Ответственный | Срок"
+        if section_key == "action_items" and level == 2:
+            header = f"{s['task_col']} | {s['owner_col']} | {s['due_col']}"
+            yield f"| {header} |" if markdown else header
             if markdown:
                 yield "| --- | --- | --- |"
             if not rows:
-                yield "| Задачи не зафиксированы | Не назначен | Не указан |"
+                yield f"| {s['no_tasks']} | {s['unassigned']} | {s['unspecified']} |"
             for row in rows:
-                cells = [literal(row["task"]) + refs(row), literal(row["owner_text"] or "Не назначен"),
-                         literal(row["due_date_text"] or "Не указан")]
+                cells = [
+                    literal(row["task"]) + refs(row),
+                    literal(row["owner_text"] or s["unassigned"]),
+                    literal(row["due_date_text"] or s["unspecified"]),
+                ]
                 if markdown:
                     cells = [cell.replace("\n", "<br>") for cell in cells]
                 yield "| " + " | ".join(cells) + " |"
@@ -88,8 +183,8 @@ def protocol_lines(document, *, markdown, include_evidence, meeting_url):
             for row in rows:
                 yield literal(row["text"]) + refs(row)
                 yield ""
-            if not rows and heading in EMPTY and level == 2:
-                yield EMPTY[heading]
+            if not rows and section_key in empty_by_key and level == 2:
+                yield empty_by_key[section_key]
         yield ""
 
 

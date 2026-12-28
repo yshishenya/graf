@@ -28,7 +28,7 @@ def test_production_smoke_runner_dry_run_is_remote_first_and_non_ready() -> None
     output = _run_script("infra/scripts/run-production-smoke.sh", "--dry-run")
 
     assert "smoke_result=blocked" in output
-    assert "remote_host=2brain.dev" in output
+    assert "remote_host=ru-gpu" in output
     assert "remote_path=/opt/projects/2brain-rec" in output
     assert "production_ready" not in output
     assert "user_rollout_ready" not in output

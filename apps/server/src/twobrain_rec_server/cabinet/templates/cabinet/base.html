@@ -1,13 +1,16 @@
 <!doctype html>
-<html lang="ru"{% if profile is defined and profile and profile.theme in ["dark", "light"] %} data-theme="{{ profile.theme }}"{% endif %}>
+<html lang="{{ current_lang() }}"{% if profile is defined and profile and profile.theme in ["dark", "light"] %} data-theme="{{ profile.theme }}"{% endif %}>
 <head>
   <meta charset="utf-8">
+    <meta name="graf-locale" content="{{ current_locale() }}">
+    <meta name="graf-locale-mode" content="{{ current_locale_mode() }}">
     <meta name="graf-time-preferred" content="{{ viewer_time_context().preferred }}">
     <meta name="graf-workspace" content="{{ viewer_time_context().get('workspace', '') }}">
     <meta name="graf-time-user" content="{{ viewer_time_context().user }}">
     <meta name="graf-time-session" content="{{ viewer_time_context().session }}">
     <meta name="graf-timezone" content="{{ display_timezone_name() }}">
     <meta name="graf-time-reload" content="{{ 'true' if time_reload_allowed() else 'false' }}">
+    <script src="{{ cabinet_static_asset_url('i18n-' ~ current_lang() ~ '.js') }}"></script>
     <script src="{{ cabinet_static_asset_url('user-time.js') }}"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
@@ -16,6 +19,7 @@
   {% endif %}
   <title>{{ title }} - GRAF</title>
   <link rel="icon" href="{{ cabinet_static_url }}/favicon.ico" sizes="any">
+  <link rel="icon" href="{{ cabinet_static_url }}/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="{{ cabinet_static_url }}/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="{{ cabinet_static_url }}/apple-touch-icon.png">
   {% set surface = surface_mode|default('standalone_browser') %}
@@ -57,10 +61,10 @@
   </script>
   <script defer src="{{ public_static_asset_url('analytics.js') }}"></script>
   <button class="cookie-settings-link cookie-settings-link--cabinet" type="button" data-cc="show-preferencesModal">
-    Настройки cookies
+    {{ _("Настройки cookies") }}
   </button>
   {% endif %}
-  <noscript><p class="settings-status" role="status" aria-live="polite">Чтобы менять настройки, включите JavaScript.</p></noscript>
+  <noscript><p class="settings-status" role="status" aria-live="polite">{{ _("Чтобы менять настройки, включите JavaScript.") }}</p></noscript>
   {{ content }}
   {% if surface_mode|default('standalone_browser') == 'auth' %}
     {% include "cabinet/auth/analytics.html" %}

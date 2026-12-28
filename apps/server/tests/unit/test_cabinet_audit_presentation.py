@@ -11,16 +11,15 @@ from twobrain_rec_server.cabinet.view_models import (
 )
 
 
-def test_account_locale_is_preserved_without_claiming_ui_translation() -> None:
+def test_account_locale_is_preserved_and_selectable() -> None:
     profile = AccountProfileView(display_name="Synthetic", locale="en-US")
     page = render_settings_page(
         category="account", profile=profile, account_surface=AccountSettingsSurface(profile=profile)
     )
-    locale = re.search(r'<input type="hidden" id="account-locale"[^>]*>', page)
-    assert locale is not None
-    assert 'name="locale" value="en-US"' in locale.group(0)
-    assert '<select id="account-locale"' not in page
-    assert '<span>Русский</span>' in page
+    assert '<select id="account-locale" name="locale"' in page
+    assert '<option value="en-US" selected>English</option>' in page
+    assert '<select id="account-transcription-language" name="transcription_language">' in page
+    assert '<select id="account-summary-language" name="summary_output_language">' in page
     assert "Другие языки пока недоступны" not in page
     summaries = render_settings_page(category="summaries")
     assert 'id="summary-personal-scope"' in summaries

@@ -25,6 +25,7 @@ from twobrain_rec_server.cabinet.web_routes.support import (
     _csrf_token_for_principal,
 )
 from twobrain_rec_server.db.models import Meeting
+from twobrain_rec_server.i18n import t
 
 router = APIRouter(tags=["cabinet-web"])
 
@@ -83,7 +84,9 @@ async def update_meeting_title(
         )
         if review is None or review.access is None or review.access.state != "owner":
             raise ProblemDetail(
-                status=404, code="meeting_not_found", title="Встреча больше недоступна"
+                status=404,
+            code="meeting_not_found",
+            title=t("Встреча больше недоступна", "Meeting is no longer available"),
             ) from None
         return cabinet_html_response(
             render_meeting_detail_page(

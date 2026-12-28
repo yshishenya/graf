@@ -25,6 +25,8 @@ inline constexpr std::string_view kRecordingSettingsHandler = "grafRecordingSett
 inline constexpr std::string_view kNotificationSettingsHandler = "grafNotificationSettings";
 // F296/T131: manual "Освободить место" and "Локальный кэш" auto-eviction toggle.
 inline constexpr std::string_view kLocalCacheHandler = "grafLocalCache";
+// F308: one-click local detection and connection for MCP AI agents.
+inline constexpr std::string_view kAgentConnectorsHandler = "grafAgentConnectors";
 
 // The actions the page sends. `read` is what it sends first and after every save;
 // `set` and `setAll` save auto-record rules; `setMicrophone` selects the input
@@ -97,6 +99,9 @@ struct RecordingPayload {
                                         const std::optional<MicrophoneSnapshot>& microphone,
                                         const std::optional<LocalCacheSnapshot>& localCache);
 
+// Truncate UTF-8 text to at most `maxBytes` without splitting a multi-byte codepoint.
+[[nodiscard]] std::string_view truncateUtf8(std::string_view value, std::size_t maxBytes) noexcept;
+
 // A refusal is answered, never dropped. The page waits fifteen seconds for a
 // reply and then says that settings could not be loaded; answering with the reason
 // is what lets it say something true instead.
@@ -149,11 +154,41 @@ struct LocalCachePayload {
                                           std::string_view message = {},
                                           std::string_view error = {});
 
+enum class AgentConnectorAction { detect, connect, disconnectLocal, cancel };
+struct AgentConnectorRequest {
+    AgentConnectorAction action = AgentConnectorAction::detect;
+    std::string provider;
+};
+struct AgentConnectorPayload {
+    std::uint64_t requestId = 0;
+    AgentConnectorRequest request;
+};
+struct AgentProviderCapability {
+    std::string id;
+    bool supported = true;
+    bool installed = false;
+    bool configured = false;
+    bool busy = false;
+    bool canConnect = false;
+    bool canAutoLogin = false;
+    bool canDisconnectLocal = false;
+};
+[[nodiscard]] bool isKnownAgentProvider(std::string_view provider) noexcept;
+[[nodiscard]] std::optional<AgentConnectorRequest> parseAgentConnectorRequest(
+    std::string_view json, std::string_view currentNonce);
+[[nodiscard]] std::optional<AgentConnectorPayload> parseAgentConnectorPayload(
+    std::string_view json, std::string_view currentNonce);
+[[nodiscard]] std::string agentConnectorsDetectReply(const std::vector<AgentProviderCapability>& providers);
+[[nodiscard]] std::string agentConnectorsActionReply(std::string_view status,
+                                                     std::string_view message = {},
+                                                     std::string_view command = {});
+
 // The paths whose documents may use the bridge, with no query and no fragment, the
 // same routes macOS bridges.
 [[nodiscard]] bool isRecordingSettingsRoute(std::string_view url) noexcept;
 [[nodiscard]] bool isNotificationSettingsRoute(std::string_view url) noexcept;
-// True for either settings page the bridge serves.
+[[nodiscard]] bool isAgentsSettingsRoute(std::string_view url) noexcept;
+// True for any settings page the bridge serves.
 [[nodiscard]] bool isSettingsRoute(std::string_view url) noexcept;
 
 // Installed with the document, and only when the app can answer it: a page that

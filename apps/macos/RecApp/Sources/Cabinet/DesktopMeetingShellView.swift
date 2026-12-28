@@ -28,10 +28,10 @@ public enum DesktopMeetingShellChrome {
     public static let shellStrokeColor = DesktopDesignTokens.lineSoft
     public static let shellHighContrastStrokeColor = DesktopDesignTokens.line
     public static let shellAccentColor = DesktopDesignTokens.accentSolid
-    public static let titlebarStartLabel = SystemAudioStatusLabels.compactRecordButtonTitle
-    public static let titlebarStopLabel = SystemAudioStatusLabels.compactStopButtonTitle
-    public static let appUpdateLabel = "Доступно обновление"
-    public static let appUpdateAccessibilityLabel = "Доступно обновление GRAF. Открыть проверку обновлений."
+    public static var titlebarStartLabel: String { SystemAudioStatusLabels.compactRecordButtonTitle }
+    public static var titlebarStopLabel: String { SystemAudioStatusLabels.compactStopButtonTitle }
+    public static var appUpdateLabel: String { GrafL10n.tr("shell.appUpdate.label") }
+    public static var appUpdateAccessibilityLabel: String { GrafL10n.tr("shell.appUpdate.a11y") }
     public static let appUpdateHitSize: CGFloat = 40
     public static let webEmbeddedBackgroundNSColor = NSColor(DesktopDesignTokens.background)
 }
@@ -118,13 +118,13 @@ public enum DesktopMeetingShellLocalQueuePolicy {
     public static func progressDetail(for item: DesktopUploadQueueItem) -> String? {
         guard let percent = progressPercent(for: item) else { return nil }
         return percent == 100
-            ? "Файлы переданы. Проверяем запись перед просмотром."
-            : "Отправка продолжается."
+            ? GrafL10n.tr("shell.progress.verifying")
+            : GrafL10n.tr("shell.progress.uploading")
     }
 
     public static func progressAccessibilityLabel(for item: DesktopUploadQueueItem) -> String? {
         guard let percent = progressPercent(for: item) else { return nil }
-        return "Отправка записи: \(percent) процентов."
+        return GrafL10n.format("shell.progress.a11y", ["percent": "\(percent)"])
     }
 }
 
@@ -219,6 +219,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
     @ObservedObject private var controlModel = DesktopControlModel.shared
     @AccessibilityFocusState private var focusedRecordingSessionID: String?
     @ObservedObject private var userTimeContext = DesktopUserTimeContext.shared
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.desktopNotificationCard) private var notificationCard
 
@@ -290,6 +291,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         VStack(spacing: 0) {
             titlebar
             if let banner = activeProblemBanner {
@@ -422,8 +424,8 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         let primaryFill = needsPermissions ? DesktopDesignTokens.amber : DesktopMeetingShellChrome.webButtonPrimaryColor
         let primaryForeground = needsPermissions ? DesktopDesignTokens.speakerContrastText : DesktopDesignTokens.accentForeground
         let primaryLabel = recordingTransitionInProgress
-            ? "Начинаем…"
-            : (needsPermissions ? "Настроить доступ" : DesktopMeetingShellChrome.titlebarStartLabel)
+            ? GrafL10n.tr("shell.titlebar.starting")
+            : (needsPermissions ? GrafL10n.tr("shell.titlebar.setupAccess") : DesktopMeetingShellChrome.titlebarStartLabel)
         let primarySymbol = recordingTransitionInProgress
             ? "clock"
             : (needsPermissions ? "exclamationmark.triangle.fill" : "record.circle.fill")
@@ -455,12 +457,12 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .help(
                 needsPermissions
-                    ? "Настроить разрешения macOS для записи"
+                    ? GrafL10n.tr("shell.titlebar.setupAccessHelp")
                     : "\(SystemAudioStatusLabels.recordButtonTitle) (⇧⌘R)"
             )
             .accessibilityLabel(
                 needsPermissions
-                    ? "Подготовить запись: настроить микрофон и звук собеседников"
+                    ? GrafL10n.tr("captureControl.prepareRecordingA11y")
                     : SystemAudioStatusLabels.recordButtonAccessibilityLabel
             )
             .accessibilityIdentifier("desktop-meeting-shell-start-recording-button")
@@ -490,8 +492,8 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 }
             }
             .buttonStyle(.plain)
-            .help("Параметры записи: микрофон, автозапись и локальные копии")
-            .accessibilityLabel("Параметры записи")
+            .help(GrafL10n.tr("shell.titlebar.optionsHelp"))
+            .accessibilityLabel(GrafL10n.tr("shell.titlebar.optionsA11y"))
             .accessibilityIdentifier("desktop-meeting-shell-recording-options-button")
         }
         .background(
@@ -571,8 +573,8 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("\(CaptureStatusItem.statusLabel(for: activeSession)). Открыть уровни звука и настройки микрофона.")
-            .accessibilityLabel("\(CaptureStatusItem.statusLabel(for: activeSession)). Подробнее о записи")
+            .help(GrafL10n.format("shell.titlebar.statusDetailsHelp", ["status": CaptureStatusItem.statusLabel(for: activeSession)]))
+            .accessibilityLabel(GrafL10n.format("shell.titlebar.statusDetailsA11y", ["status": CaptureStatusItem.statusLabel(for: activeSession)]))
             .accessibilityIdentifier("desktop-meeting-shell-recording-status")
 
             if showsPause || showsResume {
@@ -637,7 +639,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.mini)
-                    Text("Сохраняем…")
+                    Text(GrafL10n.tr("shell.titlebar.saving"))
                         .font(.system(size: DesktopDesignTokens.FontSize.caption, weight: .medium))
                         .foregroundStyle(DesktopDesignTokens.muted)
                         .lineLimit(1)
@@ -657,7 +659,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         )
         .background(DesktopNotificationProtectedRegion(card: notificationCard).allowsHitTesting(false))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(CaptureStatusItem.statusLabel(for: activeSession)). Остановить запись можно в любой момент.")
+        .accessibilityLabel(GrafL10n.format("shell.titlebarHUD.a11y", ["status": CaptureStatusItem.statusLabel(for: activeSession)]))
         .accessibilityIdentifier("systemAudio.titlebarRecordingHUD")
     }
 
@@ -749,7 +751,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 Image(systemName: "mic")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(DesktopDesignTokens.muted)
-                Text("Микрофон")
+                Text(GrafL10n.tr("capture.microphoneTitle"))
                     .font(.caption.weight(.semibold))
                 Spacer()
             }
@@ -759,9 +761,9 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                     onSelectRecordingMicrophone(nil)
                 } label: {
                     if selectedRecordingMicrophoneDeviceId == nil {
-                        Label("По умолчанию macOS", systemImage: "checkmark")
+                        Label(GrafL10n.tr("captureControl.macOSDefault"), systemImage: "checkmark")
                     } else {
-                        Text("По умолчанию macOS")
+                        Text(GrafL10n.tr("captureControl.macOSDefault"))
                     }
                 }
                 if !recordingMicrophoneInputs.isEmpty {
@@ -806,7 +808,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
             .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.recordingMicrophoneMenu)
 
             if recordingStripSession != nil {
-                Text("Новый выбор применится со следующей записи.")
+                Text(GrafL10n.tr("shell.popover.micAppliesNext"))
                     .font(.caption2)
                     .foregroundStyle(DesktopDesignTokens.muted)
             } else if let status = CaptureControlView.recordingMicrophoneStatus(for: recordingMicrophoneSelection) {
@@ -831,16 +833,16 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
     private var popoverAutoRecordRow: some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Автозапись")
+                Text(GrafL10n.tr("shell.popover.autoRecordTitle"))
                     .font(.caption.weight(.semibold))
-                Text(CaptureControlView.meetingDetectionSummary(for: meetingDetectionStatus) ?? "Правила по приложениям")
+                Text(CaptureControlView.meetingDetectionSummary(for: meetingDetectionStatus) ?? GrafL10n.tr("shell.popover.autoRecordRulesFallback"))
                     .font(.caption2)
                     .foregroundStyle(DesktopDesignTokens.muted)
                     .lineLimit(2)
                     .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.meetingDetectionStatus)
             }
             Spacer(minLength: 8)
-            Button("Настроить") {
+            Button(GrafL10n.tr("shell.popover.configureButton")) {
                 showsRecordingPopover = false
                 onOpenMeetingDetectionSettings()
             }
@@ -862,7 +864,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 8)
-            Button("Открыть") {
+            Button(GrafL10n.tr("common.open")) {
                 showsRecordingPopover = false
                 openLocalCachePanel()
             }
@@ -879,7 +881,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(DesktopDesignTokens.amber)
-                Text("Записи, требующие внимания (\(attentionCustodyItemCount))")
+                Text(GrafL10n.format("shell.popover.attentionCount", ["count": "\(attentionCustodyItemCount)"]))
                     .font(.caption.weight(.semibold))
             }
             ForEach(attentionCustodySummaries, id: \.stableIdentity) { summary in
@@ -908,7 +910,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 icon: "exclamationmark.triangle.fill",
                 tint: DesktopDesignTokens.amber,
                 text: message,
-                actionTitle: recordingStripSession != nil ? "Остановить" : nil,
+                actionTitle: recordingStripSession != nil ? DesktopMeetingShellChrome.titlebarStopLabel : nil,
                 actionDisabled: recordingStripSession.map {
                     !CaptureStatusItem.shouldEnableStopButton(
                         for: $0,
@@ -923,7 +925,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 icon: "exclamationmark.circle.fill",
                 tint: isPermission ? DesktopDesignTokens.amber : DesktopDesignTokens.red,
                 text: "\(title): \(message)",
-                actionTitle: isPermission ? "Настроить доступ" : nil,
+                actionTitle: isPermission ? GrafL10n.tr("shell.titlebar.setupAccess") : nil,
                 action: onPermissionRecovery,
                 identifier: SystemAudioAccessibilityIdentifier.blockerBanner
             )
@@ -932,7 +934,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 icon: "lock.trianglebadge.exclamationmark",
                 tint: DesktopDesignTokens.amber,
                 text: message,
-                actionTitle: "Настроить доступ",
+                actionTitle: GrafL10n.tr("shell.titlebar.setupAccess"),
                 action: onPermissionRecovery,
                 identifier: "systemAudio.permissions.banner"
             )
@@ -940,7 +942,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
             contextualBannerChrome(
                 icon: "internaldrive",
                 tint: DesktopDesignTokens.amber,
-                text: "Мало места на Mac: \(message)",
+                text: GrafL10n.format("shell.banner.lowSpaceMac", ["warning": message]),
                 actionTitle: LocalCacheCleanupCopy.cacheTitle,
                 action: { openLocalCachePanel() },
                 identifier: SystemAudioAccessibilityIdentifier.storageWarning
@@ -1034,7 +1036,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
             }
 
             VStack(alignment: .leading, spacing: DesktopMeetingShellChrome.spacingMedium) {
-                Text("Записи на этом Mac")
+                Text(GrafL10n.tr("shell.localRecordings.title"))
                     .font(.subheadline)
                     .fontWeight(.semibold)
 
@@ -1130,10 +1132,10 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
 
     private var localEmptyState: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Записей пока нет", systemImage: "waveform")
+            Label(GrafL10n.tr("shell.localRecordings.emptyTitle"), systemImage: "waveform")
                 .font(.subheadline)
                 .fontWeight(.semibold)
-            Text("Новая локальная запись появится в этом списке после завершения.")
+            Text(GrafL10n.tr("shell.localRecordings.emptyDetail"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1242,7 +1244,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
            let input = recordingMicrophoneInputs.first(where: { $0.id == selectedRecordingMicrophoneDeviceId }) {
             return input.displayName
         }
-        return "По умолчанию macOS"
+        return GrafL10n.tr("captureControl.macOSDefault")
     }
 
     private var localCacheCompactSummary: String {
@@ -1255,7 +1257,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 budget: LocalCacheByteFormat.string(from: status.budgetBytes)
             )
         }
-        return "Временные аудиокопии на этом Mac"
+        return GrafL10n.tr("shell.popover.localCacheFallback")
     }
 
     private func openLocalCachePanel() {
@@ -1352,7 +1354,14 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         )
         .id("custody:" + summary.primaryItem.sessionId)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(localRecordingTitle(for: summary.primaryItem)). \(summary.title). \(summary.detail(timeZone: userTimeContext.timeZone)). Ответственный: \(summary.ownerLabel).")
+        .accessibilityLabel(
+            GrafL10n.format("shell.custody.rowA11y", [
+                "recording": localRecordingTitle(for: summary.primaryItem),
+                "title": summary.title,
+                "detail": summary.detail(timeZone: userTimeContext.timeZone),
+                "owner": summary.ownerLabel
+            ])
+        )
         .accessibilityFocused($focusedRecordingSessionID, equals: "custody:" + summary.primaryItem.sessionId)
     }
 
@@ -1395,9 +1404,12 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
             return title
         }
         if item.meetingId != nil {
-            return "Встреча"
+            return GrafL10n.tr("common.meeting")
         }
-        return "Запись \(UserTime.format(item.displayStartedAt, timeOnly: true, timeZone: userTimeContext.timeZone))"
+        return GrafL10n.format(
+            "shell.localRecordings.rowTitleTime",
+            ["time": UserTime.format(item.displayStartedAt, timeOnly: true, timeZone: userTimeContext.timeZone)]
+        )
     }
 
     private func localRecordingDetail(for item: DesktopUploadQueueItem) -> String {
@@ -1406,14 +1418,14 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         }
         if item.state == .uploaded {
             return item.serverTruth.meetingId == nil
-                ? "Сохранено на Mac; сервер пока не подтвердил запись"
-                : "Готово к просмотру"
+                ? GrafL10n.tr("shell.localRecordings.savedUnconfirmed")
+                : GrafL10n.tr("shell.localRecordings.readyToView")
         }
         if item.state == .queued && item.serverTruth.meetingId == nil {
-            return "Сохранено на Mac; отправим автоматически"
+            return GrafL10n.tr("shell.localRecordings.savedWillSend")
         }
         if item.state == .retrying && item.serverTruth.meetingId == nil {
-            return "Сохранено на Mac; повторим отправку автоматически"
+            return GrafL10n.tr("shell.localRecordings.savedWillRetry")
         }
         if item.state == .blocked {
             let projection = DesktopUploadCustodyProjection(item: item)
@@ -1428,7 +1440,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
     }
 
     private func localRecordingAccessibilityLabel(for item: DesktopUploadQueueItem) -> String {
-        let reviewState = item.serverTruth.mediaRevisionId == nil ? "" : ". Запись получена сервером"
+        let reviewState = item.serverTruth.mediaRevisionId == nil ? "" : GrafL10n.tr("shell.localRecordings.receivedByServerSuffix")
         let progressState = DesktopMeetingShellLocalQueuePolicy.progressAccessibilityLabel(for: item)
             .map { " \($0)" } ?? ""
         return "\(localRecordingTitle(for: item)), \(UserTime.format(item.displayStartedAt, showZone: true, timeZone: userTimeContext.timeZone)), \(localRecordingDetail(for: item)), \(localRecordingDuration(for: item))\(progressState)\(reviewState)"
@@ -1512,12 +1524,14 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
 @MainActor
 private struct TitlebarNavigationCluster: View {
     @ObservedObject var controller: EmbeddedCabinetNavigationController
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     var body: some View {
+        let _ = localeObserver.locale
         HStack(spacing: 2) {
             navButton(
-                title: "Назад",
-                hint: "Вернуться к предыдущему экрану",
+                title: GrafL10n.tr("cabinet.nav.back"),
+                hint: GrafL10n.tr("cabinet.nav.backHint"),
                 symbol: "chevron.left",
                 enabled: controller.canGoBack && !controller.isLoading,
                 shortcut: .back,
@@ -1525,8 +1539,8 @@ private struct TitlebarNavigationCluster: View {
                 action: controller.goBack
             )
             navButton(
-                title: "Вперед",
-                hint: "Перейти к следующему экрану",
+                title: GrafL10n.tr("cabinet.nav.forward"),
+                hint: GrafL10n.tr("cabinet.nav.forwardHint"),
                 symbol: "chevron.right",
                 enabled: controller.canGoForward && !controller.isLoading,
                 shortcut: .forward,
@@ -1534,8 +1548,8 @@ private struct TitlebarNavigationCluster: View {
                 action: controller.goForward
             )
             navButton(
-                title: "Обновить",
-                hint: "Обновить текущий экран",
+                title: GrafL10n.tr("cabinet.nav.reload"),
+                hint: GrafL10n.tr("cabinet.nav.reloadHint"),
                 symbol: "arrow.clockwise",
                 enabled: controller.canReload && !controller.isLoading,
                 shortcut: .reload,
@@ -1577,10 +1591,14 @@ private struct TitlebarNavigationCluster: View {
         .foregroundStyle(enabled ? DesktopDesignTokens.text : DesktopDesignTokens.muted.opacity(0.35))
         .disabled(!enabled)
         .keyboardShortcut(shortcut.key, modifiers: shortcut.modifiers)
-        .help(controller.isLoading ? "Загрузка…" : "\(title) (\(shortcut.hint))")
+        .help(controller.isLoading ? GrafL10n.tr("common.loadingEllipsis") : "\(title) (\(shortcut.hint))")
         .accessibilityLabel(title)
-        .accessibilityHint(controller.isLoading ? "Загрузка выполняется" : hint)
-        .accessibilityValue(controller.isLoading ? "Загрузка" : enabled ? "Доступно" : "Недоступно")
+        .accessibilityHint(controller.isLoading ? GrafL10n.tr("cabinet.nav.loadingHint") : hint)
+        .accessibilityValue(
+            controller.isLoading
+                ? GrafL10n.tr("common.loading")
+                : enabled ? GrafL10n.tr("common.available") : GrafL10n.tr("common.unavailable")
+        )
         .accessibilityIdentifier(identifier)
     }
 }
@@ -1687,8 +1705,8 @@ public struct DesktopMeetingShellCabinetStatusPresentation: Equatable, Sendable 
     ) -> DesktopMeetingShellCabinetStatusPresentation {
         guard cabinetConfigured else {
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Локальный режим",
-                tileDetail: "Записи остаются на этом Mac",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.localMode"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.staysOnMac"),
                 systemImage: "wifi.slash",
                 tone: .warning
             )
@@ -1697,71 +1715,71 @@ public struct DesktopMeetingShellCabinetStatusPresentation: Equatable, Sendable 
         switch cabinetState {
         case .ready:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Сервер доступен",
-                tileDetail: "Вход выполнен",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.serverAvailable"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.signedIn"),
                 systemImage: "checkmark.circle",
                 tone: .success
             )
         case .loading:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Проверяем сервер",
-                tileDetail: "Подключаемся…",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.checkingServer"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.connecting"),
                 systemImage: "clock",
                 tone: .neutral
             )
         case .offline, .timeout, .serverUnavailable:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Сервер недоступен",
-                tileDetail: "Записи остаются на этом Mac",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.serverUnavailable"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.staysOnMac"),
                 systemImage: "wifi.slash",
                 tone: .error
             )
         case .expiredSession:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Нужен вход",
-                tileDetail: "Откройте кабинет заново",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.signInNeeded"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.reopenCabinet"),
                 systemImage: "person.crop.circle.badge.exclamationmark",
                 tone: .warning
             )
         case .workspaceReselectionRequired:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Нужно выбрать пространство",
-                tileDetail: "Войдите снова, чтобы продолжить",
+                tileTitle: GrafL10n.tr("cabinet.title.workspaceReselect"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.reselectDetail"),
                 systemImage: "person.crop.circle.badge.xmark",
                 tone: .warning
             )
         case .accessDenied:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Нет доступа",
-                tileDetail: "Обратитесь к владельцу пространства",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.noAccess"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.contactOwner"),
                 systemImage: "lock.trianglebadge.exclamationmark",
                 tone: .warning
             )
         case .notFound:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Встреча не найдена",
-                tileDetail: "Откройте список встреч",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.meetingNotFound"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.openList"),
                 systemImage: "questionmark.folder",
                 tone: .warning
             )
         case .malformedResponse:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Не удалось загрузить",
-                tileDetail: "Повторите попытку позже",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.loadFailed"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.tryLater"),
                 systemImage: "exclamationmark.triangle",
                 tone: .warning
             )
         case .blockedRoute:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Кабинет не открылся",
-                tileDetail: "Откройте GRAF в браузере",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.blockedTitle"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.openInBrowser"),
                 systemImage: "hand.raised",
                 tone: .warning
             )
         case .notConfigured:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Локальный режим",
-                tileDetail: "Записи остаются на этом Mac",
+                tileTitle: GrafL10n.tr("shell.cabinetStatus.localMode"),
+                tileDetail: GrafL10n.tr("shell.cabinetStatus.staysOnMac"),
                 systemImage: "wifi.slash",
                 tone: .warning
             )

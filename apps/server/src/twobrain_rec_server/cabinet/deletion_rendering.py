@@ -15,6 +15,7 @@ from twobrain_rec_server.cabinet.rendering_shared import (
 )
 from twobrain_rec_server.cabinet.templates import render_template, trusted_component_html
 from twobrain_rec_server.cabinet.view_models import AccountProfileView
+from twobrain_rec_server.i18n import t
 
 
 def render_deletion_report_page(
@@ -28,7 +29,7 @@ def render_deletion_report_page(
 ) -> str:
     content = _render_deletion_report_content(meeting_title, report, embedded=embedded)
     return _page_shell(
-        "Отчет удаления",
+        t("Отчет удаления", "Deletion report"),
         content,
         embedded=embedded,
         profile=profile,
@@ -67,28 +68,31 @@ def _render_deletion_report_content(
         bounded_copy=report.bounded_copy,
         bounded_copy_text=_ui_text(report.bounded_copy),
         artifact_band=trusted_component_html(
-            _render_report_band("Файлы под контролем GRAF", report.artifact_states),
+            _render_report_band(t("Файлы под контролем GRAF", "Files controlled by GRAF"), report.artifact_states),
             source="deletion_report.band",
         ),
         backup_band=trusted_component_html(
-            _render_report_band("Резервные копии", [report.backup]),
+            _render_report_band(t("Резервные копии", "Backups"), [report.backup]),
             source="deletion_report.band",
         ),
         dependencies_band=trusted_component_html(
-            _render_report_band("Внешние зависимости", report.dependencies),
+            _render_report_band(t("Внешние зависимости", "External dependencies"), report.dependencies),
             source="deletion_report.band",
         ),
         egress_limits_band=trusted_component_html(
-            _render_report_band("Ограничения после выгрузки", report.post_egress_limits),
+            _render_report_band(t("Ограничения после выгрузки", "Post-export limits"), report.post_egress_limits),
             source="deletion_report.band",
         ),
         local_purge=trusted_component_html(_render_local_purge_tasks(report.local_purge), source="deletion_report.local_purge"),
         activity=trusted_component_html(_render_lifecycle_activity(report.activity), source="deletion_report.activity"),
-        analytics_limits=(
+        analytics_limits=t(
             "Аналитика продукта хранит только псевдонимизированные метаданные. GRAF удаляет только свои записи связи "
             "и пробелов (bridge и gap records); сводки у провайдеров, отчеты Яндекс Метрики по офлайн-конверсиям и "
             "уже выгруженные снимки дашбордов могут требовать отдельного ручного обращения к провайдеру и не считаются "
-            "полным удалением везде."
+            "полным удалением везде.",
+            "Product analytics stores only pseudonymized metadata. GRAF deletes only its own bridge and gap records; "
+            "provider summaries, Yandex Metrika offline conversion reports, and previously exported dashboard snapshots "
+            "may require a separate request to the provider and are not treated as complete deletion everywhere.",
         ),
     )
 
@@ -107,6 +111,8 @@ def _render_report_band(title: str, rows: list[ArtifactDeletionState]) -> str:
 
 def _render_report_artifact_row(row: ArtifactDeletionState) -> str:
     reason = row.safe_reason or row.label
+    if "agent_content_delivered" in reason:
+        reason = "Delivered copies are outside GRAF control, including texts read by AI agents"
     return f"""
       <div class="state-row">
         <span><strong>{escape(_ui_text(row.label))}</strong><br><span class="muted">{escape(_ui_text(reason))}</span></span>
@@ -151,5 +157,5 @@ def render_deletion_index(rows, *, page, has_more, embedded, profile, csrf_token
         "cabinet/pages/deletion_index_content.html", rows=rows, page=page, has_more=has_more,
         base_path=base_path,
     )
-    return _page_shell("Отчеты об удалении", content, embedded=embedded, profile=profile, csrf_token=csrf_token,
+    return _page_shell(t("Отчеты об удалении", "Deletion reports"), content, embedded=embedded, profile=profile, csrf_token=csrf_token,
                        content_source="deletion_index.content")

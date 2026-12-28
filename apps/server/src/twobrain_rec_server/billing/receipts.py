@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.db.models import ExternalIdentity
+from twobrain_rec_server.i18n import t
 
 
 async def verified_receipt_contact(db, user_id):
@@ -255,8 +256,8 @@ async def merge_confirmed_receipt_registration(
 
 def receipt_label(state: ReceiptState) -> str:
     return {
-        ReceiptState.UNKNOWN: "Чек пока не найден",
-        ReceiptState.AVAILABLE: "Чек зарегистрирован",
-        ReceiptState.PENDING: "Чек формируется",
-        ReceiptState.FAILED: "Чек временно недоступен",
+        ReceiptState.UNKNOWN: t("Чек пока не найден", "Receipt not found yet"),
+        ReceiptState.AVAILABLE: t("Чек зарегистрирован", "Receipt issued"),
+        ReceiptState.PENDING: t("Чек формируется", "Receipt is being issued"),
+        ReceiptState.FAILED: t("Чек временно недоступен", "Receipt temporarily unavailable"),
     }[state]

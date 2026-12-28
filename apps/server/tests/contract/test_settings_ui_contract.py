@@ -210,7 +210,7 @@ def test_settings_binary_controls_use_shared_switches_and_segmented_theme() -> N
     assert "Письма с новостями и советами" not in notifications
     assert "Подсказки в GRAF" not in notifications
     assert "Новости и помощь в использовании GRAF." not in notifications
-    assert "В приложении на Mac" in notifications
+    assert "В приложении GRAF" in notifications
     assert "Результаты встреч и записи, которыми с вами поделились, сохраняются в истории без звука." not in notifications
     assert 'href="/notifications"' in notifications
 
@@ -235,7 +235,7 @@ def test_recording_settings_keep_native_boundary_copy_compact() -> None:
     page = render_settings_page(category="recording")
     embedded_page = render_settings_page(category="recording", embedded=True)
 
-    assert "Откройте GRAF на нужном Mac" in page
+    assert "Откройте приложение GRAF на вашем компьютере" in page
     assert "settings-boundary-list" not in page
     assert "Здесь нельзя включить запись для всех встреч" not in page
     assert "Веб-интерфейс показывает результат записи" not in page
@@ -253,7 +253,7 @@ def test_recording_settings_keep_native_boundary_copy_compact() -> None:
     assert 'aria-live="polite"' in embedded_page
 
     assert "Нет приложения GRAF?" not in embedded_page
-    assert 'href="/download">Скачать GRAF для macOS</a>' in page
+    assert 'href="/download">Скачать приложение GRAF</a>' in page
 
 
 def test_settings_forms_share_dirty_state_and_one_preferences_submit_handler() -> None:
@@ -470,9 +470,9 @@ def test_settings_accessibility_contract_preserves_dialog_focus_and_form_state()
 def test_product_settings_hide_new_destructive_form_and_preserve_locale() -> None:
     profile = AccountProfileView("Тест", "owner@example.test", locale="en-US")
     page = render_settings_page(category="account", account_surface=AccountSettingsSurface(profile=profile))
-    assert '<select id="account-locale"' not in page
-    assert 'name="locale" value="en-US"' in page
-    assert re.search(r'<details[^>]*>\s*<summary><h2 id="account-close-title">Закрыть аккаунт</h2></summary>.*?name="confirm_close".*?</details>', page, re.DOTALL)
+    assert '<select id="account-locale" name="locale"' in page
+    assert '<option value="en-US" selected>English</option>' in page
+    assert re.search(r'<details[^>]*>\s*<summary[^>]*><h2 id="account-close-title"[^>]*>Закрыть аккаунт</h2></summary>.*?name="confirm_close".*?</details>', page, re.DOTALL)
     assert 'IANA' not in page
 
 

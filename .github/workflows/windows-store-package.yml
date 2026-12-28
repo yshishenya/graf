@@ -225,7 +225,7 @@ jobs:
             # Launch and recording payload. A package without these installs but
             # cannot run or cannot play a recording back.
             $required = @(
-              'AppxManifest.xml', 'GrafWindowsApp.exe',
+              'AppxManifest.xml', 'GrafWindowsApp.exe', 'graf-browser-bridge-host.exe',
               'vcruntime140.dll', 'msvcp140.dll', 'WebView2Loader.dll',
               'avcodec-61.dll', 'avformat-61.dll', 'avutil-59.dll'
             )

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ page_title }}</title>
+    {% include "public/_meta.html" %}
+    <meta
+      name="description"
+      content="Политика конфиденциальности браузерного расширения GRAF Meeting Bridge."
+    >
+    <meta name="theme-color" content="#05090a">
+    <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}">
+    <link rel="stylesheet" href="{{ public_static_asset_url('landing.css') }}">
+  </head>
+  <body>
+    <a class="skip-link" href="#main">К содержанию</a>
+    <div class="site-shell legal-shell">
+      <header class="site-header" aria-label="GRAF">
+        <a class="brand" href="/" aria-label="GRAF" translate="no">GRAF</a>
+        <nav class="top-nav" aria-label="Основные разделы">
+          <a href="/">Главная</a>
+          <a href="/download">Скачать</a>
+          <a href="/privacy">Политика данных</a>
+        </nav>
+      </header>
+
+      <main id="main" class="legal-page">
+        <p class="section-label">Конфиденциальность расширения</p>
+        <h1>Политика конфиденциальности GRAF Meeting Bridge</h1>
+        <p class="legal-status">Редакция от 21 декабря 2026 года</p>
+
+        <section class="legal-section" aria-labelledby="ext-purpose">
+          <h2 id="ext-purpose">1. Назначение</h2>
+          <p>
+            Расширение <strong>GRAF Meeting Bridge</strong> помогает установленному
+            на вашем компьютере приложению <strong>GRAF Desktop</strong> точнее
+            определять начало и завершение онлайн-встреч в фоновых вкладках браузеров
+            (Chrome, Яндекс Браузер, Microsoft Edge, Brave, Vivaldi, Opera, Arc и Firefox).
+          </p>
+        </section>
+
+        <section class="legal-section" aria-labelledby="ext-data">
+          <h2 id="ext-data">2. Какие данные передаются</h2>
+          <p>
+            Расширение <strong>не отправляет данные в интернет</strong> и не делает
+            собственных сетевых запросов. Минимальные обезличенные метаданные
+            передаются <strong>только локально</strong> на том же устройстве через
+            системный канал Native Messaging (<code>pro.2brain.graf.bridge</code>) в
+            приложение GRAF Desktop:
+          </p>
+          <ul>
+            <li><code>origin</code> — только схема и домен сайта (без пути, параметров ссылки и якорей);</li>
+            <li><code>pathClass</code> — укрупненный тип страницы (<code>meeting_room</code>, <code>landing</code>, <code>settings</code>, <code>page</code>);</li>
+            <li><code>pageState</code> — состояние вкладки (<code>joined_meeting</code>, <code>waiting_room</code>, <code>join_page</code>, <code>landing_page</code>, <code>unknown</code>);</li>
+            <li><code>sanitizedTitle</code> — очищенный заголовок вкладки (целиком отбрасывается, если содержит ссылку, адрес почты, похожий на токен фрагмент или состоит из кода комнаты);</li>
+            <li><code>micActive</code>, <code>micMuteState</code>, <code>audible</code> — признаки активности звука и микрофона;</li>
+            <li><code>browser</code>, <code>tabId</code>, <code>observedAt</code> — тип браузера, временный номер вкладки и время наблюдения.</li>
+          </ul>
+        </section>
+
+        <section class="legal-section" aria-labelledby="ext-never">
+          <h2 id="ext-never">3. Что расширение никогда не читает и не собирает</h2>
+          <ul>
+            <li>текст и содержимое веб-страниц, сообщений чатов, презентаций и форм;</li>
+            <li>путь URL, query-параметры, фрагменты (<code>#...</code>), инвайт-коды и токены ссылок;</li>
+            <li>cookies, локальное хранилище сайтов, историю просмотров, логины и пароли;</li>
+            <li>аудиопоток, видеопоток или снимки экрана.</li>
+          </ul>
+          <p>
+            Данные не продаются, не передаются рекламным сетям и не используются
+            для профилирования пользователей.
+          </p>
+        </section>
+
+        <section class="legal-section" aria-labelledby="ext-permissions">
+          <h2 id="ext-permissions">4. Зачем нужны разрешения браузера</h2>
+          <ul>
+            <li><code>tabs</code> — чтобы получать домен вкладки, признак воспроизведения звука и событие закрытия вкладки;</li>
+            <li><code>nativeMessaging</code> — чтобы передавать метаданные локальному приложению GRAF Desktop;</li>
+            <li><code>https://*/*</code> — чтобы определять встречи на любых корпоративных и self-hosted платформах (Jitsi, BigBlueButton, LiveKit и других), чьи домены невозможно перечислить заранее.</li>
+          </ul>
+        </section>
+
+        <section class="legal-section" aria-labelledby="ext-summary-en">
+          <h2 id="ext-summary-en">5. English Summary</h2>
+          <p>
+            GRAF Meeting Bridge sends minimal tab status metadata (domain origin only,
+            coarse page class, meeting state, sanitized title, browser name, tab ID,
+            timestamp, audio/microphone flags) strictly locally to the installed GRAF
+            Desktop app via Native Messaging (<code>pro.2brain.graf.bridge</code>).
+            It makes no remote network requests and never reads or collects page bodies,
+            chats, URL paths/query parameters, cookies, passwords, tokens, or audio/video streams.
+          </p>
+        </section>
+
+        <section class="legal-section" aria-labelledby="ext-contact">
+          <h2 id="ext-contact">6. Контакты</h2>
+          <p>
+            Оператор: Индивидуальный предприниматель Шишеня Ян Александрович.
+            По вопросам конфиденциальности:
+            <a href="mailto:yan@shishenya.ru">yan@shishenya.ru</a>.
+            Общая политика обработки данных GRAF доступна на
+            <a href="/privacy">rec.2brain.pro/privacy</a>.
+          </p>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

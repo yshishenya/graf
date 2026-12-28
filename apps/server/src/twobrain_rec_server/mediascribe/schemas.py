@@ -181,6 +181,9 @@ class MediaScribeCapabilitiesResponse(MediaScribeModel):
     summary_requested_by_default: bool = True
     summary_supported: bool = True
     supported_media_extensions: list[str] = Field(default_factory=list)
+    supported_languages: list[str] = Field(default_factory=list)
+    default_language: str | None = None
+    language_selection_modes: list[str] = Field(default_factory=list)
     headers: MediaScribeResponseHeaders = Field(default_factory=MediaScribeResponseHeaders)
     http_status: int | None = None
 
@@ -222,6 +225,7 @@ class MediaScribeJobSnapshotResponse(MediaScribeModel):
     next_retry_at: str | None = None
     result_available: bool = False
     idempotency_replayed: bool = False
+    requested_language: str | None = None
     num_speakers: int | None = Field(default=None, ge=1)
     error_message: str | None = None
     error_code: str | None = None
@@ -366,6 +370,8 @@ class MediaScribeResult(MediaScribeModel):
     external_job_id: str = Field(min_length=1)
     job: MediaScribeJobSnapshotResponse | None = None
     language: str | None = None
+    requested_language: str | None = None
+    detected_languages: dict[str, float] | None = None
     transcript_status: ProcessingAvailabilityStatus = ProcessingAvailabilityStatus.UNAVAILABLE
     transcript_reason: str | None = None
     failure_reason: str | None = None

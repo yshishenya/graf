@@ -1,36 +1,36 @@
-{% import "cabinet/components/sections.html" as sections %}
+{% import "cabinet/components/sections.html" as sections with context %}
 <main id="cabinet-main" class="cabinet-main billing-page billing-storage-page" tabindex="-1">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content">
       <header class="cabinet-topbar settings-page__topbar">
-        <div class="page-title"><h1>Объем хранения</h1><p class="muted">В тариф «Личный» включено 5 ГБ. Больше места — с шагом 5 ГБ.</p></div>
+        <div class="page-title"><h1>{{ _("Объем хранения", "Storage capacity") }}</h1><p class="muted">{{ _("В тариф «Личный» включено 5 ГБ. Больше места — с шагом 5 ГБ.", "Personal plan includes 5 GB. Add more storage in 5 GB increments.") }}</p></div>
       </header>
       <section class="settings-section cabinet-card" aria-labelledby="billing-storage-title">
-        <h2 id="billing-storage-title">Ваше хранилище</h2>
-        {% if result|default(None) == "unavailable" %}<p class="notice notice--error" role="alert">Данные хранилища временно недоступны. Объемы и платные действия скрыты; обновите страницу позже.</p>
+        <h2 id="billing-storage-title">{{ _("Ваше хранилище", "Your storage") }}</h2>
+        {% if result|default(None) == "unavailable" %}<p class="notice notice--error" role="alert">{{ _("Данные хранилища временно недоступны. Объемы и платные действия скрыты; обновите страницу позже.", "Storage details are temporarily unavailable. Capacities and paid actions are hidden; please refresh later.") }}</p>
         {% else %}
-        <p class="billing-storage-amount"><strong>{{ current_capacity_label|default("объем уточняется") }}</strong> <span class="muted">сейчас доступно</span></p>
+        <p class="billing-storage-amount"><strong>{{ current_capacity_label|default(_("объем уточняется", "checking capacity")) }}</strong> <span class="muted">{{ _("сейчас доступно", "currently available") }}</span></p>
         {% if eligible %}
-        {% if result|default(None) == "scheduled" %}<p role="status" class="notice">Объем следующего периода сохранен. Сейчас списания не было.</p>{% endif %}
-        {% if result|default(None) == "schedule_canceled" %}<p role="status" class="notice">Отложенный выбор отменен.</p>{% endif %}
-        {% if next_capacity_label|default(None) %}<p>Следующий неоплаченный период после {{ paid_through_label }}: {{ next_capacity_label }} всего.</p>
-        <form action="/billing/storage/cancel-selection" method="post">{{ sections.csrf_field(csrf_token) }}<input type="hidden" name="selection_version" value="{{ selection_version }}"><button class="button quiet" type="submit">Отменить выбор следующего объема</button></form>{% endif %}
+        {% if result|default(None) == "scheduled" %}<p role="status" class="notice">{{ _("Объем следующего периода сохранен. Сейчас списания не было.", "Next-period storage capacity saved. You were not charged.") }}</p>{% endif %}
+        {% if result|default(None) == "schedule_canceled" %}<p role="status" class="notice">{{ _("Отложенный выбор отменен.", "Scheduled selection canceled.") }}</p>{% endif %}
+        {% if next_capacity_label|default(None) %}<p>{{ _("Следующий неоплаченный период после {date}: {capacity} всего.", "Next unpaid period after {date}: {capacity} total.", date=paid_through_label, capacity=next_capacity_label) }}</p>
+        <form action="/billing/storage/cancel-selection" method="post">{{ sections.csrf_field(csrf_token) }}<input type="hidden" name="selection_version" value="{{ selection_version }}"><button class="button quiet" type="submit">{{ _("Отменить выбор следующего объема", "Cancel scheduled capacity change") }}</button></form>{% endif %}
 
         {% endif %}
         {% if eligible and billing_enabled %}
         {% if storage_preview_error|default(None) %}<p id="billing-storage-preview-error" class="notice notice--error" role="alert">{{ storage_preview_error }}</p>{% endif %}
         {% include "cabinet/components/billing_storage_editor.html" %}
-        <p>Уменьшение — со следующего неоплаченного периода. Файлы не удаляются.</p>
+        <p>{{ _("Уменьшение — со следующего неоплаченного периода. Файлы не удаляются.", "Downgrades take effect on the next unpaid period. Files are never deleted.") }}</p>
         {% elif not billing_enabled %}
-        <p role="status">Платные дополнения пока недоступны.</p>
+        <p role="status">{{ _("Платные дополнения пока недоступны.", "Paid add-ons are currently unavailable.") }}</p>
         {% else %}
-        <p role="status">Дополнение доступно только на тарифе «Личный».</p>
-        <a class="button primary" href="/billing/checkout">Выбрать тариф «Личный»</a>
+        <p role="status">{{ _("Дополнение доступно только на тарифе «Личный».", "This add-on is only available on the Personal plan.") }}</p>
+        <a class="button primary" href="/billing/checkout">{{ _("Выбрать тариф «Личный»", "Choose Personal plan") }}</a>
         {% endif %}
         {% endif %}
-        {% if eligible and result|default(None) != "unavailable" %}<details class="billing-storage-details"><summary>Условия и оплаченные периоды</summary><noscript><p>Полную сумму тарифа с выбранным местом проверьте на следующем шаге.</p></noscript><p>Место занимают сохраненные аудиозаписи. Объем не накапливается каждый месяц. Встречи можно обрабатывать без сохранения аудио.</p>{% if storage_timeline|default([]) %}<ul class="billing-storage-periods">{% for period in storage_timeline %}<li><span>{{ period.capacity }}{% if period.bonus %} · бонусный срок{% endif %}</span><span class="muted">{{ period.start }} — {{ period.end }}</span></li>{% endfor %}</ul>{% endif %}</details>{% endif %}
+        {% if eligible and result|default(None) != "unavailable" %}<details class="billing-storage-details"><summary>{{ _("Условия и оплаченные периоды", "Terms & paid periods") }}</summary><noscript><p>{{ _("Полную сумму тарифа с выбранным местом проверьте на следующем шаге.", "Review the full plan price with the selected storage on the next step.") }}</p></noscript><p>{{ _("Место занимают сохраненные аудиозаписи. Объем не накапливается каждый месяц. Встречи можно обрабатывать без сохранения аудио.", "Saved audio recordings use storage. Capacity does not roll over each month. You can process meetings without saving audio.") }}</p>{% if storage_timeline|default([]) %}<ul class="billing-storage-periods">{% for period in storage_timeline %}<li><span>{{ period.capacity }}{% if period.bonus %} · {{ _("бонусный срок", "bonus period") }}{% endif %}</span><span class="muted">{{ period.start }} — {{ period.end }}</span></li>{% endfor %}</ul>{% endif %}</details>{% endif %}
       </section>
-      <nav class="billing-storage-footer" aria-label="Навигация хранилища"><a href="/billing/usage">← Использование и хранение</a><a href="/billing/history#billing-help">Помощь с оплатой</a></nav>
+      <nav class="billing-storage-footer" aria-label="{{ _('Навигация хранилища', 'Storage navigation') }}"><a href="/billing/usage">{{ _("← Использование и хранение", "← Usage & storage") }}</a><a href="/billing/history#billing-help">{{ _("Помощь с оплатой", "Billing help") }}</a></nav>
     </div>
   </div>
 </main>

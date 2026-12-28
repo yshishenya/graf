@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-host="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
+host="${TWOBRAIN_DEPLOY_HOST:-ru-gpu}"
 path="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 trigger="unspecified"
 prior_state_reference="${TWOBRAIN_PRIOR_STATE_REFERENCE:-}"

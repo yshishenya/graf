@@ -65,6 +65,7 @@ public final class MeetingDetectionTelemetryRollupStore: @unchecked Sendable {
         decision: MeetingDetectionCandidateDecision,
         registryVersion: String,
         settings: MeetingDetectionSettings,
+        userRememberedCount: Int = 0,
         now: Date? = nil
     ) throws -> MeetingDetectionTelemetryDocument {
         try queue.sync {
@@ -74,13 +75,74 @@ public final class MeetingDetectionTelemetryRollupStore: @unchecked Sendable {
                 settings: settings,
                 day: timestamp
             )
-            let rollup = Self.rollup(from: observation, decision: decision)
+            let rollup = Self.rollup(
+                from: observation,
+                decision: decision,
+                userRememberedCount: userRememberedCount
+            )
             document.unknownNativeAppRollups.append(rollup)
             document.resourceRollup.diskBytesWritten += 1
             try save(document, for: timestamp)
             _ = try pruneLocked(now: timestamp, maxAgeDays: 14, maxTotalBytes: 1_000_000)
             return document
         }
+    }
+
+    public func recordBrowserDomainObservation(
+        rawDomain: String,
+        candidateScore: Int,
+        reasons: [MeetingDetectionCandidateReason] = [.stableMicDuration],
+        manualRecordNearbyCount: Int = 0,
+        calendarOrJoinHintCount: Int = 0,
+        userRememberedCount: Int = 0,
+        registryVersion: String,
+        settings: MeetingDetectionSettings,
+        now: Date? = nil
+    ) throws -> MeetingDetectionTelemetryDocument? {
+        guard let host = Self.sanitizedBareDomain(rawDomain) else { return nil }
+        return try queue.sync {
+            let timestamp = now ?? clock()
+            var document = try loadOrCreateDocument(
+                registryVersion: registryVersion,
+                settings: settings,
+                day: timestamp
+            )
+            let allowRaw = settings.uploadMode == .automaticCandidateUpload &&
+                settings.unknownIdentityUploadAllowed &&
+                candidateScore >= 4
+            let rollup = MeetingDetectionUnknownBrowserDomainRollup(
+                identityMode: allowRaw ? "raw_candidate_allowed" : "redacted",
+                uploadEligibility: allowRaw ? "server_candidate_upload" : "local_only_low_score",
+                candidateScore: min(20, max(0, candidateScore)),
+                candidateReasons: reasons.isEmpty ? [.stableMicDuration] : reasons,
+                domain: allowRaw ? host : nil,
+                stableObservationCount: 1,
+                manualRecordNearbyCount: max(0, manualRecordNearbyCount),
+                calendarOrJoinHintCount: max(0, calendarOrJoinHintCount),
+                userRememberedCount: max(0, userRememberedCount)
+            )
+            document.unknownBrowserDomainRollups.append(rollup)
+            document.resourceRollup.diskBytesWritten += 1
+            try save(document, for: timestamp)
+            _ = try pruneLocked(now: timestamp, maxAgeDays: 14, maxTotalBytes: 1_000_000)
+            return document
+        }
+    }
+
+    static func sanitizedBareDomain(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let intranetSuffixes = [".local", ".internal", ".lan", ".home.arpa", ".invalid", ".localhost"]
+        let forbiddenTokens = ["secret", "password", "passcode", "token", "x-amz-", "signed_url", "raw_audio", "transcript_text"]
+        guard !trimmed.isEmpty, trimmed.count <= 200,
+              !trimmed.contains("://"), !trimmed.contains("/"),
+              !trimmed.contains("?"), !trimmed.contains("#"),
+              !trimmed.contains("@"), !trimmed.contains(".."),
+              !intranetSuffixes.contains(where: { trimmed.hasSuffix($0) }),
+              !forbiddenTokens.contains(where: { trimmed.contains($0) }),
+              trimmed.range(of: #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"#, options: .regularExpression) != nil,
+              trimmed.range(of: #"^\d{1,3}(?:\.\d{1,3}){3}$"#, options: .regularExpression) == nil
+        else { return nil }
+        return trimmed
     }
 
     public func pendingDocuments() throws -> [MeetingDetectionTelemetryDocument] {
@@ -125,7 +187,14 @@ public final class MeetingDetectionTelemetryRollupStore: @unchecked Sendable {
                 $0.identityMode == "raw_candidate_allowed" &&
                 $0.bundleId != nil
         }
-        guard !copy.unknownNativeAppRollups.isEmpty || !copy.targetRollups.isEmpty else {
+        copy.unknownBrowserDomainRollups = document.unknownBrowserDomainRollups.filter {
+            $0.uploadEligibility == "server_candidate_upload" &&
+                $0.identityMode == "raw_candidate_allowed" &&
+                $0.domain != nil
+        }
+        guard !copy.unknownNativeAppRollups.isEmpty ||
+                !copy.unknownBrowserDomainRollups.isEmpty ||
+                !copy.targetRollups.isEmpty else {
             return nil
         }
         return copy
@@ -206,7 +275,8 @@ public final class MeetingDetectionTelemetryRollupStore: @unchecked Sendable {
 
     private static func rollup(
         from observation: MeetingDetectionAppObservation,
-        decision: MeetingDetectionCandidateDecision
+        decision: MeetingDetectionCandidateDecision,
+        userRememberedCount: Int = 0
     ) -> MeetingDetectionUnknownNativeAppRollup {
         let isUploadable = decision.shouldUploadCandidateIdentity
         let suppressionReasons = decision.suppressionReasons
@@ -224,7 +294,8 @@ public final class MeetingDetectionTelemetryRollupStore: @unchecked Sendable {
             stableObservationCount: observation.stableObservationCount,
             durationBuckets: .bucket(for: observation.activeDurationSeconds),
             manualRecordNearbyCount: observation.manualRecordNearbyCount,
-            calendarOrJoinHintCount: observation.calendarOrJoinHintCount
+            calendarOrJoinHintCount: observation.calendarOrJoinHintCount,
+            userRememberedCount: max(0, userRememberedCount)
         )
     }
 

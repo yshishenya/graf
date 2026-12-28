@@ -7,9 +7,12 @@
     if (typeof item.generatedTitlePrefix === "string") {
       return `${item.generatedTitlePrefix}${formatMeetingListDate(item.startedAt)}`;
     }
-    if (!GENERATED_CAPTURE_TITLE_RE.test(rawTitle)) return rawTitle || "Запись";
+    if (!GENERATED_CAPTURE_TITLE_RE.test(rawTitle)) return rawTitle || tr("common.recording", "Запись");
     const date = formatMeetingListDate(item.startedAt);
-    return date === "Без даты" ? "Запись" : `Запись ${date}`;
+    const noDate = tr("common.no_date", "Без даты");
+    return date === noDate || date === "Без даты"
+      ? tr("common.recording", "Запись")
+      : tr("local.recording_dated", "Запись {date}", { date });
   };
   const meetingListSort = () => document.querySelector("#meeting-sort")?.value || "started_desc";
   const sortMeetingRows = (list) => {
@@ -47,7 +50,7 @@
     typeof value === "number" && Number.isFinite(value) && value >= 0
       ? window.GRAFTime.formatDuration(value) : "";
   const localRecordingDateLabel = (value) => value && Number.isFinite(Date.parse(value))
-    ? formatMeetingListDate(value) : platformText(formatMeetingListDate(value), 'На этом компьютере');
+    ? formatMeetingListDate(value) : platformText(formatMeetingListDate(value), tr("local.on_this_pc", "На этом компьютере"));
   const localRecordingMatches = (item) => {
     const access = document.querySelector("#meeting-access")?.value;
     const status = document.querySelector("#meeting-status")?.value;
@@ -68,7 +71,7 @@
       empty = document.createElement("p");
       empty.className = "empty-state";
       empty.dataset.deletionEmpty = "";
-      empty.textContent = "Записей пока нет.";
+      empty.textContent = tr("local.empty", "Записей пока нет.");
       host.append(empty);
     } else if (allRows().length) { empty?.remove(); }
     if (host) for (const state of host.querySelectorAll('.empty-state')) state.hidden = localRecordingState !== 'ready' || allRows().length > 0;
@@ -76,8 +79,11 @@
     if (count) {
       const incomplete = document.querySelector('[data-meeting-result-complete="false"]');
       const localState = localRecordingState === 'ready' ? '' : localRecordingState === 'checking'
-        ? ' · локальные записи проверяются' : ' · локальные записи недоступны';
-      count.textContent = `Найдено: ${incomplete ? "больше " : ""}${allRows().length}${localState}`;
+        ? tr("local.state_checking_suffix", " · локальные записи проверяются")
+        : tr("local.state_unavailable_suffix", " · локальные записи недоступны");
+      count.textContent = incomplete
+        ? tr("local.found_more", "Найдено: больше {count}{state}", { count: allRows().length, state: localState })
+        : tr("local.found", "Найдено: {count}{state}", { count: allRows().length, state: localState });
     }
   };
   let localRecordingRows = [];
@@ -130,8 +136,9 @@
     const focusedLocal = focused?.closest("[data-graf-local-recording-row]")?.dataset.grafLocalRecordingId;
     const focusedControl = focused?.matches("[data-meeting-select]") ? "[data-meeting-select]:not(:disabled)"
       : focused?.matches("[data-row-delete]") ? "[data-row-delete]:not(:disabled)"
+      : focused?.dataset.grafLocalRecordingAction === "save" ? '[data-graf-local-recording-action="save"]:not(:disabled)'
       : focused?.dataset.grafLocalRecordingAction === "send" ? '[data-graf-local-recording-action="send"]:not(:disabled)'
-      : "[data-meeting-open]:not(:disabled)";
+      : '[data-meeting-open]:not(:disabled), [data-graf-local-recording-action="open"]:not(:disabled), [data-graf-local-recording-action="save"]:not(:disabled), [data-graf-local-recording-action="send"]:not(:disabled)';
     const existingRows = new Map([...host.querySelectorAll("[data-graf-local-recording-row]")].map(row => [row.dataset.grafLocalRecordingId, row]));
     let transferredFocus = null;
     const restoreLocalFocus = () => {
@@ -184,7 +191,7 @@
       list = document.createElement("ol");
       list.className = "meeting-list";
       list.setAttribute("role", "list");
-      list.setAttribute("aria-label", "Встречи");
+      list.setAttribute("aria-label", tr("common.meetings", "Встречи"));
       list.dataset.grafLocalRecordingList = "";
       host.append(list);
     }
@@ -200,79 +207,105 @@
       const savedDuration = localRecordingDurationLabel(item.durationSeconds);
       row.dataset.sortDuration = savedDuration ? String(item.durationSeconds) : "";
 
+      const leading = document.createElement("span");
+      leading.className = "row-leading";
       const selection = document.createElement("label");
       selection.className = "row-select-hit";
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
+      if (item.canDelete) checkbox.className = "row-check";
       checkbox.dataset.meetingSelect = "";
       checkbox.disabled = !item.canDelete;
       checkbox.checked = selectedMeetingIds.has(`local:${item.id}`);
-      checkbox.setAttribute("aria-label", `Выбрать запись ${localRecordingDisplayTitle(item)}`);
+      checkbox.setAttribute("aria-label", tr("local.select_recording", "Выбрать запись {title}", { title: localRecordingDisplayTitle(item) }));
       selection.append(checkbox);
       const icon = document.createElement("span");
       icon.className = "row-icon";
       icon.dataset.mediaKind = "recording";
       icon.setAttribute("aria-hidden", "true");
       icon.innerHTML = '<svg class="ui-icon" data-icon="audio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"></path><path d="M16 9a5 5 0 0 1 0 6"></path><path d="M19.364 18.364a9 9 0 0 0 0-12.728"></path></svg>';
+      leading.append(selection, icon);
       const content = document.createElement("div");
       content.className = "meeting-content";
       const heading = document.createElement("span");
       heading.className = "meeting-heading";
-      const title = document.createElement(item.canOpen ? "button" : "strong");
-      title.className = `meeting-title row-title${item.canOpen ? " local-recording-open" : ""}`;
+      const supportsSave = Boolean(item.canSave);
+      const supportsLegacyOpen = !supportsSave && Boolean(item.canOpen);
+      const title = document.createElement(supportsLegacyOpen ? "button" : "strong");
+      title.className = `meeting-title row-title${supportsLegacyOpen ? " local-recording-open" : ""}`;
       const displayTitle = localRecordingDisplayTitle(item);
       row.dataset.sortTitle = displayTitle;
       title.textContent = displayTitle;
-      if (item.canOpen) {
+      if (supportsLegacyOpen) {
         title.type = "button";
         title.dataset.meetingOpen = "";
         title.dataset.grafLocalRecordingAction = "open";
         title.dataset.grafLocalRecordingId = item.id;
-        title.setAttribute("aria-label", `Открыть локальную запись ${displayTitle}`);
+        title.setAttribute("aria-label", tr("local.open_recording", "Открыть локальную запись {title}", { title: displayTitle }));
       }
       const duration = document.createElement("span");
       duration.className = "meeting-duration muted";
       const sessionDuration = localRecordingDurationLabel(item.sessionDurationSeconds);
-      duration.textContent = item.showsPartialDuration && savedDuration && sessionDuration
-        ? `Сохранено ${savedDuration} из ${sessionDuration}`
-        : savedDuration || "Длительность неизвестна";
+      duration.textContent = item.showsPartialDuration && savedDuration && sessionDuration && savedDuration !== sessionDuration
+        ? tr("local.saved_partial_duration", "Сохранено {saved} из {total}", { saved: savedDuration, total: sessionDuration })
+        : savedDuration || tr("local.duration_unknown", "Длительность неизвестна");
       heading.append(title, duration);
       const meta = document.createElement("span");
       meta.className = "row-meta";
       meta.textContent = item.status;
       content.append(heading, meta);
-      const actions = document.createElement("span");
-      actions.className = "row-delete-form upload-activity-actions";
+      const actions = document.createElement("div");
+      actions.className = "local-recording-actions";
+      if (supportsSave) {
+        const save = document.createElement("button");
+        save.className = "button quiet upload-activity-action";
+        save.type = "button";
+        save.textContent = "Сохранить аудио";
+        save.setAttribute("aria-label", `Сохранить аудио ${displayTitle}`);
+        save.dataset.grafLocalRecordingAction = "save";
+        save.dataset.grafLocalRecordingId = item.id;
+        actions.append(save);
+      }
       if (item.canSend) {
         const send = document.createElement("button");
         send.className = "button quiet upload-activity-action";
         send.type = "button";
-        send.textContent = "Отправить";
-        send.setAttribute("aria-label", `Отправить запись ${displayTitle}`);
+        send.textContent = tr("common.send", "Отправить");
+        send.setAttribute("aria-label", tr("local.send_recording", "Отправить запись {title}", { title: displayTitle }));
         send.dataset.grafLocalRecordingAction = "send";
         send.dataset.grafLocalRecordingId = item.id;
         actions.append(send);
       }
+      let deleteSlot = null;
       if (item.canDelete) {
+        deleteSlot = document.createElement("span");
+        deleteSlot.className = "row-delete-form";
         const remove = document.createElement("button");
         remove.className = "row-delete icon-button";
         remove.type = "button";
         remove.innerHTML = '<svg class="ui-icon" data-icon="trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
-        remove.setAttribute("aria-label", `Удалить локальную запись ${displayTitle}`);
+        remove.setAttribute("aria-label", tr("local.delete_recording", "Удалить локальную запись {title}", { title: displayTitle }));
         remove.dataset.rowDelete = "";
         remove.dataset.grafLocalRecordingId = item.id;
-        actions.append(remove);
+        deleteSlot.append(remove);
       }
       const time = document.createElement("time");
       time.className = "meeting-date";
       time.id = `graf-local-time-${item.id}`;
-      if (item.canOpen) title.setAttribute("aria-describedby", time.id);
+      const primaryActionControl = supportsLegacyOpen ? title : actions.querySelector('[data-graf-local-recording-action="save"], [data-graf-local-recording-action="send"]');
+      if (primaryActionControl) primaryActionControl.setAttribute("aria-describedby", time.id);
       const timeValue = meetingListSort().startsWith("updated") ? item.updatedAt : item.startedAt;
       if (timeValue && Number.isFinite(Date.parse(timeValue))) time.dateTime = timeValue;
       time.textContent = timeValue && Number.isFinite(Date.parse(timeValue))
-        ? `${meetingListSort().startsWith("updated") ? "Обновлено " : ""}${localRecordingDateLabel(timeValue)}`
+        ? (meetingListSort().startsWith("updated")
+          ? tr("local.updated_at", "Обновлено {date}", { date: localRecordingDateLabel(timeValue) })
+          : localRecordingDateLabel(timeValue))
         : localRecordingDateLabel(timeValue);
-      row.append(selection, icon, content, actions, time);
+      const rowChildren = [leading, content];
+      if (actions.childElementCount) rowChildren.push(actions);
+      if (deleteSlot) rowChildren.push(deleteSlot);
+      rowChildren.push(time);
+      row.append(...rowChildren);
       // Compare the complete rendered output, including localized dates and sort
       // context, while ignoring transient selection/focus mutations on the live row.
       const markup = row.outerHTML;
@@ -306,7 +339,7 @@
           row.querySelectorAll("button, input").forEach(control => { control.disabled = true; });
           row.querySelectorAll("a").forEach(link => { link.removeAttribute("href"); link.setAttribute("aria-disabled", "true"); });
           const status = row.querySelector(".row-meta");
-          if (status) status.textContent = "Удаление ожидает подтверждения";
+          if (status) status.textContent = tr("local.deletion_pending_confirm", "Удаление ожидает подтверждения");
         }
       }
     }
@@ -322,40 +355,60 @@
       details.dataset.nativeDeletionStatus = "";
       details.className = "cabinet-fragment";
       const summary = document.createElement("summary");
-      summary.textContent = "Удаления";
+      summary.textContent = tr("common.deletions", "Удаления");
       details.append(summary, document.createElement("ul"));
       host.after(details);
     }
-    const list = details.querySelector("ul");
-    list.replaceChildren();
+      const list = details.querySelector("ul");
+      list.replaceChildren();
     for (const item of localPending) {
       const row = document.createElement("li");
-      row.textContent = localRecordingDisplayTitle(item) + platformText(": очистка файлов на этом Mac еще не завершена. Повторим попытку автоматически.", ": очистка файлов на этом компьютере еще не завершена. Повторим попытку автоматически.");
+      row.textContent = platformText(
+        tr("local.cleanup_pending_mac", "{title}: очистка файлов на этом Mac еще не завершена. Повторим попытку автоматически.", { title: localRecordingDisplayTitle(item) }),
+        tr("local.cleanup_pending_pc", "{title}: очистка файлов на этом компьютере еще не завершена. Повторим попытку автоматически.", { title: localRecordingDisplayTitle(item) }),
+      );
       list.append(row);
     }
     for (const operation of operations.slice(-100).reverse()) {
       const row = document.createElement("li");
-      const labels = {queued:"Удаление ожидает подключения", sending:"Удаляем…", resolving:"Проверяем, принято ли удаление",
-        accepted:"Запись удалена из списка. Очистка проверяется отдельно.", verified:platformText("Данные этой записи очищены на этом Mac", "Данные этой записи очищены на этом компьютере"), rejected:"Нет права удалить запись"};
-      const waiting = {connection:"Ожидаем подключения для подтверждения удаления", authentication:"Войдите в исходный аккаунт для продолжения удаления",
-        rateLimit:"Сервер попросил подождать. Повторим запрос автоматически", serverUpdate:"Для завершения удаления требуется обновление сервера",
-        localCleanup:platformText("Запись удалена из списка. Не удалось очистить файлы на этом Mac; повторим попытку", "Запись удалена из списка. Не удалось очистить файлы на этом компьютере; повторим попытку")};
-      row.textContent = waiting[operation.waitReason] || labels[operation.phase] || "Состояние удаления неизвестно";
+      const labels = {
+        queued: tr("local.del_queued", "Удаление ожидает подключения"),
+        sending: tr("common.deleting", "Удаляем…"),
+        resolving: tr("local.del_resolving", "Проверяем, принято ли удаление"),
+        accepted: tr("local.del_accepted", "Запись удалена из списка. Очистка проверяется отдельно."),
+        verified: platformText(
+          tr("local.del_verified_mac", "Данные этой записи очищены на этом Mac"),
+          tr("local.del_verified_pc", "Данные этой записи очищены на этом компьютере"),
+        ),
+        rejected: tr("local.del_rejected", "Нет права удалить запись"),
+      };
+      const waiting = {
+        connection: tr("local.del_wait_connection", "Ожидаем подключения для подтверждения удаления"),
+        authentication: tr("local.del_wait_auth", "Войдите в исходный аккаунт для продолжения удаления"),
+        rateLimit: tr("local.del_wait_rate", "Сервер попросил подождать. Повторим запрос автоматически"),
+        serverUpdate: tr("local.del_wait_update", "Для завершения удаления требуется обновление сервера"),
+        localCleanup: platformText(
+          tr("local.del_wait_cleanup_mac", "Запись удалена из списка. Не удалось очистить файлы на этом Mac; повторим попытку"),
+          tr("local.del_wait_cleanup_pc", "Запись удалена из списка. Не удалось очистить файлы на этом компьютере; повторим попытку"),
+        ),
+      };
+      row.textContent = waiting[operation.waitReason] || labels[operation.phase] || tr("local.del_unknown", "Состояние удаления неизвестно");
       const meetingId = operation.receipt?.meeting_id;
       if (typeof meetingId === "string" && /^[0-9a-f-]{36}$/i.test(meetingId)) {
         const report = document.createElement("a");
         report.href = `/desktop/meetings/${meetingId}/deletion-report`;
-        report.textContent = " Состояние удаления";
+        report.textContent = " " + tr("local.del_status_link", "Состояние удаления");
         row.append(report);
       }
       list.append(row);
     }
   };
   const renderDetailLocalPlayback = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const detail = document.querySelector('main[data-meeting-id]');
     const existing = document.querySelector('[data-detail-local-playback]');
     const playback = detailPlayback(detail);
-    const row = localRecordingRows.find(item => item.canOpen && item.meetingId?.toLowerCase() === detail?.dataset.meetingId?.toLowerCase());
+    const row = localRecordingRows.find(item => !item.canSave && item.canOpen && item.meetingId?.toLowerCase() === detail?.dataset.meetingId?.toLowerCase());
     if (!row || !playback || ['deleted', 'deleting'].includes(playback.dataset.playbackState) || playback.dataset.playbackReason === 'access_denied') { existing?.remove(); return; }
     if (existing?.dataset.grafLocalRecordingId === row.id && existing.parentElement === playback) return;
     existing?.remove();
@@ -365,7 +418,7 @@
     button.dataset.detailLocalPlayback = '';
     button.dataset.grafLocalRecordingAction = 'open';
     button.dataset.grafLocalRecordingId = row.id;
-    button.textContent = platformText('Слушать запись с этого Mac', 'Слушать запись с этого компьютера');
+    button.textContent = platformText(tr("local.listen_mac", "Слушать запись с этого Mac"), tr("local.listen_pc", "Слушать запись с этого компьютера"));
     playback.append(button);
   };
   window.GRAFLocalRecordings = {
@@ -385,8 +438,8 @@
           document.querySelector('#meeting-list-region')?.after(inventoryState);
         }
         inventoryState.textContent = localRecordingState === 'checking'
-          ? 'Локальные записи проверяются. Показано последнее подтвержденное состояние.'
-          : 'Не удалось подтвердить список локальных записей. Это не означает, что записей нет. Используйте диагностику GRAF.';
+          ? tr("local.inventory_checking", "Локальные записи проверяются. Показано последнее подтвержденное состояние.")
+          : tr("local.inventory_unavailable", "Не удалось подтвердить список локальных записей. Это не означает, что записей нет. Используйте диагностику GRAF.");
       }
       const nextRows = Array.isArray(rows) ? rows : [];
       const previousRowsById = new Map(localRecordingRows.map(item => [item.id, item]));
@@ -425,7 +478,7 @@
         recovery = document.createElement("p");
         recovery.dataset.localAccountRecovery = "";
         recovery.setAttribute("role", "status");
-        recovery.textContent = "Некоторые локальные записи скрыты: их аккаунт не подтвержден. Войдите в исходный аккаунт и дождитесь подключения. Если записи не появились, используйте диагностику GRAF. Файлы сохранены.";
+        recovery.textContent = tr("local.account_recovery", "Некоторые локальные записи скрыты: их аккаунт не подтвержден. Войдите в исходный аккаунт и дождитесь подключения. Если записи не появились, используйте диагностику GRAF. Файлы сохранены.");
         document.querySelector("#meeting-list-region")?.after(recovery);
       }
       const rejected = operations.some(operation => operation.phase === "rejected" && nativeDeletionOperations.some(previous => previous.id === operation.id && previous.phase !== "rejected"));
@@ -503,11 +556,15 @@
     if (version === 2) payload.localOnlyIds = localOnlyIds;
     window.webkit.messageHandlers.grafLocalRecording.postMessage(payload);
   });
-  const rowPrimaryFocusTarget = (row) => row?.querySelector("[data-meeting-open], [data-graf-local-recording-action=\"open\"]")
-    || row?.querySelector("[data-meeting-select]:not(:disabled)") || null;
+  const rowPrimaryFocusTarget = (row) => row?.querySelector('[data-meeting-open], [data-graf-local-recording-action="open"]:not(:disabled), [data-graf-local-recording-action="save"]:not(:disabled), [data-graf-local-recording-action="send"]:not(:disabled)')
+    || row?.querySelector("[data-meeting-select]:not(:disabled)")
+    || row?.querySelector("[data-row-delete]:not(:disabled)") || null;
   const selectableRows = () => allRows().filter((row) => row.querySelector("[data-meeting-select]:not(:disabled)"));
   const selectedRows = () => selectableRows().filter((row) => row.querySelector("[data-meeting-select]")?.checked);
-  const deletingLabel = (value) => `Вы удаляете ${value} ${plural(value, "запись", "записи", "записей")}.`;
+  const deletingLabel = (value) => tr("local.deleting_count", "Вы удаляете {count} {unit}.", {
+    count: value,
+    unit: trPlural(value, ["запись", "записи", "записей"], ["recording", "recordings"]),
+  });
 
   const publishDeletionFeedback = (message, state = "warning") => {
     const target = document.querySelector("#delete-feedback-region");

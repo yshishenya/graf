@@ -1,4 +1,5 @@
 #include "NativeSettingsBridge.h"
+#include "../Support/AppStrings.h"
 #include "../Contracts/JsonString.h"
 #include <charconv>
 
@@ -92,8 +93,24 @@ bool isNotificationSettingsRoute(std::string_view url) noexcept {
     return path && *path == "/desktop/settings/notifications";
 }
 
+bool isAgentsSettingsRoute(std::string_view url) noexcept {
+    const auto schemeEnd = url.find("://");
+    if (schemeEnd == std::string_view::npos) return false;
+    const auto pathStart = url.find('/', schemeEnd + 3);
+    if (pathStart == std::string_view::npos) return false;
+    const auto remainder = url.substr(pathStart);
+    if (remainder.find('#') != std::string_view::npos) return false;
+    const auto queryPos = remainder.find('?');
+    if (queryPos == std::string_view::npos) {
+        return remainder == "/desktop/settings/agents";
+    }
+    if (remainder.substr(0, queryPos) != "/desktop/settings/agents") return false;
+    const auto query = remainder.substr(queryPos + 1);
+    return query == "result=revoked" || query == "result=not_found";
+}
+
 bool isSettingsRoute(std::string_view url) noexcept {
-    return isRecordingSettingsRoute(url) || isNotificationSettingsRoute(url);
+    return isRecordingSettingsRoute(url) || isNotificationSettingsRoute(url) || isAgentsSettingsRoute(url);
 }
 
 std::string settingsReply(const std::vector<Target>& targets) {
@@ -126,7 +143,9 @@ std::string settingsReply(const std::vector<Target>& targets,
         result += ",\"microphone\":{\"selectedID\":";
         result += quoteJson(microphone->selectedId);
         result += ",\"defaultLabel\":";
-        result += quoteJson(microphone->defaultLabel.empty() ? "По умолчанию Windows" : microphone->defaultLabel);
+        result += quoteJson(microphone->defaultLabel.empty()
+            ? AppStrings::TextUtf8(StringId::InspectorMicDefaultWindows)
+            : std::string_view(microphone->defaultLabel));
         result += ",\"inputs\":[";
         bool firstInput = true;
         for (const auto& input : microphone->inputs) {
@@ -317,8 +336,8 @@ std::string notificationSettingsReply(const NotificationPreferences& preferences
     result += ",\"quiet\":"; result += boolean(preferences.quiet);
     result += ",\"offsetMinutes\":" + std::to_string(preferences.offsetMinutes) + "},\"canEdit\":";
     result += boolean(canEdit);
-    result += ",\"message\":" + quoteJson(message.substr(0, 512));
-    if (!error.empty()) result += ",\"error\":" + quoteJson(error.substr(0, 512));
+    result += ",\"message\":" + quoteJson(truncateUtf8(message, 512));
+    if (!error.empty()) result += ",\"error\":" + quoteJson(truncateUtf8(error, 512));
     result += "}";
     return result;
 }
@@ -335,8 +354,8 @@ std::string localCacheReply(const LocalCachePreferences& preferences,
     result += ",\"usedBytes\":" + std::to_string(usedBytes);
     result += ",\"limitBytes\":" + std::to_string(limitBytes);
     result += ",\"freedBytes\":" + std::to_string(freedBytes);
-    result += ",\"message\":" + quoteJson(message.substr(0, 512));
-    if (!error.empty()) result += ",\"error\":" + quoteJson(error.substr(0, 512));
+    result += ",\"message\":" + quoteJson(truncateUtf8(message, 512));
+    if (!error.empty()) result += ",\"error\":" + quoteJson(truncateUtf8(error, 512));
     result += "}";
     return result;
 }
@@ -393,9 +412,125 @@ bool applyLocalCacheSetting(LocalCachePreferences& preferences, const LocalCache
     return true;
 }
 
+std::string_view truncateUtf8(std::string_view value, std::size_t maxBytes) noexcept {
+    if (value.size() <= maxBytes) return value;
+    std::size_t index = 0;
+    while (index < value.size()) {
+        const unsigned char lead = static_cast<unsigned char>(value[index]);
+        std::size_t length = 1;
+        if (lead < 0x80u) length = 1;
+        else if ((lead & 0xE0u) == 0xC0u) length = 2;
+        else if ((lead & 0xF0u) == 0xE0u) length = 3;
+        else if ((lead & 0xF8u) == 0xF0u) length = 4;
+        if (index + length > maxBytes || index + length > value.size()) break;
+        index += length;
+    }
+    return value.substr(0, index);
+}
+
+bool isKnownAgentProvider(std::string_view provider) noexcept {
+    return provider == "claude_web" || provider == "chatgpt_web" ||
+           provider == "claude_code" || provider == "codex" ||
+           provider == "cursor" || provider == "vscode" ||
+           provider == "gemini_cli" || provider == "antigravity";
+}
+
+std::optional<AgentConnectorRequest> parseAgentConnectorRequest(std::string_view json, std::string_view currentNonce) {
+    if (json.size() > 4096 || currentNonce.empty()) return std::nullopt;
+    const auto fields = DesktopApiClient::jsonObjectFields(json);
+    if (!fields) return std::nullopt;
+    const auto value = [&](std::string_view key) -> std::string_view {
+        const auto it = fields->find(key); return it == fields->end() ? std::string_view{} : it->second;
+    };
+    if (value("version") != "1" || value("nonce") != quoteJson(currentNonce)) return std::nullopt;
+    AgentConnectorRequest result;
+    const auto action = value("action");
+    if (action == "\"detect\"") result.action = AgentConnectorAction::detect;
+    else if (action == "\"cancel\"") result.action = AgentConnectorAction::cancel;
+    else if (action == "\"connect\"") result.action = AgentConnectorAction::connect;
+    else if (action == "\"disconnect_local\"") result.action = AgentConnectorAction::disconnectLocal;
+    else return std::nullopt;
+    if (result.action == AgentConnectorAction::detect || result.action == AgentConnectorAction::cancel) {
+        return fields->size() == 3 ? std::optional<AgentConnectorRequest>(result) : std::nullopt;
+    }
+    if (fields->size() != 4) return std::nullopt;
+    const auto rawProvider = value("provider");
+    std::string provider;
+    if (!json_detail::decodeString(rawProvider, 64, false, [&](char byte) { provider += byte; })) return std::nullopt;
+    if (!isKnownAgentProvider(provider)) return std::nullopt;
+    result.provider = std::move(provider);
+    return result;
+}
+
+std::optional<AgentConnectorPayload> parseAgentConnectorPayload(std::string_view json, std::string_view currentNonce) {
+    if (json.size() > 8192) return std::nullopt;
+    const auto fields = DesktopApiClient::jsonObjectFields(json);
+    if (!fields || fields->size() != 3) return std::nullopt;
+    const auto handler = fields->find("handler"), id = fields->find("requestId"), request = fields->find("request");
+    if (handler == fields->end() || handler->second != "\"grafAgentConnectors\"" ||
+        id == fields->end() || request == fields->end()) {
+        return std::nullopt;
+    }
+    AgentConnectorPayload result;
+    const auto parsed = std::from_chars(id->second.data(), id->second.data() + id->second.size(), result.requestId);
+    if (parsed.ec != std::errc{} || parsed.ptr != id->second.data() + id->second.size() ||
+        result.requestId == 0 || result.requestId > 9007199254740991ULL) {
+        return std::nullopt;
+    }
+    const auto inner = parseAgentConnectorRequest(request->second, currentNonce);
+    if (!inner) return std::nullopt;
+    result.request = *inner;
+    return result;
+}
+
+std::string agentConnectorsDetectReply(const std::vector<AgentProviderCapability>& providers) {
+    const auto boolean = [](bool value) { return value ? "true" : "false"; };
+    std::string result = "{\"version\":1,\"platform\":\"windows\",\"providers\":[";
+    bool first = true;
+    for (const auto& entry : providers) {
+        if (!isKnownAgentProvider(entry.id)) continue;
+        if (!first) result += ",";
+        first = false;
+        result += "{\"id\":";
+        result += quoteJson(entry.id);
+        result += ",\"supported\":";
+        result += boolean(entry.supported);
+        result += ",\"installed\":";
+        result += boolean(entry.installed);
+        result += ",\"configured\":";
+        result += boolean(entry.configured);
+        result += ",\"busy\":";
+        result += boolean(entry.busy);
+        result += ",\"canConnect\":";
+        result += boolean(entry.canConnect);
+        result += ",\"canAutoLogin\":";
+        result += boolean(entry.canAutoLogin);
+        result += ",\"canDisconnectLocal\":";
+        result += boolean(entry.canDisconnectLocal);
+        result += "}";
+    }
+    result += "]}";
+    return result;
+}
+
+std::string agentConnectorsActionReply(std::string_view status,
+                                       std::string_view message,
+                                       std::string_view command) {
+    std::string result = "{\"version\":1,\"status\":";
+    result += quoteJson(status.empty() ? "error" : status);
+    result += ",\"message\":";
+    result += quoteJson(truncateUtf8(message, 512));
+    if (!command.empty()) {
+        result += ",\"command\":";
+        result += quoteJson(truncateUtf8(command, 256));
+    }
+    result += "}";
+    return result;
+}
+
 std::string failureReply(std::string_view message) {
     std::string result = "{\"version\":1,\"error\":";
-    result += quoteJson(message.empty() ? "Не удалось выполнить действие." : message);
+    result += quoteJson(message.empty() ? AppStrings::TextUtf8(StringId::NativeSettingsActionFailed) : message);
     result += "}";
     return result;
 }
@@ -433,6 +568,7 @@ std::string_view documentScript() noexcept {
   window.webkit.messageHandlers.grafRecordingSettings = handler('grafRecordingSettings');
   window.webkit.messageHandlers.grafNotificationSettings = handler('grafNotificationSettings');
   window.webkit.messageHandlers.grafLocalCache = handler('grafLocalCache');
+  window.webkit.messageHandlers.grafAgentConnectors = handler('grafAgentConnectors');
 })();
 )JS";
 }

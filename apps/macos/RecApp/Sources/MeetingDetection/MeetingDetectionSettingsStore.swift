@@ -14,21 +14,41 @@ public struct MeetingDetectionSettings: Codable, Equatable, Sendable {
     public var uploadMode: MeetingDetectionUploadMode
     public var unknownIdentityUploadAllowed: Bool
     public var automaticRecordingRules: [String: AutomaticRecordingRule]
+    public var unknownTargetRule: AutomaticRecordingRule
+    public var customTargetRules: [String: AutomaticRecordingRule]
+    public var customTargetDisplayNames: [String: String]
+    public var browserAccessibilityEnabled: Bool
+    public var browserScriptingEnabled: Bool
 
     public init(
         uploadMode: MeetingDetectionUploadMode = .automaticCandidateUpload,
         unknownIdentityUploadAllowed: Bool = true,
-        automaticRecordingRules: [String: AutomaticRecordingRule] = [:]
+        automaticRecordingRules: [String: AutomaticRecordingRule] = [:],
+        unknownTargetRule: AutomaticRecordingRule = .ask,
+        customTargetRules: [String: AutomaticRecordingRule] = [:],
+        customTargetDisplayNames: [String: String] = [:],
+        browserAccessibilityEnabled: Bool = false,
+        browserScriptingEnabled: Bool = false
     ) {
         self.uploadMode = uploadMode
         self.unknownIdentityUploadAllowed = unknownIdentityUploadAllowed
         self.automaticRecordingRules = automaticRecordingRules
+        self.unknownTargetRule = unknownTargetRule
+        self.customTargetRules = customTargetRules
+        self.customTargetDisplayNames = customTargetDisplayNames
+        self.browserAccessibilityEnabled = browserAccessibilityEnabled
+        self.browserScriptingEnabled = browserScriptingEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
         case uploadMode
         case unknownIdentityUploadAllowed
         case automaticRecordingRules
+        case unknownTargetRule
+        case customTargetRules
+        case customTargetDisplayNames
+        case browserAccessibilityEnabled
+        case browserScriptingEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -45,6 +65,26 @@ public struct MeetingDetectionSettings: Codable, Equatable, Sendable {
             [String: AutomaticRecordingRule].self,
             forKey: .automaticRecordingRules
         ) ?? [:]
+        unknownTargetRule = try container.decodeIfPresent(
+            AutomaticRecordingRule.self,
+            forKey: .unknownTargetRule
+        ) ?? .ask
+        customTargetRules = try container.decodeIfPresent(
+            [String: AutomaticRecordingRule].self,
+            forKey: .customTargetRules
+        ) ?? [:]
+        customTargetDisplayNames = try container.decodeIfPresent(
+            [String: String].self,
+            forKey: .customTargetDisplayNames
+        ) ?? [:]
+        browserAccessibilityEnabled = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .browserAccessibilityEnabled
+        ) ?? false
+        browserScriptingEnabled = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .browserScriptingEnabled
+        ) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -52,6 +92,11 @@ public struct MeetingDetectionSettings: Codable, Equatable, Sendable {
         try container.encode(uploadMode, forKey: .uploadMode)
         try container.encode(unknownIdentityUploadAllowed, forKey: .unknownIdentityUploadAllowed)
         try container.encode(automaticRecordingRules, forKey: .automaticRecordingRules)
+        try container.encode(unknownTargetRule, forKey: .unknownTargetRule)
+        try container.encode(customTargetRules, forKey: .customTargetRules)
+        try container.encode(customTargetDisplayNames, forKey: .customTargetDisplayNames)
+        try container.encode(browserAccessibilityEnabled, forKey: .browserAccessibilityEnabled)
+        try container.encode(browserScriptingEnabled, forKey: .browserScriptingEnabled)
     }
 
     public var policySummary: MeetingDetectionPolicySummary {
@@ -72,6 +117,9 @@ public struct MeetingDetectionSettings: Codable, Equatable, Sendable {
     }
 
     public func recordingRule(for targetID: String) -> AutomaticRecordingRule {
+        if let custom = customTargetRules[targetID] {
+            return custom
+        }
         if let rule = automaticRecordingRules[targetID] {
             return rule
         }
@@ -79,7 +127,28 @@ public struct MeetingDetectionSettings: Codable, Equatable, Sendable {
     }
 
     public mutating func setRecordingRule(_ rule: AutomaticRecordingRule, for targetID: String) {
-        automaticRecordingRules[targetID] = rule
+        if customTargetRules[targetID] != nil {
+            customTargetRules[targetID] = rule
+        } else {
+            automaticRecordingRules[targetID] = rule
+        }
+    }
+
+    public mutating func rememberCustomTarget(
+        id: String,
+        displayName: String,
+        rule: AutomaticRecordingRule
+    ) {
+        let safeName = String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        customTargetRules[id] = rule
+        if !safeName.isEmpty {
+            customTargetDisplayNames[id] = safeName
+        }
+    }
+
+    public mutating func removeCustomTarget(id: String) {
+        customTargetRules.removeValue(forKey: id)
+        customTargetDisplayNames.removeValue(forKey: id)
     }
 }
 

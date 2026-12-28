@@ -34,6 +34,7 @@ FORBIDDEN_METADATA_MARKERS = (
 SAFE_METADATA_KEYS = frozenset(
     {
         "action",
+        "active",
         "actor_role",
         "artifact_class",
         "date_from",
@@ -44,7 +45,10 @@ SAFE_METADATA_KEYS = frozenset(
         "object_kind",
         "outcome",
         "reason_code",
+        "registry_version",
         "role",
+        "rule_kind",
+        "scope",
         "source",
         "status",
         "target_kind",

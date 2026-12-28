@@ -96,8 +96,12 @@
     <ClCompile Include="Diagnostics\MetadataSafeDiagnostics.cpp" />
     <ClCompile Include="Permissions\WindowsReadinessGate.cpp" />
     <ClCompile Include="Storage\AtomicFileStore.cpp" />
+    <ClCompile Include="Storage\LocalCacheCleanupPair.cpp" />
+    <ClCompile Include="Storage\LocalCacheCleanupCommand.cpp" />
     <ClCompile Include="Web\ExportSaveCommit.cpp" />
     <ClCompile Include="Web\ExportSavePanel.cpp" />
+    <ClCompile Include="Storage\RecordingFileNaming.cpp" />
+    <ClInclude Include="Storage\RecordingFileNaming.h" />
     <ClCompile Include="Storage\Sha256.cpp" />
     <ClCompile Include="Storage\ProtectedCustodyCodec.cpp" />
     <ClCompile Include="Storage\ProtectedCustodyPrimitives.cpp" />
@@ -110,6 +114,8 @@
     <ClCompile Include="Storage\ProtectedCustodyReader.cpp" />
     <ClCompile Include="Storage\ProtectedCustodyMetadata.cpp" />
     <ClCompile Include="Storage\ProtectedCustodyWriter.cpp" />
+    <ClCompile Include="Support\AppStrings.cpp" />
+    <ClInclude Include="Support\AppStrings.h" />
     <ClCompile Include="Upload\DesktopApiClient.cpp" />
     <ClCompile Include="Upload\ProductAttributionHandoff.cpp" />
     <ClCompile Include="Upload\DesktopHttpTransport.cpp" />
@@ -119,6 +125,8 @@
     <ClCompile Include="Audio\ClockMapper.cpp" />
     <ClCompile Include="Audio\AudioNormalizer.cpp" />
     <ClCompile Include="Audio\RecordingAudioTimeline.cpp" />
+    <ClCompile Include="Audio\SystemMicrophoneMute.cpp" />
+    <ClInclude Include="Audio\SystemMicrophoneMute.h" />
     <ClCompile Include="Audio\WasapiCaptureWorker.cpp" />
     <ClCompile Include="Audio\WasapiEndpointEnumerator.cpp" />
     <ClCompile Include="Capture\CaptureReasonMapping.cpp" />
@@ -126,12 +134,24 @@
     <ClCompile Include="MeetingDetection\AutomaticRecordingPolicy.cpp" />
     <ClCompile Include="MeetingDetection\VerifiedTargetRegistry.cpp" />
     <ClCompile Include="MeetingDetection\WindowsTargetDetector.cpp" />
+    <ClInclude Include="MeetingDetection\WindowsWindowMetadataProvider.h" />
+    <ClCompile Include="MeetingDetection\WindowsWindowMetadataProvider.cpp" />
+    <ClInclude Include="MeetingDetection\MeetingTargetRegistrySync.h" />
+    <ClCompile Include="MeetingDetection\MeetingTargetRegistrySync.cpp" />
+    <ClInclude Include="MeetingDetection\MeetingDetectionTelemetrySync.h" />
+    <ClCompile Include="MeetingDetection\MeetingDetectionTelemetrySync.cpp" />
+    <ClInclude Include="MeetingDetection\WindowsBrowserExtensionBridge.h" />
+    <ClCompile Include="MeetingDetection\WindowsBrowserExtensionBridge.cpp" />
     <ClCompile Include="Recording\LocalRecordingPackage.cpp" />
     <ClCompile Include="Recording\ProtectedLocalRecordingPlayback.cpp" />
     <ClCompile Include="Recording\V5LocalRecordingWriter.cpp" />
     <ClCompile Include="Recording\FfmpegApi.cpp" />
     <ClCompile Include="Shell\AutomaticRecordingPrompt.cpp" />
     <ClCompile Include="Shell\CabinetWindow.cpp" />
+    <ClCompile Include="Shell\FloatingRecordingPill.cpp" />
+    <ClInclude Include="Shell\FloatingRecordingPill.h" />
+    <ClCompile Include="Shell\GlobalMicrophoneHotkey.cpp" />
+    <ClInclude Include="Shell\GlobalMicrophoneHotkey.h" />
     <ClCompile Include="Shell\RecordingIndicator.cpp" />
     <ClCompile Include="Shell\ShellPalette.cpp" />
     <ClCompile Include="Shell\MainWindowPlacement.cpp" />
@@ -145,7 +165,11 @@
     <ClCompile Include="Shell\CalendarNativeLauncher.cpp" />
     <ClCompile Include="Shell\MeetingReminderPresenter.cpp" />
     <ClCompile Include="Shell\WindowsTray.cpp" />
+    <ClCompile Include="Shell\WindowsOnboardingState.cpp" />
+    <ClCompile Include="Shell\WindowsPermissionCompanion.cpp" />
     <ClCompile Include="Shell\WindowsAppUpdateController.cpp" />
+    <ClInclude Include="Web\AgentConnectorsService.h" />
+    <ClCompile Include="Web\AgentConnectorsService.cpp" />
     <ClCompile Include="Web\WebView2Host.cpp" />
     <ClCompile Include="Web\WorkspaceZoom.cpp" />
     <ClCompile Include="Web\RecordingDeletionBridge.cpp" />
@@ -174,7 +198,7 @@
       <AdditionalManifestFiles>$(MSBuildProjectDirectory)\GrafWindowsApp.dpi.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
     </Manifest>
     <Link>
-      <AdditionalDependencies>windowsapp.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;oleaut32.lib;avrt.lib;advapi32.lib;shell32.lib;comdlg32.lib;comctl32.lib;gdi32.lib;winhttp.lib;wintrust.lib;bcrypt.lib;crypt32.lib;ws2_32.lib;uiautomationcore.lib;WebView2Loader.dll.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowsapp.lib;normaliz.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;oleaut32.lib;avrt.lib;advapi32.lib;shell32.lib;comdlg32.lib;comctl32.lib;gdi32.lib;winhttp.lib;wintrust.lib;bcrypt.lib;crypt32.lib;ws2_32.lib;uiautomationcore.lib;WebView2Loader.dll.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(GrafWebView2NativeRoot)\$(Platform);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalLibraryDirectories Condition="'$(GrafAEC3Available)' == 'true'">$(GrafAEC3BuildRoot)\webrtc\modules\audio_processing;$(GrafAEC3BuildRoot)\webrtc\api;$(GrafAEC3BuildRoot)\webrtc\common_audio;$(GrafAEC3BuildRoot)\webrtc\rtc_base;$(GrafAEC3BuildRoot)\webrtc\system_wrappers;$(GrafAEC3BuildRoot)\webrtc\modules\third_party\fft;$(GrafAEC3BuildRoot)\webrtc\third_party\pffft;$(GrafAEC3BuildRoot)\webrtc\third_party\rnnoise;$(GrafAEC3BuildRoot)\subprojects\abseil-cpp-20240722.0;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies Condition="'$(GrafAEC3Available)' == 'true'">$(GrafAEC3Library);libwebrtc_audio_processing_privatearch.a;liblibapi.a;libcommon_audio_sse2.a;libcommon_audio_avx.a;libcommon_audio.a;liblibbase.a;libsystem_wrappers.a;liblibfft.a;liblibpffft.a;liblibrnnoise.a;libabsl_base.a;libabsl_container.a;libabsl_crc.a;libabsl_debugging.a;libabsl_flags.a;libabsl_hash.a;libabsl_log.a;libabsl_numeric.a;libabsl_profiling.a;libabsl_random.a;libabsl_status.a;libabsl_strings.a;libabsl_synchronization.a;libabsl_time.a;libabsl_types.a;%(AdditionalDependencies)</AdditionalDependencies>

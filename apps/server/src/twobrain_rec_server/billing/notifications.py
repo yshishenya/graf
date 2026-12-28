@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from html import escape
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from twobrain_rec_server.admin.presentation import format_bytes
 from twobrain_rec_server.billing.catalog import classify_storage_threshold
 from twobrain_rec_server.db.models import BillingInvoice, BillingNotificationDelivery
+from twobrain_rec_server.domain.languages import current_ui_locale, locale_to_lang
 
 
 class BillingNotification(StrEnum):
@@ -220,12 +222,301 @@ def payment_success_payload(
     return payload
 
 
-def notification_copy(
+_RU_NEXT_ATTEMPT_IMMEDIATE = "после подтверждения возобновления, в ближайшее время"
+
+
+def _resolve_notification_lang(locale: str | None) -> str:
+    resolved = locale if isinstance(locale, str) and locale.strip() else current_ui_locale()
+    return locale_to_lang(resolved)
+
+
+def _format_storage_bytes(value: int, *, lang: str) -> str:
+    if lang != "en":
+        return format_bytes(value)
+    total = max(int(value), 0)
+    if total < 1000:
+        return f"{total} B"
+    size = float(total)
+    for unit in ("KB", "MB", "GB", "TB"):
+        size /= 1000
+        text = f"{size:.1f}"
+        if float(text) < 1000 or unit == "TB":
+            if text.endswith(".0"):
+                text = text[:-2]
+            return f"{text} {unit}"
+    return f"{total} B"
+
+
+def _format_rub_amount(amount_minor: int, *, lang: str) -> str:
+    rubles, kopecks = divmod(amount_minor, 100)
+    if lang == "en":
+        return f"{rubles:,}.{kopecks:02d} RUB"
+    return f"{rubles:,}".replace(",", " ") + f",{kopecks:02d} ₽"
+
+
+def _notification_copy_en(
     event: NotificationEvent,
     *,
     support_email: str | None = None,
 ) -> tuple[str, str]:
-    """Russian-first copy built only from allowlisted event fields."""
+    payload = event.safe_payload
+    if event.kind == BillingNotification.STORAGE_SELECTION_CHANGED:
+        snapshot = build_notification(event_id=event.event_id, kind=event.kind, payload=payload).safe_payload
+        if not snapshot:
+            return "Storage selection", "Check the current terms and status in storage settings."
+        saved = datetime.fromisoformat(snapshot["storage_selection_saved_at"]).astimezone(ZoneInfo("Europe/Moscow"))
+        when = saved.strftime("%d.%m.%Y %H:%M:%S MSK")
+        target = _format_storage_bytes(int(snapshot["storage_target_capacity_bytes"]), lang="en")
+        tail = "Check the current terms and status in storage settings."
+        if snapshot["storage_selection_phase"] == "canceled":
+            return "Storage selection cancellation saved", (
+                f"You canceled your saved storage selection on {when}. Removed upcoming selection: {target}. "
+                "This action did not create a payment, did not reduce paid entitlements, "
+                f"and did not confirm a new price. {tail}"
+            )
+        effective = datetime.fromisoformat(snapshot["storage_effective_at"]).astimezone(ZoneInfo("Europe/Moscow"))
+        price = _format_rub_amount(int(snapshot["storage_next_amount_minor"]), lang="en")
+        cycle = {"month": "monthly", "year": "yearly"}[snapshot["storage_cycle"]]
+        current_capacity = _format_storage_bytes(int(snapshot["storage_current_capacity_bytes"]), lang="en")
+        return "Storage selection saved", (
+            f"You saved a storage selection on {when}. In the accepted estimate: "
+            f"current capacity {current_capacity}, selected capacity {target}; "
+            f"billing cycle: {cycle}, total price {price}. Start of the next unpaid period "
+            f"was listed as {effective:%d.%m.%Y %H:%M:%S} MSK. "
+            "Saving this selection did not create a payment now and did not change previously paid entitlements. " + tail
+        )
+    if event.kind == BillingNotification.ACCOUNT_CLOSE:
+        snapshot = build_notification(event_id=event.event_id, kind=event.kind, payload=payload).safe_payload
+        if not snapshot:
+            return "Account closure", "Check the current status in account settings."
+        dates = {
+            key: datetime.fromisoformat(value).astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M:%S MSK")
+            for key, value in snapshot.items() if key.endswith("_at")
+        }
+        requested, finalize = dates["account_close_requested_at"], dates["account_close_finalize_at"]
+        if snapshot["phase"] == "canceled":
+            return "Account closure cancellation saved", (
+                f"You canceled account closure on {dates['account_close_canceled_at']}. "
+                f"Closure was originally scheduled on {requested}, with a cancellation deadline of {finalize}. "
+                "Check the current status in account settings."
+            )
+        return "Account closure scheduled", (
+            f"You scheduled account closure on {requested}. Cancellation deadline: {finalize}. "
+            "Check the current status and details in account settings."
+        )
+    if event.kind == BillingNotification.STORAGE_THRESHOLD:
+        snapshot = build_notification(event_id=event.event_id, kind=event.kind, payload=payload).safe_payload
+        if not snapshot:
+            return "Storage usage", "Check your current usage in your account."
+        used_str = _format_storage_bytes(int(snapshot["storage_used_bytes"]), lang="en")
+        cap_str = _format_storage_bytes(int(snapshot["storage_capacity_bytes"]), lang="en")
+        return (
+            f"Storage: {snapshot['storage_level']}% threshold reached",
+            f"As of {snapshot['storage_observed_at']} MSK, {used_str} of {cap_str} was in use. "
+            "Review your current usage and options to free up or restore space in your account. "
+            "If you have multiple workspaces, select the right workspace using the workspace switcher.",
+        )
+    amount = payload.get("amount_minor")
+    if amount and payload.get("currency") == "RUB":
+        price = _format_rub_amount(int(amount), lang="en")
+    else:
+        price = "shown in your account"
+    if event.kind == BillingNotification.RENEWAL_UPCOMING:
+        cycle = {"month": "monthly", "year": "yearly"}.get(payload.get("cycle"), "shown in your account")
+        method = f"•••• {payload['last4']}" if "last4" in payload else "saved payment method"
+        scheduled = f"{payload['scheduled_at']} MSK" if "scheduled_at" in payload else "shown in your account"
+        end = f"{payload['access_until']} MSK" if "access_until" in payload else "shown in your account"
+        return (
+            "Upcoming renewal reminder",
+            f"Personal plan, billing cycle: {cycle}. Scheduled amount at the time of this notice: {price}. "
+            f"First scheduled charge attempt: {scheduled}; "
+            f"end of paid period: {end}. Payment method: {method}. "
+            "Check your current status and manage renewal in your account.",
+        )
+    invoice = event.safe_payload.get("invoice")
+    suffix = f" Payment reference: {invoice}." if invoice else ""
+    fair_use_capability = {
+        "server_processing": "meeting processing",
+        "storage": "storage",
+        "exports": "data export",
+    }.get(event.safe_payload.get("capability", ""), "one of the features")
+    fair_use_reason = {
+        "automated_bulk": "automated bulk processing",
+        "resale": "resale or third-party service provision",
+        "limit_circumvention": "circumvention of technical limits",
+        "security_abuse": "suspected security abuse",
+    }.get(event.safe_payload.get("reason", ""), "verifiable non-personal usage")
+    fair_use_deadline = (
+        f"{event.safe_payload['review_by']} MSK"
+        if "review_by" in event.safe_payload
+        else "within 24 hours"
+    )
+    if event.kind == BillingNotification.FAIR_USE_REVIEW and payload.get("phase") in {
+        "notice", "appealed", "cleared", "confirmed", "overdue",
+    }:
+        title, result = {
+            "notice": ("Usage review opened", "The start of the review has been recorded."),
+            "appealed": ("Appeal received", "Your first appeal has been recorded."),
+            "cleared": ("Review outcome recorded", "The grounds were not confirmed or no longer apply."),
+            "confirmed": ("Review outcome recorded", "The grounds were confirmed following review."),
+            "overdue": ("Review deadline passed", "The review deadline has passed and no decision has been recorded yet."),
+        }[payload["phase"]]
+        if payload["phase"] == "overdue":
+            return title, (
+                f"{result} This does not confirm the grounds. Feature: {fair_use_capability}. "
+                f"Reason: {fair_use_reason}. Review deadline was: {fair_use_deadline}. "
+                "Check your current status, submit an appeal, or contact support in your account."
+            )
+        return title, (
+            f"{result} Feature: {fair_use_capability}. Reason: {fair_use_reason}. "
+            f"Initial review deadline: {fair_use_deadline}. "
+            "Your current status and available actions are shown in your account. "
+            "A recorded outcome does not confirm whether any restriction is currently active or lifted."
+        )
+    renewal_access_until = (
+        f"on {event.safe_payload['access_until']} MSK"
+        if "access_until" in event.safe_payload
+        else "at the end of your paid period"
+    )
+    ended_at = f" on {event.safe_payload['access_until']} MSK" if "access_until" in event.safe_payload else ""
+    purge_support = (
+        f" For details, contact support at {support_email}."
+        if support_email and "\n" not in support_email and "\r" not in support_email
+        else " For details, contact GRAF support."
+    )
+    trial_title = {
+        BillingNotification.TRIAL_STARTED: "Your trial has started",
+        BillingNotification.TRIAL_ENDING: "Your trial is ending soon",
+        BillingNotification.TRIAL_EXPIRED: "Your trial has ended",
+    }.get(event.kind)
+    if trial_title:
+        start, end = payload.get("trial_starts_at"), payload.get("trial_ends_at")
+        if not start or not end:
+            return trial_title, "Check your trial dates and current plan in your account."
+        dates = f"Start: {start} MSK. End: {end} MSK."
+        terms = "The trial is available once, with no card required and no automatic charge."
+        free = (
+            ' After it ends, your account switches to the "Free" plan.'
+            if event.kind == BillingNotification.TRIAL_EXPIRED else ""
+        )
+        return trial_title, f"{dates} {terms}{free}"
+    raw_next_attempt = payload.get("next_attempt_label")
+    if not raw_next_attempt:
+        next_attempt = "shown in subscription settings"
+    elif raw_next_attempt == _RU_NEXT_ATTEMPT_IMMEDIATE:
+        next_attempt = "shortly after renewal confirmation"
+    else:
+        next_attempt = raw_next_attempt
+    referral_expiry = payload.get("referral_expiry")
+    referral_days = payload.get("referral_days")
+    referral_start = payload.get("referral_start")
+    referral_end = payload.get("referral_end")
+    referral_reversed = payload.get("referral_reversed")
+    copy = {
+        BillingNotification.SERVICE_RECONCILIATION: (
+            "Verifying delivery of your paid service",
+            f"Your payment was confirmed, but service activation requires verification. The payment has been sent for financial reconciliation. Check details and support options in your payment history.{suffix}",
+        ),
+        BillingNotification.AUTORENEWAL_DISABLED: (
+            "Auto-renewal disabled",
+            "Future automatic charges are turned off. Your paid access remains active until the end of the current period. If a payment has already been submitted, its status continues to be checked in payment history.",
+        ),
+        BillingNotification.AUTORENEWAL_ENABLED: (
+            "Auto-renewal enabled",
+            f"You confirmed enabling auto-renewal. Accepted amount: {price}. "
+            f"Next scheduled attempt in the accepted offer: {next_attempt}. "
+            "Check your current status or cancel anytime in subscription settings.",
+        ),
+        BillingNotification.PAYMENT_SUCCEEDED: (
+            "Payment confirmed",
+            f"Your payment has been confirmed. Amount: {price}. "
+            + (f"Granted service periods: {payload['service_periods']} MSK."
+               if "service_periods" in payload else "The service period is shown in your payment history.")
+            + (f" Planned period: {payload['planned_service_periods']} MSK."
+               if payload.get("planned_service_periods")
+               and payload.get("planned_service_periods") != payload.get("service_periods")
+               else "")
+            + (" In GRAF, the new paid period started after the previous period ended."
+               if payload.get("renewal_timing") == "after_cutoff" else "")
+            + f"{suffix} Check your receipt and current status in payment history.",
+        ),
+        BillingNotification.PAYMENT_FAILED: (
+            "Renewal unsuccessful",
+            f"Your paid period ended{ended_at}; "
+            "your account moved to the Free plan. "
+            "No further automatic charge attempts are scheduled after this period ends. "
+            "Check your current status and available actions in your account.",
+        ),
+        BillingNotification.RECEIPT_AVAILABLE: (
+            "Receipt available",
+            "Open your payment history to view your receipt.",
+        ),
+        BillingNotification.REFERRAL_AVAILABLE: (
+            "Referral bonus available",
+            f"You can apply this bonus until {referral_expiry} MSK." if referral_expiry
+            else "Check the bonus expiration date in your account.",
+        ),
+        BillingNotification.REFERRAL_APPLIED: (
+            "Referral bonus applied",
+            f"Days added: {referral_days}. Bonus period: from {referral_start} to {referral_end} MSK."
+            if referral_days and referral_start and referral_end
+            else "Check your bonus period in your account.",
+        ),
+        BillingNotification.REFERRAL_REVERSED: (
+            "Referral bonus reversed",
+            f"Bonus reversal was recorded on {referral_reversed} MSK." if referral_reversed
+            else "Check your account for details about the bonus adjustment.",
+        ),
+        BillingNotification.RENEWAL_UNKNOWN: (
+            "Renewal status at period end",
+            "At the end of your paid period, your account moved to the Free plan because "
+            "the payment result was not yet known. "
+            "No duplicate charge was created. "
+            "Check the current payment and plan status in your account.",
+        ),
+        BillingNotification.RENEWAL_ATTEMPT_FAILED: (
+            "Renewal charge failed",
+            f"The renewal payment did not go through.{suffix} "
+            f"Access will end {renewal_access_until}. "
+            "Check your payment card in your account to renew your subscription.",
+        ),
+        BillingNotification.RENEWAL_METHOD_REQUIRED: (
+            "Payment method required for renewal",
+            "No saved payment method was found when checking renewal, "
+            "so automatic renewal cannot charge your account. "
+            + (f"End of paid period: {event.safe_payload['access_until']} MSK."
+               if "access_until" in event.safe_payload
+               else "The end of your paid period is shown in your account.")
+            + ' Add a payment method in the "Payment method" section of your account.',
+        ),
+        BillingNotification.TRANSIENT_PURGE_INCIDENT: (
+            "Temporary audio was not deleted on time",
+            "A temporary recording file processed without audio archiving was scheduled for deletion "
+            + (f"by {event.safe_payload['due_at']} MSK" if "due_at" in event.safe_payload
+               else "within the scheduled window")
+            + ", but was not deleted on time. The delay has been logged for review. "
+            "Your completed result (transcript and notes) is unaffected."
+            + purge_support,
+        ),
+        BillingNotification.FAIR_USE_REVIEW: (
+            "Usage review in progress",
+            f'The "{fair_use_capability}" feature may be temporarily restricted. '
+            f"Reason: {fair_use_reason}. Review deadline: {fair_use_deadline}. "
+            "Open your account to submit an appeal or contact support.",
+        ),
+    }
+    return copy[event.kind]
+
+
+def notification_copy(
+    event: NotificationEvent,
+    *,
+    support_email: str | None = None,
+    locale: str | None = None,
+) -> tuple[str, str]:
+    """Localized transactional copy built only from allowlisted event fields."""
+    if _resolve_notification_lang(locale) == "en":
+        return _notification_copy_en(event, support_email=support_email)
     payload = event.safe_payload
     if event.kind == BillingNotification.STORAGE_SELECTION_CHANGED:
         snapshot = build_notification(event_id=event.event_id, kind=event.kind, payload=payload).safe_payload
@@ -459,6 +750,40 @@ def notification_copy(
         ),
     }
     return copy[event.kind]
+
+
+def render_billing_notification_email(
+    event: NotificationEvent,
+    *,
+    action_url: str | None = None,
+    support_email: str | None = None,
+    locale: str | None = None,
+) -> tuple[str, str, str]:
+    """Render localized subject, plain-text body, and HTML body for a billing email."""
+    from twobrain_rec_server.auth.email_templates import (
+        render_brand_email,
+        render_plain_email,
+    )
+
+    lang = _resolve_notification_lang(locale)
+    title, body = notification_copy(event, support_email=support_email, locale=locale)
+    action_label = "Open GRAF" if lang == "en" else "Открыть кабинет"
+    eyebrow = "GRAF Notification" if lang == "en" else "Уведомление GRAF"
+    plain = render_plain_email(
+        heading=title,
+        lines=[body] if action_url is None else [body, "", f"{action_label}: {action_url}"],
+        lang=lang,
+    )
+    html = render_brand_email(
+        heading=title,
+        preheader=body[:140],
+        eyebrow=eyebrow,
+        intro_html=(escape(body),),
+        cta_label=action_label if action_url else None,
+        cta_url=action_url,
+        lang=lang,
+    )
+    return title, plain, html
 
 
 def build_notification(

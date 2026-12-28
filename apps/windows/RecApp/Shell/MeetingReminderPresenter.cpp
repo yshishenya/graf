@@ -1,4 +1,5 @@
 #include "MeetingReminderPresenter.h"
+#include "../Support/AppStrings.h"
 #include <ctime>
 #include <algorithm>
 #include <cmath>
@@ -52,11 +53,11 @@ bool blankTitle(std::wstring_view value) noexcept {
 std::wstring startText(double instant, double endsAt, double now, std::string_view preferredZone) {
     const auto formatted = MeetingReminderPresenter::upcomingTime(instant, preferredZone);
     if (std::isfinite(now) && std::isfinite(endsAt) && now >= instant && now < endsAt) {
-        if (!formatted || formatted->empty()) return L"Идет сейчас";
-        return L"Идет сейчас · " + *formatted;
+        if (!formatted || formatted->empty()) return std::wstring(AppStrings::Text(StringId::ReminderInProgress));
+        return AppStrings::Format(StringId::ReminderInProgressWithTime, {*formatted});
     }
-    if (!formatted || formatted->empty()) return L"Встреча скоро начнется";
-    return L"Начало в " + *formatted;
+    if (!formatted || formatted->empty()) return std::wstring(AppStrings::Text(StringId::ReminderStartingSoon));
+    return AppStrings::Format(StringId::ReminderStartsAt, {*formatted});
 }
 bool isPendingSummaryStatus(std::string_view status) {
     return status == "queued" || status == "generating" ||
@@ -70,7 +71,7 @@ std::optional<std::wstring> MeetingReminderPresenter::upcomingTime(double instan
         std::any_of(preferredZone.begin(), preferredZone.end(), [](unsigned char c) { return c <= 0x20 || c >= 0x7f; }))
         return std::nullopt;
     if (!showTime) return L"";
-    if (allDay) return L"Весь день";
+    if (allDay) return std::wstring(AppStrings::Text(StringId::ReminderAllDay));
     int hour = 0, minute = 0;
 #ifdef _WIN32
     try {
@@ -131,11 +132,11 @@ std::optional<std::vector<UpcomingMeetingRow>> MeetingReminderPresenter::upcomin
     for (auto event : snapshot->events) {
         const auto time = upcomingTime(event.startsAt, preferredZone, event.allDay, snapshot->showUpcomingTime);
         if (!time) return std::nullopt;
-        auto title = std::wstring(L"Встреча");
+        auto title = std::wstring(AppStrings::Text(StringId::ReminderDefaultMeeting));
         if (snapshot->showUpcomingTitle && event.titleAvailable && event.title.size() <= 4096) {
             const auto decoded = wide(event.title);
             if (event.title.empty() || !decoded.empty()) {
-                title = blankTitle(decoded) ? L"Без названия" : decoded;
+                title = blankTitle(decoded) ? std::wstring(AppStrings::Text(StringId::ReminderUntitled)) : decoded;
             }
         }
         const bool enabled = model_.upcomingCurrent(event, model_.epoch(), now);
@@ -221,19 +222,19 @@ void MeetingReminderPresenter::reconcile(double now, RecordingNoticePresenter::C
         event = model_.candidate(now, recording, preferences_.offsetMinutes);
     }
     if (!event) return;
-    auto title = std::wstring(L"Встреча в календаре");
+    auto title = std::wstring(AppStrings::Text(StringId::ReminderCalendarMeeting));
     if (preferences_.showTitles && event->titleAvailable) {
         title = wide(event->title);
-        if (blankTitle(title)) title = L"Без названия";
+        if (blankTitle(title)) title = std::wstring(AppStrings::Text(StringId::ReminderUntitled));
     }
     NoticeContent content{NoticeKind::meeting, model_.dismissalKey(*event), std::move(title),
         joinFailure_.empty() ? startText(event->startsAt, event->endsAt, now, preferredZone) : joinFailure_, {}};
     content.service = event->meetingLinkPresent ? MeetingReminderModel::detectService(event->meetingUrl) : MeetingService::generic;
     content.inProgress = std::isfinite(now) && now >= event->startsAt && now < event->endsAt;
     if (event->meetingLinkPresent && MeetingReminderModel::safeMeetingUrl(event->meetingUrl)) {
-        content.buttons = {{joinFailure_.empty() ? L"Открыть" : L"Повторить", NoticeAction::join},
-            {L"Открыть и записать", NoticeAction::joinAndRecord}};
-    } else content.buttons = {{L"Начать запись", NoticeAction::record}};
+        content.buttons = {{std::wstring(AppStrings::Text(joinFailure_.empty() ? StringId::CommonOpen : StringId::CommonRetry)), NoticeAction::join},
+            {std::wstring(AppStrings::Text(StringId::ReminderOpenAndRecord)), NoticeAction::joinAndRecord}};
+    } else content.buttons = {{std::wstring(AppStrings::Text(StringId::CommonStartRecording)), NoticeAction::record}};
     const auto target = model_.actionTarget(*event);
     const auto deadline = MeetingReminderModel::deadline(*event, preferences_.offsetMinutes);
     const auto steadyDeadline = steadyNow + std::chrono::duration_cast<RecordingNoticePresenter::Clock::duration>(
@@ -271,10 +272,12 @@ std::string MeetingReminderPresenter::settings(const NativeSettingsBridge::Notif
     using namespace NativeSettingsBridge;
     std::string message, error;
     const bool editable = !model_.owner().empty();
-    if (!editable && request.action != NotificationAction::read) error = "Войдите в GRAF, чтобы изменить настройки уведомлений.";
+    if (!editable && request.action != NotificationAction::read)
+        error = std::string(AppStrings::TextUtf8(StringId::ReminderSettingsSignInRequired));
     else if (request.action == NotificationAction::set) {
         auto next = preferences_;
-        if (!applyNotificationSetting(next, request) || !store_.save(next, model_.owner())) error = "Не сохранено. Действуют прежние настройки.";
+        if (!applyNotificationSetting(next, request) || !store_.save(next, model_.owner()))
+            error = std::string(AppStrings::TextUtf8(StringId::ReminderSettingsSaveFailed));
         else {
             preferences_ = next;
             card_.setQuiet(preferences_.quiet);
@@ -286,15 +289,20 @@ std::string MeetingReminderPresenter::settings(const NativeSettingsBridge::Notif
                     if (!it->second.isFailure) it = pendingSummaries_.erase(it); else ++it;
                 }
             }
-            message = "Сохранено на этом компьютере";
+            message = std::string(AppStrings::TextUtf8(StringId::ReminderSettingsSavedLocal));
             reconcile(now, steadyNow, recording, preferredZone);
             reconcileSummaries(now, steadyNow);
         }
     } else if (request.action == NotificationAction::test) {
-        if (card_.present({NoticeKind::preview, "preview", L"Проверка уведомлений GRAF", L"Так выглядит напоминание о встрече.", {}},
-            steadyNow, steadyNow + std::chrono::seconds(6))) message = "Проверочное уведомление показано в правом верхнем углу.";
-        else if (card_.occupied()) message = "Проверочное уведомление не заменило уже показанное важное сообщение.";
-        else error = "Не удалось показать карточку. Повторите проверку уведомлений.";
+        if (card_.present({NoticeKind::preview, "preview",
+                std::wstring(AppStrings::Text(StringId::ReminderTestTitle)),
+                std::wstring(AppStrings::Text(StringId::ReminderTestBody)), {}},
+            steadyNow, steadyNow + std::chrono::seconds(6)))
+            message = std::string(AppStrings::TextUtf8(StringId::ReminderTestShown));
+        else if (card_.occupied())
+            message = std::string(AppStrings::TextUtf8(StringId::ReminderTestOccupied));
+        else
+            error = std::string(AppStrings::TextUtf8(StringId::ReminderTestFailed));
     }
     return notificationSettingsReply(preferences_, editable, message, error);
 }
@@ -328,8 +336,8 @@ void MeetingReminderPresenter::failAction(const ReminderActionTarget& target, No
     pendingAction_.reset();
     const auto until = std::min(presentedSteadyDeadline_, RecordingNoticePresenter::Clock::now() + std::chrono::minutes(5));
     failedJoinUntil_ = failedJoinUntil_ ? std::min(*failedJoinUntil_, until) : until;
-    joinFailure_ = reason == CalendarJoinReason::busy ? L"Подключение еще завершается. Повторите после завершения." :
-        L"Не удалось подключиться. Повторите подключение или откройте календарь GRAF.";
+    joinFailure_ = std::wstring(AppStrings::Text(reason == CalendarJoinReason::busy
+        ? StringId::ReminderJoinBusy : StringId::ReminderJoinFailed));
     reconcile(now, RecordingNoticePresenter::Clock::now(), recording, preferredZone);
 }
 bool MeetingReminderPresenter::handoffRecordingCurrent(const ReminderActionTarget& target, double now, bool recording) const {
@@ -451,12 +459,13 @@ void MeetingReminderPresenter::reconcileSummaries(double, RecordingNoticePresent
             activeSummary_.reset();
         } else if (!activeSummary_->isFailure) {
             // Update live title without touching deadline or losing hooks (works even while held past deadline).
-            auto displayTitle = std::wstring(L"Встреча в GRAF");
+            auto displayTitle = std::wstring(AppStrings::Text(StringId::SummaryDefaultMeetingTitle));
             if (preferences_.showTitles && !activeSummary_->title.empty()) {
                 const auto decoded = wide(activeSummary_->title);
                 if (!decoded.empty() && !blankTitle(decoded)) displayTitle = decoded;
             }
-            card_.updateVisibleText(activeSummary_->id, L"Итоги готовы", std::move(displayTitle));
+            card_.updateVisibleText(activeSummary_->id,
+                std::wstring(AppStrings::Text(StringId::SummaryReadyTitle)), std::move(displayTitle));
         }
     }
     if (card_.automaticPromptActive()) return;
@@ -470,9 +479,10 @@ void MeetingReminderPresenter::reconcileSummaries(double, RecordingNoticePresent
         return best;
     };
     if (auto failure = pick(true); failure && (!card_.visible() || static_cast<int>(card_.kind()) < static_cast<int>(NoticeKind::problem))) {
-        NoticeContent content{NoticeKind::problem, failure->id, L"Не удалось собрать итоги",
-            L"Расшифровка на месте — можно повторить.",
-            {{L"Открыть запись", NoticeAction::openRecording}}};
+        NoticeContent content{NoticeKind::problem, failure->id,
+            std::wstring(AppStrings::Text(StringId::SummaryFailedTitle)),
+            std::wstring(AppStrings::Text(StringId::SummaryFailedBody)),
+            {{std::wstring(AppStrings::Text(StringId::CommonOpenRecording)), NoticeAction::openRecording}}};
         activeSummary_ = *failure;
         NoticePresentationHooks hooks;
         hooks.onExpired = [this, id = failure->id] {
@@ -500,13 +510,15 @@ void MeetingReminderPresenter::reconcileSummaries(double, RecordingNoticePresent
         return;
     }
     if (auto ready = pick(false); ready && (!card_.visible() || static_cast<int>(card_.kind()) < static_cast<int>(NoticeKind::summaryReady))) {
-        auto displayTitle = std::wstring(L"Встреча в GRAF");
+        auto displayTitle = std::wstring(AppStrings::Text(StringId::SummaryDefaultMeetingTitle));
         if (preferences_.showTitles && !ready->title.empty()) {
             const auto decoded = wide(ready->title);
             if (!decoded.empty() && !blankTitle(decoded)) displayTitle = decoded;
         }
-        NoticeContent content{NoticeKind::summaryReady, ready->id, L"Итоги готовы",
-            std::move(displayTitle), {{L"Открыть запись", NoticeAction::openRecording}}};
+        NoticeContent content{NoticeKind::summaryReady, ready->id,
+            std::wstring(AppStrings::Text(StringId::SummaryReadyTitle)),
+            std::move(displayTitle),
+            {{std::wstring(AppStrings::Text(StringId::CommonOpenRecording)), NoticeAction::openRecording}}};
         activeSummary_ = *ready;
         NoticePresentationHooks hooks;
         hooks.onExpired = [this, id = ready->id] {

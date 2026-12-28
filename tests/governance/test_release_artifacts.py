@@ -563,7 +563,15 @@ def test_direct_upload_keeps_existing_public_gates(tmp_path, monkeypatch, failur
     files = [stage / name for name in (f'GRAF-{version}.zip', 'graf-appcast.xml',
              f'GRAF-{version}.sha256', f'GRAF-{version}-signing-attestation.json')]
     for path in files:
-        path.write_text(path.name)
+        if path.name == 'graf-appcast.xml':
+            path.write_text(
+                f'<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+                f'<channel><item><sparkle:version>{version}</sparkle:version>'
+                f'<enclosure url="https://example.test/GRAF-{version}.zip" length="1" sparkle:edSignature="sig"/>'
+                f'</item></channel></rss>'
+            )
+        else:
+            path.write_text(path.name)
     app = tmp_path / 'GRAF.app'
     (app / 'Contents').mkdir(parents=True)
     (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'SUFeedURL': 'https://example.test/graf-appcast.xml'}))
@@ -703,6 +711,55 @@ def test_adopt_pkg_refuses_bytes_that_differ_from_the_stage(tmp_path, monkeypatc
     stapled.write_text('swapped')
     with pytest.raises(ValueError, match='does not match the output recorded'):
         artifacts.adopt_pkg(args)
+
+
+def test_direct_upload_includes_verified_appcast_deltas(tmp_path, monkeypatch):
+    version, prev = '2026.12.21.8', '2026.12.21.7'
+    source = 'c' * 40
+    monkeypatch.setattr(artifacts, 'STATE', tmp_path)
+    monkeypatch.setattr(artifacts, 'clean_source', lambda expected=None: source)
+    stage = tmp_path / 'updates'
+    stage.mkdir()
+    delta_name = f'GRAF{version}-{prev}.delta'
+    delta_path = stage / delta_name
+    delta_path.write_bytes(b'binary-delta-bytes')
+    appcast_xml = (
+        '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+        f'<channel><item><sparkle:version>{version}</sparkle:version>'
+        f'<enclosure url="https://example.test/GRAF-{version}.zip" length="1" sparkle:edSignature="sig"/>'
+        '<sparkle:deltas>'
+        f'<enclosure url="https://example.test/{delta_name}" sparkle:deltaFrom="{prev}" '
+        f'length="{len(delta_path.read_bytes())}" sparkle:edSignature="delta-sig"/>'
+        '</sparkle:deltas></item></channel></rss>'
+    )
+    files = [stage / name for name in (f'GRAF-{version}.zip', 'graf-appcast.xml',
+             f'GRAF-{version}.sha256', f'GRAF-{version}-signing-attestation.json')]
+    for path in files:
+        path.write_text(appcast_xml if path.name == 'graf-appcast.xml' else path.name)
+    app = tmp_path / 'GRAF.app'
+    (app / 'Contents').mkdir(parents=True)
+    (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'SUFeedURL': 'https://example.test/graf-appcast.xml'}))
+    context = tmp_path / 'context.json'
+    context.write_text(json.dumps({'releases': {'candidate': {
+        'repository': 'owner/repo', 'tag': 'v' + version, 'source': source, 'draft': True}}}))
+    identity = {'inputs': 'bound'}
+    monkeypatch.setattr(artifacts, 'stage_identity', lambda args: identity)
+    artifacts.save_stage(stage, identity)
+    monkeypatch.setattr(artifacts, 'command', lambda *args: 'git@github.com:owner/repo.git'
+                        if args[:4] == ('git', 'remote', 'get-url', 'origin') else '')
+    uploads = []
+    monkeypatch.setattr(artifacts, 'upload_missing', lambda _ctx, items: uploads.append(list(items)))
+    args = SimpleNamespace(context=context, app=app, previous=app, notes=context, files=files)
+    artifacts.upload_prepared(args)
+    assert uploads == [[*files, delta_path]]
+
+    # Tampered delta size must fail closed before upload.
+    delta_path.write_bytes(b'x')
+    artifacts.save_stage(stage, identity)
+    uploads.clear()
+    with pytest.raises(ValueError, match='size differs from appcast'):
+        artifacts.upload_prepared(args)
+    assert not uploads
 
 
 def test_adopt_pkg_retries_after_an_unrecorded_copy(tmp_path, monkeypatch):

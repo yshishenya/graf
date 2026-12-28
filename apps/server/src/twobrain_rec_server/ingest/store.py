@@ -61,6 +61,7 @@ class MeetingRecord:
     title: str | None
     title_source: str = "legacy_unknown"
     title_updated_at: datetime | None = None
+    canonical_file_stem: str | None = None
     create_request_fingerprint_sha256: str | None = None
     local_media_revision_id: str | None = None
     media_revision_id: UUID | None = None
@@ -70,6 +71,7 @@ class MeetingRecord:
     started_at: datetime | None = None
     ended_at: datetime | None = None
     recording_display_timezone_offset_minutes: int | None = None
+    requested_language: str | None = None
     status: MeetingStatus = MeetingStatus.DRAFT
     processing_status: ProcessingStatus = ProcessingStatus.NOT_SUBMITTED
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -186,6 +188,7 @@ class InMemoryIngestStore:
         duration_seconds: int,
         title: str | None,
         title_source: str,
+        canonical_file_stem: str | None = None,
         media_revision_source_kind: MediaRevisionSourceKind = MediaRevisionSourceKind.INITIAL_MIXED_RECORDING,
         retain_in_memory: bool = True,
     ) -> MeetingRecord:
@@ -206,6 +209,7 @@ class InMemoryIngestStore:
             title=title,
             title_source=title_source,
             title_updated_at=created_at if title is not None else None,
+            canonical_file_stem=canonical_file_stem,
             local_media_revision_id=normalize_initial_local_media_revision_id(
                 local_recording_id,
                 local_media_revision_id,
@@ -353,10 +357,12 @@ async def persist_meeting(db: AsyncSession | None, meeting: MeetingRecord, *, co
             title=meeting.title,
             title_source=meeting.title_source,
             title_updated_at=meeting.title_updated_at,
+            canonical_file_stem=meeting.canonical_file_stem,
             create_request_fingerprint_sha256=meeting.create_request_fingerprint_sha256,
             started_at=meeting.started_at,
             ended_at=meeting.ended_at,
             recording_display_timezone_offset_minutes=meeting.recording_display_timezone_offset_minutes,
+            requested_language=meeting.requested_language,
             duration_seconds=meeting.duration_seconds,
             status=meeting.status.value,
             processing_status=meeting.processing_status.value,
@@ -432,6 +438,8 @@ async def persist_meeting(db: AsyncSession | None, meeting: MeetingRecord, *, co
         existing.started_at = meeting.started_at
         existing.ended_at = meeting.ended_at
         existing.recording_display_timezone_offset_minutes = meeting.recording_display_timezone_offset_minutes
+        if meeting.requested_language is not None:
+            existing.requested_language = meeting.requested_language
         placeholder = await db.scalar(select(ProcessingPlaceholder).where(ProcessingPlaceholder.meeting_id == meeting.id))
         if placeholder is not None:
             placeholder.status = meeting.processing_status.value
@@ -513,6 +521,7 @@ async def load_meeting_record(
         title=model.title,
         title_source=model.title_source,
         title_updated_at=model.title_updated_at,
+        canonical_file_stem=model.canonical_file_stem,
         create_request_fingerprint_sha256=model.create_request_fingerprint_sha256,
         local_media_revision_id=(
             media_revision.local_media_revision_id
@@ -535,6 +544,7 @@ async def load_meeting_record(
         started_at=model.started_at,
         ended_at=model.ended_at,
         recording_display_timezone_offset_minutes=model.recording_display_timezone_offset_minutes,
+        requested_language=model.requested_language,
         status=MeetingStatus(model.status),
         processing_status=ProcessingStatus(model.processing_status),
         created_at=model.created_at,

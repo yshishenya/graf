@@ -1,4 +1,5 @@
 import asyncio
+import re
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from tests.integration.test_provider_refund_observation import (
     refund_queue_case as refund_queue_case,
 )
 from tests.integration.test_rls_postgres_policies import _create_probe_role
+from twobrain_rec_server.auth.email_templates import render_plain_email
 from twobrain_rec_server.billing.events import BillingEvent, notification_kind_for
 from twobrain_rec_server.billing.notifications import (
     REFERRAL_NOTICE_KINDS,
@@ -29,6 +31,11 @@ from twobrain_rec_server.db.models import (
     WorkspaceSubscription,
 )
 from twobrain_rec_server.workflows import worker
+
+
+def _action_links(html: str) -> set[str]:
+    # Every link except the brand footer's product site.
+    return set(re.findall(r'href="([^"]+)"', html)) - {"https://2brain.pro"}
 
 
 @pytest.mark.parametrize("event_type", tuple(BillingEvent))
@@ -611,8 +618,8 @@ def test_referral_notice_from_reward_transition_to_delivery(client, monkeypatch,
 
     async def send(**kwargs):
         assert kwargs["recipient_email"] == RECEIPT_EMAIL
-        assert kwargs["plain_body"].endswith("https://graf.example.invalid/referrals")
-        assert 'href="https://graf.example.invalid/referrals"' in kwargs["html_body"]
+        assert "Открыть кабинет: https://graf.example.invalid/referrals\n" in kwargs["plain_body"]
+        assert _action_links(kwargs["html_body"]) == {"https://graf.example.invalid/referrals"}
         assert "synthetic-first-payment" not in kwargs["plain_body"]
         assert "_retry_not_before" not in kwargs["plain_body"]
         sends.append(kwargs["subject"])
@@ -1231,10 +1238,10 @@ async def test_receipt_poll_checks_provider_before_overdue_and_keeps_payment(ref
     if reply == "succeeded":
         [(email, subject, plain)] = calls
         assert email == recipient_email and subject == "Чек доступен"
-        assert plain == (
-            "Откройте историю платежей, чтобы посмотреть чек.\n\n"
-            f"Открыть кабинет: {str(public_base_url).rstrip('/')}{action_path}"
-        )
+        assert plain == render_plain_email(heading="Чек доступен", lines=[
+            "Откройте историю платежей, чтобы посмотреть чек.", "",
+            f"Открыть кабинет: {str(public_base_url).rstrip('/')}{action_path}",
+        ])
         [notice] = result
         assert notice["id"] == deliveries[0]["id"]
         assert (notice["state"], notice["attempts"], notice["last_error_code"]) == ("delivered", 1, None)
@@ -1614,7 +1621,7 @@ def test_storage_selection_browser_source_commits_historical_notices(storage_sel
                 await db.execute(text(statement), {"operation": source.id, "workspace": case.workspace, "user": case.user})
         assert kwargs["recipient_email"] == "verified-owner@example.test"
         assert kwargs["plain_body"].count("https://rec.2brain.pro/billing/storage") == 1
-        assert kwargs["html_body"].count("href=") == 1
+        assert _action_links(kwargs["html_body"]) == {"https://rec.2brain.pro/billing/storage"}
         assert "МСК" in kwargs["plain_body"] and "5 ГБ" in kwargs["plain_body"]
         assert "Актуальные условия" in kwargs["plain_body"]
         for private in (str(case.user), str(case.workspace), source.id.hex, "provider", "token="):
@@ -1791,70 +1798,15 @@ def test_working_publication_and_replacement_cause_storage_notice(
             with pytest.raises(NormalizationExecutionFailure):
                 asyncio.run(normalize(revision_id))
         elif not archive_audio:
-            from datetime import timedelta
-
-            from twobrain_rec_server.db.models import ProcessingWorkflow
-            from twobrain_rec_server.deletion.service import reconcile_transient_media_purges
-
-            replacement = asyncio.run(normalize(revision_id))
-            expected = target - len(original_body)
-            assert asyncio.run(notices_and_bytes())[1] == expected
-            asyncio.run(poll())  # Observe the real decrease before cleanup.
-
-            async def purge_replacement():
-                now = datetime.now(UTC)
+            # Without archive there is no playback publication, so the earlier
+            # archived audio is not silently dropped or replaced (FR-106).
+            async def replacement_job():
                 async with client.app_state["sessionmaker"]() as db:
-                    workflow = await db.scalar(select(ProcessingWorkflow).where(
-                        ProcessingWorkflow.media_revision_id == revision_id))
-                    assert workflow is not None and workflow.archive_audio is False
-                    workflow.status, workflow.transient_state = "failed_terminal", "terminal"
-                    workflow.transient_terminal_at = now - timedelta(minutes=20)
-                    workflow.transient_purge_due_at = now - timedelta(minutes=5)
-                    await db.commit()
-                async with sessions() as db:
-                    await apply_tenant_context(db, MaintenanceTenantContext(
-                        operation_name="deletion_purge_reconciliation", actor_id="test-storage-purge",
-                        reason_category="synthetic-transient", feature_area="deletion"))
-                    assert await reconcile_transient_media_purges(
-                        db, storage=client.app_state["storage"], now=now, object_limit=1) == 0
-                assert (await notices_and_bytes())[1] == expected
-                async with sessions() as db:
-                    await apply_tenant_context(db, MaintenanceTenantContext(
-                        operation_name="deletion_purge_reconciliation", actor_id="test-storage-purge",
-                        reason_category="synthetic-transient", feature_area="deletion"))
-                    assert await reconcile_transient_media_purges(
-                        db, storage=client.app_state["storage"], now=now) == 1
-                    assert await reconcile_transient_media_purges(
-                        db, storage=client.app_state["storage"], now=now) == 0
-                async with sessions() as db:
-                    await apply_tenant_context(db, context)
-                    purged = await db.get(TrackArtifact, replacement.canonical_track_artifact_id)
-                    assert purged.status == "purged" and purged.normalization_profile_version is None
-                    assert not client.app_state["storage"].object_exists(purged.storage_object_key)
-                    old = await db.get(TrackArtifact, first.canonical_track_artifact_id)
-                    assert old.status == "stored"
-                from sqlalchemy import text
+                    return await db.scalar(select(PlaybackNormalizationJob).where(
+                        PlaybackNormalizationJob.media_revision_id == revision_id))
 
-                from tests.fakes.auth_contexts import DEVICE_ID, ORG_ID
-                from twobrain_rec_server.auth.context import TenantScope
-                from twobrain_rec_server.db.tenant_context import apply_tenant_scope
-
-                app_engine = create_async_engine(app_url, poolclass=NullPool)
-                try:
-                    for factory, role, kind in (
-                        (create_sessionmaker(app_engine), "twobrain_rec_app", "request"),
-                        (client.app_state["media_sessionmaker"], "twobrain_rec_media", "worker"),
-                    ):
-                        async with factory() as db:
-                            await apply_tenant_scope(db, TenantScope(organization_id=ORG_ID,
-                                workspace_id=WORKSPACE_ID, user_id=USER_ID, device_id=DEVICE_ID), context_kind=kind)
-                            assert await db.scalar(text("SELECT current_user")) == role
-                            assert (await project_active_playback_storage(db,
-                                workspace_id=WORKSPACE_ID, capacity_bytes=250_000_000)).used_bytes == expected
-                finally:
-                    await app_engine.dispose()
-            asyncio.run(purge_replacement())
-            assert asyncio.run(notices_and_bytes())[1] == expected
+            assert asyncio.run(replacement_job()) is None
+            assert asyncio.run(notices_and_bytes())[1] == target
         else:
             async def replace_and_recover():
                 return await asyncio.gather(
@@ -2010,7 +1962,9 @@ def test_account_close_browser_source_commits_three_historical_notices(
                     assert list(await db.scalars(select(model).where(predicate).with_for_update(nowait=True)))
             assert kwargs["recipient_email"] == "verified-owner@example.test"
             assert kwargs["plain_body"].count(str(client.app.state.settings.public_base_url).rstrip("/") + "/settings/account") == 1
-            assert kwargs["html_body"].count("href=") == 1
+            assert _action_links(kwargs["html_body"]) == {
+                str(client.app.state.settings.public_base_url).rstrip("/") + "/settings/account"
+            }
             assert "МСК" in kwargs["plain_body"] and "Проверьте текущий статус" in kwargs["plain_body"]
             for private in (str(USER_ID), str(workspace_id), request.id.hex, "token=", "provider"):
                 assert private not in kwargs["plain_body"] + kwargs["html_body"]

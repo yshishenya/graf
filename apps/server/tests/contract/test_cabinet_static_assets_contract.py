@@ -73,6 +73,7 @@ def test_cabinet_brand_assets_are_local_and_nonempty() -> None:
         "graf-icon.png",
         "graf-icon@2x.png",
         "favicon.ico",
+        "favicon.svg",
         "favicon-16.png",
         "favicon-32.png",
         "apple-touch-icon.png",
@@ -157,7 +158,7 @@ def test_owner_reprocess_action_uses_confirmed_predecessor_and_revision_contract
     assert "GRAF заново подготовит расшифровку, спикеров и итоги." not in governance
     assert "Текущая версия останется доступной" not in governance
     assert "Исходная запись не изменится." not in governance
-    assert "\n          Подготовить\n" in governance
+    assert '{{ _("Подготовить", "Re-transcribe") }}' in governance
     assert "data-processing-reprocess-reason" not in governance
 
     assert "data-processing-reprocess-url=" in detail
@@ -173,7 +174,12 @@ def test_owner_reprocess_action_uses_confirmed_predecessor_and_revision_contract
     assert '"Content-Type": "application/json"' in request
     assert "expected_workflow_id: detail.dataset.processingWorkflowId" in request
     assert "expected_media_revision_id: detail.dataset.mediaRevisionId" in request
-    assert 'submit.textContent = busy ? "Готовим…" : "Подготовить"' in script
+    assert (
+        'submit.textContent = busy\n'
+        '        ? tr("processing.reprocess_busy", "Готовим…")\n'
+        '        : tr("processing.reprocess_submit", "Подготовить");'
+        in script
+    )
     assert "processingRecoveryActionRequest !== null" in request
     assert "reason" not in request
 
@@ -215,7 +221,7 @@ def test_replacement_status_uses_one_neutral_state_until_terminal_outcome() -> N
         "Текущая версия остается доступной",
     ):
         assert forbidden not in replacement_copy
-    assert 'reprocessLabel: "Попробовать снова"' in status_copy
+    assert 'reprocessLabel: tr("processing.try_again", "Попробовать снова")' in status_copy
     assert "schedule_generation: Number.parseInt(detail.dataset.processingScheduleGeneration" in script
     assert "processingRecoveryCountdownTimer = window.setInterval(update, 1000)" in script
 
@@ -744,8 +750,8 @@ global.rows = rows;
   if (fetches.length !== 1 || !fetches[0].endsWith("/processing/processing")) {
     throw new Error(`projection fetched non-active rows: ${fetches.join(",")}`);
   }
-  if (timers.length !== 1 || timers[0].delay !== 15000) {
-    throw new Error("active processing projection did not schedule one 15-second tick");
+  if (timers.length !== 1 || timers[0].delay !== 5000) {
+    throw new Error("active processing projection did not schedule one 5-second tick");
   }
   if (failedAbove.nodes.has("[data-processing-list-status]") || failedBelow.nodes.has("[data-processing-list-status]")) {
     throw new Error("failed neighbor received a processing status node");
@@ -757,8 +763,8 @@ global.rows = rows;
   if (replacement.querySelector(".meeting-content-readiness").textContent !== "Обработка временно приостановлена") {
     throw new Error("progress swap reset the last processing projection");
   }
-  if (fetches.length !== 1) throw new Error("projection snapshot bypassed the 15-second throttle");
-  now += 15000;
+  if (fetches.length !== 1) throw new Error("projection snapshot bypassed the 5-second throttle");
+  now += 5000;
   timers.shift().callback();
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
@@ -1524,6 +1530,7 @@ const processingTerminalFailure = projection => projection.state === "failed_ter
 const exportStates = [];
 const updateProcessingExportVisibility = () => exportStates.push(detail.dataset.processingReplacementActive);
 const updateProcessingStage = () => {};
+const updateProcessingStepper = () => {};
 const processingArtifactVisible = () => false;
 const processingSummaryState = () => "unavailable";
 const processingSummaryCopy = () => null;
@@ -1676,12 +1683,12 @@ def test_cabinet_collapsed_rail_uses_one_centered_control_geometry() -> None:
         ".app-shell[data-cabinet-shell] .cabinet-rail-toggle {\n"
         "  position: relative;\n"
         "  display: grid;\n"
-        "  width: 40px;\n"
-        "  height: 40px;\n"
-        "  min-width: 40px;\n"
-        "  min-height: 40px;\n"
-        "  margin-inline: 2px auto;\n"
-        "  inset-block-start: -4px;"
+        "  width: 32px;\n"
+        "  height: 32px;\n"
+        "  min-width: 32px;\n"
+        "  min-height: 32px;\n"
+        "  flex: 0 0 auto;\n"
+        "  margin-inline: 0;"
     ) in css
     assert (
         ".sidebar {\n"
@@ -1701,9 +1708,11 @@ def test_cabinet_collapsed_rail_uses_one_centered_control_geometry() -> None:
     ) in css
     assert (
         ".app-shell.desktop-embedded.is-rail-pinned .cabinet-rail-toggle {\n"
-        "    margin-inline-start: 6px;\n"
+        "    margin-inline: 0;\n"
         "    inset-block-start: 0;"
     ) in css
+    assert ".app-shell[data-cabinet-shell].is-rail-pinned::after {" in css
+    assert "inset-inline-start: calc(var(--app-sidebar-width) + 6px);" in css
 
 
 def test_playback_listen_interval_union_rejects_invalid_and_does_not_repeat_overlap() -> None:
@@ -2279,7 +2288,7 @@ def test_meeting_list_js_separates_open_selection_and_fragment_reconciliation() 
         "primaryLink?.click()",
         'event.target.closest("a,button,input,.row-select-hit")',
         "rowPrimaryFocusTarget",
-        "Выбрано: ${rows.length}",
+        'tr("list.selected_count", "Выбрано: {count}", { count: rows.length })',
         "reconcileMeetingSelection",
         "selectedMeetingIds.has(recordingRowIdentity(row))",
     ]:
@@ -2412,7 +2421,7 @@ def test_meeting_list_js_closes_authorization_retry_and_deletion_boundaries() ->
         "publishDeletionFeedback",
         "announceDeletionResult",
         "Запись удалена из списка.",
-        "Не удалось удалить ${failures}",
+        'tr("list.delete_partial_failed", "Не удалось удалить {count} {unit}. Попробуйте еще раз."',
         "listRefreshFocusMeetingIds",
         "listRefreshFocusOrigin",
         "restoreListRefreshFocus",
@@ -2499,8 +2508,8 @@ def test_meeting_list_js_announces_polled_progress_in_bounded_steps() -> None:
     assert "announceMeetingResultCount" in script
     assert '?.dataset.meetingResultComplete === "true"' in script
     assert (
-        'resultIsComplete\n        ? "Показаны все встречи"\n'
-        '        : "Показана первая часть встреч без поиска и фильтров"' in script
+        'resultIsComplete\n        ? tr("list.showing_all", "Показаны все встречи")\n'
+        '        : tr("list.showing_first_part", "Показана первая часть встреч без поиска и фильтров")' in script
     )
     assert 'const message = count || "Показаны все встречи"' not in script
     assert "if (!announcer || !count) return" not in script
@@ -4458,10 +4467,10 @@ def test_cabinet_js_uses_product_facing_ellipsis_in_async_states() -> None:
         assert short_upload_copy in script
 
     for actionable_upload_error in [
-        'empty_media_upload: "Файл пустой"',
+        'empty_media_upload: tr("upload.err_empty", "Файл пустой")',
         '"Файл слишком большой"',
         "recording_duration_exceeded:",
-        'unsafe_meeting_title: "Измените название"',
+        'unsafe_meeting_title: tr("upload.err_unsafe_title", "Измените название")',
         "uploadFailureMessage(failureCode)",
     ]:
         assert actionable_upload_error in script
@@ -4508,7 +4517,7 @@ def test_cabinet_js_owns_component_dom_behavior() -> None:
         "requestMeetingListRefresh",
         "form.requestSubmit();",
         "listRefreshShouldRestoreFocus",
-        'selectionToggleLabel.textContent = allSelected ? "Снять выбор" : "Выбрать все"',
+        'selectionToggleLabel.textContent = allSelected\n        ? tr("list.deselect_all", "Снять выбор")\n        : tr("list.select_all", "Выбрать все");',
         "rowPrimaryFocusTarget",
     ]:
         assert marker in script
@@ -4556,7 +4565,7 @@ def test_feature_159_shared_shell_static_contract_keeps_search_and_download_boun
     )
     assert "data-graf-app-update" in sections
     assert 'aria-label="{{ item.label }}" title="{{ item.label }}"' in sections
-    assert 'aria-label="К встречам" title="К встречам"' in sections
+    assert "aria-label=\"{{ _('К встречам', 'Back to meetings') }}\" title=\"{{ _('К встречам', 'Back to meetings') }}\"" in sections
     assert 'aria-label="Обзор" title="Обзор"' not in sections
 
 
@@ -5075,7 +5084,7 @@ def test_feature_191_centralizes_interaction_tokens_and_compact_upload_contract(
         "Аудио или видео с аудиодорожкой.",
         "Перетащите файл",
         "WAV, MP3, M4A, MP4 и другие",
-        ">Выбрать<",
+        '{{ _("Выбрать", "Browse") }}',
         "Сохранить аудио",
         "Без аудио останутся расшифровка и итоги. Минуты тарифа спишутся.",
     ]:
@@ -5139,7 +5148,7 @@ def test_feature_191_shared_button_contract_keeps_actions_centered_and_on_one_li
     ]:
         block = css[css.index(compound_action) : css.index("}", css.index(compound_action))]
         assert "white-space: normal;" in block
-    assert ">Завершить</button>" in account
+    assert '{{ _("Завершить") }}</button>' in account
     assert ">Завершить сеанс<" not in account
 
 

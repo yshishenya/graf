@@ -55,6 +55,7 @@ from twobrain_rec_server.db.tenant_context import (
     WorkspaceAuthContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.domain.languages import current_ui_locale, current_ui_locale_mode
 
 
 @dataclass(frozen=True)
@@ -255,6 +256,8 @@ async def _create_scoped_user(
                 organization_id=organization_id,
                 external_subject=provider_subject,
                 display_name=profile.get("display_name"),
+                locale=current_ui_locale(),
+                locale_mode=current_ui_locale_mode(),
             )
             db.add(user)
             await db.flush()
@@ -700,6 +703,24 @@ async def resolve_callback_to_user(
             user_id=user.id,
             token=referral_token,
             now=now,
+        )
+        from twobrain_rec_server.billing.trial import auto_activate_trial_for_new_user
+
+        await auto_activate_trial_for_new_user(
+            db,
+            organization_id=personal_workspace.organization_id,
+            workspace_id=personal_workspace.id,
+            user_id=user.id,
+            now=now,
+        )
+        await apply_tenant_context(
+            db,
+            WorkspaceAuthContext(
+                workspace_id=workspace.id,
+                organization_id=workspace.organization_id,
+                user_id=user.id,
+                context_kind="auth_bootstrap",
+            ),
         )
     browser_device = None
     if _is_browser_requested_redirect(state.requested_redirect):

@@ -23,6 +23,7 @@ from twobrain_rec_server.domain.statuses import (
     DeletionState,
     RetentionPolicyState,
 )
+from twobrain_rec_server.storage.file_naming import ascii_fallback_filename
 
 
 def test_admin_file_list_detail_and_review_access_are_workspace_scoped(client) -> None:
@@ -83,6 +84,24 @@ def test_admin_download_and_export_use_admin_access_for_non_owned_meeting(client
         "export_requested",
         "export_completed",
     }
+
+
+def test_admin_download_uses_rfc5987_header_for_unicode_file_stem(client) -> None:
+    asyncio.run(_seed_roles(client))
+    seeds = seed_cabinet_meetings(client)
+    stem = "2026-12-21_19-30_Жылдык_жыйын_ңөү_c87864"
+    asyncio.run(_set_meeting_states(client, seeds.ready_id, canonical_file_stem=stem))
+    headers = auth_headers_for(user_id=DEFAULT_ADMIN_USER_ID, device_id=DEFAULT_ADMIN_DEVICE_ID)
+    set_artifact_policy(client, seeds.ready_id, audio_download="allowed")
+    replace_retained_audio_with_test_wav(client, seeds.ready_id)
+    add_retained_playback_m4a(client, seeds.ready_id, b"\x00\x00\x00\x18ftypM4A admin")
+
+    download = client.get(f"/api/v1/admin/files/{seeds.ready_id}/downloads/audio", headers=headers)
+
+    assert download.status_code == 200
+    header = download.headers["content-disposition"]
+    assert ascii_fallback_filename(f"{stem}.m4a") in header
+    assert "filename*=UTF-8''" in header
 
 
 def test_admin_file_detail_reports_retention_and_post_egress_blocks(client) -> None:
@@ -187,6 +206,7 @@ async def _set_meeting_states(
     *,
     retention_state: str | None = None,
     deletion_state: str | None = None,
+    canonical_file_stem: str | None = None,
 ) -> None:
     async with client.app_state["sessionmaker"]() as db:
         meeting = await db.get(Meeting, meeting_id)
@@ -195,6 +215,8 @@ async def _set_meeting_states(
             meeting.retention_policy_state = retention_state
         if deletion_state is not None:
             meeting.deletion_state = deletion_state
+        if canonical_file_stem is not None:
+            meeting.canonical_file_stem = canonical_file_stem
         await db.commit()
 
 

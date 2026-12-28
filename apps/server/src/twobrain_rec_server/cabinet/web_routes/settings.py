@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from twobrain_rec_server.agent_access.revocation import revoke_user_connections
 from twobrain_rec_server.api.auth import revoke_device
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth import email_delivery
@@ -94,6 +95,15 @@ from twobrain_rec_server.db.tenant_context import (
     AuthProviderUnlinkContext,
     apply_tenant_context,
     apply_tenant_scope,
+)
+from twobrain_rec_server.domain.languages import (
+    SUMMARY_OUTPUT_LANGUAGE_MODES,
+    normalize_transcription_language,
+    normalize_ui_locale,
+)
+from twobrain_rec_server.i18n import (
+    set_locale_cookie,
+    t,
 )
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
@@ -733,11 +743,17 @@ async def _save_account_profile(
     display_name = " ".join(str(form.get("display_name") or "").split())
     if len(display_name) > 240:
         raise ProblemDetail(
-            status=422, code="profile_display_name_too_long", title="Имя слишком длинное"
+            status=422,
+            code="profile_display_name_too_long",
+            title=t("Имя слишком длинное", "Name is too long"),
         )
     user = await db.get(UserIdentity, principal.user_id, with_for_update=True)
     if user is None:
-        raise ProblemDetail(status=404, code="account_not_found", title="Аккаунт не найден")
+        raise ProblemDetail(
+            status=404,
+            code="account_not_found",
+            title=t("Аккаунт не найден", "Account not found"),
+        )
     validate_settings_baseline(form, {"display_name": user.display_name or ""})
     user.display_name = display_name or None
     await write_auth_audit_event(
@@ -758,7 +774,7 @@ def _account_preference_value(form: object, name: str, allowed: frozenset[str]) 
         raise ProblemDetail(
             status=422,
             code=f"invalid_account_{name}",
-            title="Недопустимое значение настройки аккаунта",
+            title=t("Недопустимое значение настройки аккаунта"),
         )
     return value
 
@@ -769,33 +785,79 @@ async def _save_account_preferences(
     principal: AuthenticatedPrincipal,
     tenant_scope: TenantScope,
     request: Request,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], str | None, bool]:
     form = await request.form()
     user = await db.get(UserIdentity, principal.user_id, with_for_update=True)
     if user is None or user.organization_id != tenant_scope.organization_id:
-        raise ProblemDetail(status=404, code="account_not_found", title="Аккаунт не найден")
+        raise ProblemDetail(status=404, code="account_not_found", title=t("Аккаунт не найден"))
     preferences = {
         name: _account_preference_value(form, name, allowed)
         for name, allowed in (
-            ("locale", frozenset({"ru-RU", "en-US"})),
+            ("locale", frozenset({"auto", "ru-RU", "en-US"})),
             ("theme", frozenset({"system", "dark", "light"})),
+            ("summary_output_language", frozenset(SUMMARY_OUTPUT_LANGUAGE_MODES)),
         )
         if name in form
     }
+    if "transcription_language" in form:
+        raw_trans_lang = str(form.get("transcription_language") or "").strip()
+        try:
+            normalized_trans = normalize_transcription_language(raw_trans_lang)
+        except ValueError as exc:
+            raise ProblemDetail(
+                status=422,
+                code="invalid_account_transcription_language",
+                title=t("Недопустимое значение настройки аккаунта"),
+            ) from exc
+        if not normalized_trans:
+            raise ProblemDetail(
+                status=422,
+                code="invalid_account_transcription_language",
+                title=t("Недопустимое значение настройки аккаунта"),
+            )
+        preferences["transcription_language"] = normalized_trans
     if "timezone" in form:
         zone = str(form.get("timezone") or "")
         if not valid_timezone_choice(zone):
             raise ProblemDetail(
-                status=422, code="invalid_account_timezone", title="Выберите часовой пояс из списка"
+                status=422,
+                code="invalid_account_timezone",
+                title=t("Выберите часовой пояс из списка"),
             )
         preferences["timezone"] = zone
     if not preferences:
         raise ProblemDetail(
-            status=422, code="empty_account_preferences", title="Выберите настройку аккаунта"
+            status=422,
+            code="empty_account_preferences",
+            title=t("Выберите настройку аккаунта"),
         )
-    validate_settings_baseline(form, {name: (getattr(user, name) or display_timezone_name()) if name == "timezone" else getattr(user, name) for name in preferences})
+    current_locale_mode = getattr(user, "locale_mode", "manual")
+    current_baseline = {
+        name: (
+            (getattr(user, name) or display_timezone_name())
+            if name == "timezone"
+            else ("auto" if current_locale_mode == "auto" else getattr(user, "locale", "ru-RU"))
+            if name == "locale"
+            else getattr(user, name, None)
+        )
+        for name in preferences
+    }
+    validate_settings_baseline(form, current_baseline)
+    previous_locale_choice = "auto" if current_locale_mode == "auto" else getattr(user, "locale", "ru-RU")
+    cookie_locale: str | None = None
+    locale_changed = False
     for name, value in preferences.items():
-        setattr(user, name, value)
+        if name == "locale":
+            locale_changed = value != previous_locale_choice
+            if value == "auto":
+                user.locale_mode = "auto"
+                cookie_locale = ""
+            else:
+                user.locale_mode = "manual"
+                user.locale = normalize_ui_locale(value)
+                cookie_locale = user.locale
+        else:
+            setattr(user, name, value)
     await write_auth_audit_event(
         db,
         workspace_id=tenant_scope.workspace_id,
@@ -805,7 +867,7 @@ async def _save_account_preferences(
         metadata={"fields": list(preferences)},
     )
     await db.commit()
-    return preferences
+    return preferences, cookie_locale, locale_changed
 
 
 def _account_preferences_redirect_target(
@@ -848,7 +910,9 @@ async def _unlink_account_provider(
     )
     if identity is None:
         raise ProblemDetail(
-            status=404, code="login_method_not_found", title="Способ входа не найден"
+            status=404,
+            code="login_method_not_found",
+            title=t("Способ входа не найден", "Sign-in method not found"),
         )
     identities = list(
         await db.scalars(
@@ -873,7 +937,10 @@ async def _unlink_account_provider(
         raise ProblemDetail(
             status=422,
             code="recovery_path_required",
-            title="Сначала подключите другой подтвержденный способ восстановления",
+            title=t(
+                "Сначала подключите другой подтвержденный способ восстановления",
+                "Connect another verified recovery method first",
+            ),
         )
     revoked_count = 0
     current_session_revoked = False
@@ -934,6 +1001,7 @@ async def _unlink_account_provider(
     await apply_tenant_scope(db, tenant_scope)
     identity.is_active = False
     identity.is_verified = False
+    await revoke_user_connections(db, principal.user_id, "sign_in_method_unlinked")
     await write_auth_audit_event(
         db,
         workspace_id=tenant_scope.workspace_id,
@@ -958,7 +1026,10 @@ async def _revoke_account_session(
         raise ProblemDetail(
             status=422,
             code="current_session_revoke_forbidden",
-            title="Текущую сессию нельзя отозвать этой кнопкой",
+            title=t(
+                "Текущую сессию нельзя отозвать этой кнопкой",
+                "Use Sign out to end your current session",
+            ),
         )
     session = await db.scalar(
         select(AuthSession)
@@ -970,7 +1041,11 @@ async def _revoke_account_session(
         .with_for_update()
     )
     if session is None:
-        raise ProblemDetail(status=404, code="auth_session_not_found", title="Сессия не найдена")
+        raise ProblemDetail(
+            status=404,
+            code="auth_session_not_found",
+            title=t("Сессия не найдена", "Session not found"),
+        )
     await revoke_auth_sessions(db, [session])
     await write_auth_audit_event(
         db,
@@ -1002,6 +1077,7 @@ async def _revoke_other_account_sessions(
         )
     )
     await revoke_auth_sessions(db, sessions)
+    await revoke_user_connections(db, principal.user_id, "other_sessions_revoked")
     if sessions:
         await write_auth_audit_event(
             db,
@@ -1033,6 +1109,7 @@ async def _revoke_other_account_devices(
         )
     )
     device_count, session_count = await revoke_registered_devices(db, devices, actor_user_id=principal.user_id)
+    await revoke_user_connections(db, principal.user_id, "other_devices_revoked")
     if device_count or session_count:
         await write_auth_audit_event(
             db, workspace_id=tenant_scope.workspace_id, actor_user_id=principal.user_id,
@@ -1100,16 +1177,23 @@ async def save_settings_account_preferences(
         raise ProblemDetail(
             status=503, code="cabinet_store_unavailable", title="Cabinet store unavailable"
         )
-    values = await _save_account_preferences(
+    values, cookie_locale, locale_changed = await _save_account_preferences(
         db, principal=principal, tenant_scope=tenant_scope, request=request
     )
+    secure_cookie = auth_session_cookie_secure(request)
     if autosave_requested(request):
-        return settings_saved(tenant_scope, values)
+        response = settings_saved(tenant_scope, values, reload=locale_changed)
+        if cookie_locale is not None:
+            set_locale_cookie(response, cookie_locale or None, secure=secure_cookie)
+        return response
     form = await request.form()
-    return RedirectResponse(
+    response = RedirectResponse(
         _account_preferences_redirect_target(form.get("return_to"), embedded=False),
         status_code=303,
     )
+    if cookie_locale is not None:
+        set_locale_cookie(response, cookie_locale or None, secure=secure_cookie)
+    return response
 
 
 @router.post(
@@ -1127,16 +1211,55 @@ async def save_embedded_settings_account_preferences(
         raise ProblemDetail(
             status=503, code="cabinet_store_unavailable", title="Cabinet store unavailable"
         )
-    values = await _save_account_preferences(
+    values, cookie_locale, locale_changed = await _save_account_preferences(
         db, principal=principal, tenant_scope=tenant_scope, request=request
     )
+    secure_cookie = auth_session_cookie_secure(request)
     if autosave_requested(request):
-        return settings_saved(tenant_scope, values)
+        response = settings_saved(tenant_scope, values, reload=locale_changed)
+        if cookie_locale is not None:
+            set_locale_cookie(response, cookie_locale or None, secure=secure_cookie)
+        return response
     form = await request.form()
-    return RedirectResponse(
+    response = RedirectResponse(
         _account_preferences_redirect_target(form.get("return_to"), embedded=True),
         status_code=303,
     )
+    if cookie_locale is not None:
+        set_locale_cookie(response, cookie_locale or None, secure=secure_cookie)
+    return response
+
+
+@router.post(
+    "/locale",
+    include_in_schema=False,
+)
+async def switch_public_locale(
+    request: Request,
+) -> RedirectResponse:
+    form = await request.form()
+    requested = str(form.get("locale") or "").strip()
+    raw_return = str(form.get("return_to") or "").strip()
+    fallback_target = safe_first_party_path(raw_return)
+    referer_target: str | None = None
+    referer = request.headers.get("referer", "")
+    if referer:
+        parts = urlsplit(referer)
+        referer_path = parts.path + (f"?{parts.query}" if parts.query else "")
+        referer_target = safe_first_party_path(referer_path)
+    if referer_target and (
+        not fallback_target
+        or urlsplit(referer_target).path == urlsplit(fallback_target).path
+    ):
+        target = referer_target
+    else:
+        target = fallback_target or referer_target or "/login"
+    response = RedirectResponse(target, status_code=303)
+    if requested in {"ru-RU", "en-US"}:
+        set_locale_cookie(response, requested, secure=auth_session_cookie_secure(request))
+    elif requested == "auto":
+        set_locale_cookie(response, None, secure=auth_session_cookie_secure(request))
+    return response
 
 
 async def _unlink_provider_action(
@@ -1265,16 +1388,41 @@ async def _session_revoke_action(
             surface = await get_account_settings_surface(db, tenant_scope)
             if session_id is not None:
                 if session_id in {principal.session_id, tenant_scope.auth_session_id}:
-                    raise ProblemDetail(status=422, code="current_session_revoke_forbidden", title="Для завершения этого сеанса выберите «Выйти»")
+                    raise ProblemDetail(
+                        status=422,
+                        code="current_session_revoke_forbidden",
+                        title=t(
+                            "Для завершения этого сеанса выберите «Выйти»",
+                            "Choose Sign out to end this session",
+                        ),
+                    )
                 target = next((row for row in surface.sessions if row.session_id == session_id), None)
                 if target is None:
-                    raise ProblemDetail(status=404, code="auth_session_not_found", title="Сеанс не найден")
-                title = f"Завершить вход в «{target.client_label}»?"
-                detail = f"Вход выполнен: {target.issued_label}. Последняя активность: {target.last_seen_label}."
+                    raise ProblemDetail(
+                        status=404,
+                        code="auth_session_not_found",
+                        title=t("Сеанс не найден", "Session not found"),
+                    )
+                title = t(
+                    "Завершить вход в «{client}»?",
+                    "Sign out of {client}?",
+                    client=target.client_label,
+                )
+                detail = t(
+                    "Вход выполнен: {issued}. Последняя активность: {seen}.",
+                    "Signed in: {issued}. Last active: {seen}.",
+                    issued=target.issued_label,
+                    seen=target.last_seen_label,
+                )
                 action = f"{base}/sessions/{session_id}/revoke"
             else:
-                title = "Завершить остальные входы?"
-                detail = f"Других входов: {sum(row.can_revoke for row in surface.sessions)}. Доступ через них в текущее рабочее пространство будет завершен."
+                other_count = sum(row.can_revoke for row in surface.sessions)
+                title = t("Завершить остальные входы?", "Sign out other sessions?")
+                detail = t(
+                    "Других входов: {count}. Доступ через них в текущее рабочее пространство будет завершен.",
+                    "Other active sessions: {count}. Access to this workspace from those sessions will end.",
+                    count=other_count,
+                )
                 action = f"{base}/sessions/revoke-others"
             return await _render_settings(
                 request, category="account", embedded=embedded, tenant_scope=tenant_scope,
@@ -1396,11 +1544,11 @@ async def _account_close_action(
         )
     if not cancel:
         form = await request.form()
-        if str(form.get("confirm_close") or "") != "Закрыть аккаунт":
+        if str(form.get("confirm_close") or "").strip() not in {"Закрыть аккаунт", "Close account"}:
             raise ProblemDetail(
                 status=422,
                 code="account_close_confirmation_required",
-                title="Введите подтверждение закрытия аккаунта",
+                title=t("Введите подтверждение закрытия аккаунта", "Enter the account closure confirmation"),
             )
     try:
         if cancel:
@@ -1549,7 +1697,14 @@ async def revoke_settings_device(
             title="Cabinet store unavailable",
         )
     if device_id == tenant_scope.device_id or device_id == principal.session_device_id:
-        raise ProblemDetail(status=422, code="current_device_revoke_forbidden", title="Для завершения этого сеанса выберите «Выйти»")
+        raise ProblemDetail(
+            status=422,
+            code="current_device_revoke_forbidden",
+            title=t(
+                "Для завершения этого сеанса выберите «Выйти»",
+                "Choose Sign out to end this session",
+            ),
+        )
     await revoke_device(
         request=request,
         device_id=device_id,
@@ -1774,7 +1929,14 @@ async def revoke_embedded_settings_device(
             title="Cabinet store unavailable",
         )
     if device_id == tenant_scope.device_id or device_id == principal.session_device_id:
-        raise ProblemDetail(status=422, code="current_device_revoke_forbidden", title="Для завершения этого сеанса выберите «Выйти»")
+        raise ProblemDetail(
+            status=422,
+            code="current_device_revoke_forbidden",
+            title=t(
+                "Для завершения этого сеанса выберите «Выйти»",
+                "Choose Sign out to end this session",
+            ),
+        )
     await revoke_device(
         request=request,
         device_id=device_id,

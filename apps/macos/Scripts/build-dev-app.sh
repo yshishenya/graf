@@ -96,12 +96,29 @@ if ! otool -l "$APP_BUNDLE/Contents/MacOS/GRAF" | grep -Fq '@executable_path/../
   install_name_tool -add_rpath '@executable_path/../Frameworks' "$APP_BUNDLE/Contents/MacOS/GRAF"
 fi
 
-# Пустые ресурсы ru/en нужны, чтобы AppKit выбрал русские системные строки
-# (меню, окна выбора файла, «О программе») на русской macOS.
+# Локализованные ресурсы ru/en дают AppKit и TCC-диалогам macOS нативные строки
+# (меню, окна выбора файла, описания доступов) на выбранном языке системы.
 for localization in ru en; do
   mkdir -p "$APP_BUNDLE/Contents/Resources/$localization.lproj"
-  printf '/* GRAF: системные строки берутся из macOS на выбранном языке. */\n' \
-    > "$APP_BUNDLE/Contents/Resources/$localization.lproj/InfoPlist.strings"
+  if [ "$localization" = "en" ]; then
+    cat > "$APP_BUNDLE/Contents/Resources/$localization.lproj/InfoPlist.strings" <<'STRINGS_EOF'
+/* GRAF Dev: localized system and permission prompts (English). */
+"CFBundleDisplayName" = "GRAF Dev";
+"CFBundleName" = "GRAF Dev";
+"NSMicrophoneUsageDescription" = "GRAF Dev uses microphone access to check and record meeting audio.";
+"NSAudioCaptureUsageDescription" = "GRAF Dev uses system audio access to save incoming meeting audio locally.";
+"NSScreenCaptureUsageDescription" = "GRAF Dev uses Screen & System Audio Recording access to save incoming meeting audio locally.";
+STRINGS_EOF
+  else
+    cat > "$APP_BUNDLE/Contents/Resources/$localization.lproj/InfoPlist.strings" <<'STRINGS_EOF'
+/* GRAF Dev: системные строки и запросы разрешений (русский). */
+"CFBundleDisplayName" = "GRAF Dev";
+"CFBundleName" = "GRAF Dev";
+"NSMicrophoneUsageDescription" = "GRAF Dev использует доступ к микрофону, чтобы проверить и записать звук встречи.";
+"NSAudioCaptureUsageDescription" = "GRAF Dev использует доступ к системному звуку, чтобы сохранить входящий звук встречи локально.";
+"NSScreenCaptureUsageDescription" = "GRAF Dev использует доступ к записи экрана и системного звука, чтобы сохранить входящий звук встречи локально.";
+STRINGS_EOF
+  fi
 done
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
@@ -184,6 +201,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
   <string>GRAF Dev использует доступ к системному звуку, чтобы сохранить входящий звук встречи локально.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>GRAF Dev использует доступ к записи экрана и системного звука, чтобы сохранить входящий звук встречи локально.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>GRAF Dev запрашивает доступ к вкладкам браузера только по вашему выбору в настройках, чтобы точнее определять встречу и ее название.</string>
 </dict>
 </plist>
 EOF

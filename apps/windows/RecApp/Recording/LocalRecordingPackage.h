@@ -35,6 +35,7 @@ struct LocalRecordingPackageSnapshot {
     std::uint64_t startedAtMs = 0;
     std::uint64_t stoppedAtMs = 0;
     int displayTimezoneOffsetMinutes = 0;
+    std::string fileStem;
 };
 
 class LocalRecordingPackage final {
@@ -55,6 +56,12 @@ public:
         std::uint64_t trustedPrefixFrames = 0;
         PlaybackEvidence playback;
         bool manifestSessionMatched = false;
+        bool hasMedia = false;
+        std::array<char, 160> fileStem{};
+        std::size_t fileStemLength = 0;
+        [[nodiscard]] std::string_view fileStemView() const noexcept {
+            return {fileStem.data(), fileStemLength};
+        }
     };
     // Cold committed cleaned audio only, not a sealed package, session/history
     // validation or account/playback/upload/delete authority. Worker-only last
@@ -87,6 +94,7 @@ public:
     private:
         friend class LocalRecordingPackage;
         friend class DesktopHttpTransport;
+        friend class NativeCapture;
         friend class ProtectedLocalRecordingPlayback;
         ProtectedInspection(std::shared_ptr<const ProtectedCustodyPackagePair>,
             CustodyPackageReaders&&, CustodyBytes&&, CustodyBytes&&, const ProtectedEvidence&,
@@ -114,7 +122,8 @@ public:
         ProtectedUploadQueueValue& candidate, const ProtectedUploadQueueValue& reservation,
         std::string_view session, const std::shared_ptr<const ProtectedInspection>&,
         std::uint64_t nowMs, std::shared_ptr<const std::atomic<bool>> cancellation,
-        std::string_view claimUser = {}, std::string_view claimWorkspace = {});
+        std::string_view claimUser = {}, std::string_view claimWorkspace = {},
+        bool allowDegradedPlayable = false);
     // Worker-only codec evidence from BOTH-slot immutable owners. The duration
     // is a bound/comparison, NOT validated manifest/account/effect authority.
     // No normal/upload/playback/delete capability or retained proof is returned.

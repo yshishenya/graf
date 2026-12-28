@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from twobrain_rec_server.api.problems import ProblemDetail
+from twobrain_rec_server.i18n import t
 
 CSRF_HEADER_NAME = "X-CSRF-Token"
 CSRF_FORM_FIELD_NAME = "csrf_token"
@@ -32,14 +33,17 @@ def require_csrf_token(token: str | None, *, session_id: UUID | None, secret: st
             status=403,
             code="csrf_token_missing",
             title="CSRF token is required",
-            detail="Повторите действие из кабинета GRAF.",
+            detail=t("Повторите действие из кабинета GRAF.", "Retry this action from the GRAF workspace."),
         )
     if session_id is None or not secret or not verify_csrf_token(token, session_id=session_id, secret=secret):
         raise ProblemDetail(
             status=403,
             code="csrf_token_invalid",
             title="CSRF token is invalid",
-            detail="Сессия действия устарела. Обновите страницу и попробуйте снова.",
+            detail=t(
+                "Сессия действия устарела. Обновите страницу и попробуйте снова.",
+                "Your session expired. Refresh the page and try again.",
+            ),
         )
 
 

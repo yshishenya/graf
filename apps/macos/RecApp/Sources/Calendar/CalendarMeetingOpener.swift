@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -159,10 +160,10 @@ public enum CalendarMeetingOpener {
         _ = await retryFailedJoin(attempt: { await openEvent(id) },
             isCurrent: { DesktopCabinetSessionBridge.isCurrentSession(generation) }, confirmRetry: {
                 let alert = NSAlert()
-                alert.messageText = "Не удалось открыть встречу"
-                alert.informativeText = "Проверьте подключение и повторите попытку. Если событие изменилось, обновите календарь."
-                alert.addButton(withTitle: "Повторить подключение")
-                alert.addButton(withTitle: "Отмена")
+                alert.messageText = GrafL10n.tr("calendar.openFailed.title")
+                alert.informativeText = GrafL10n.tr("calendar.openFailed.body")
+                alert.addButton(withTitle: GrafL10n.tr("calendar.openFailed.retry"))
+                alert.addButton(withTitle: GrafL10n.tr("common.cancel"))
                 return alert.runModal() == .alertFirstButtonReturn
             })
     }
@@ -202,10 +203,10 @@ public enum CalendarMeetingOpener {
         if opened { return true }
         return await recoverInBrowser(confirm: {
             let alert = NSAlert()
-            alert.messageText = "Не удалось открыть приложение встречи"
-            alert.informativeText = "Можно открыть встречу в браузере. Перед переходом GRAF еще раз проверит доступность ссылки."
-            alert.addButton(withTitle: "Открыть в браузере")
-            alert.addButton(withTitle: "Отмена")
+            alert.messageText = GrafL10n.tr("calendar.openAppFailed.title")
+            alert.informativeText = GrafL10n.tr("calendar.openAppFailed.body")
+            alert.addButton(withTitle: GrafL10n.tr("calendar.openInBrowser"))
+            alert.addButton(withTitle: GrafL10n.tr("common.cancel"))
             return alert.runModal() == .alertFirstButtonReturn
         }, resolve: resolveFallback, isCurrent: isCurrent, open: { fresh in
             // Explicitly address the default HTTPS browser to avoid retrying a universal-link app.

@@ -579,6 +579,11 @@ def test_expiry_preserves_metadata_committed_after_stale_sync_snapshot(client) -
     session = _create_upload_session(client, meeting["meeting_id"])
 
     async def expire_from_stale_snapshot() -> tuple[str, str | None]:
+        # Only an already expired snapshot takes the locked re-read path.
+        async with client.app_state["sessionmaker"]() as writer:
+            row = await writer.get(UploadSession, UUID(session["session_id"]))
+            row.expires_at = datetime.now(UTC) - timedelta(seconds=5)
+            await writer.commit()
         async with client.app_state["sessionmaker"]() as db:
             stale_meeting = await load_meeting_record(db, meeting_id=UUID(meeting["meeting_id"]))
             stale_session = await load_upload_session_record(db, UUID(session["session_id"]))
@@ -590,7 +595,6 @@ def test_expiry_preserves_metadata_committed_after_stale_sync_snapshot(client) -
                 assert persisted_meeting is not None and persisted_session is not None
                 persisted_meeting.title = "Authoritative calendar title"
                 persisted_meeting.title_source = "calendar"
-                persisted_session.expires_at = datetime.now(UTC) - timedelta(seconds=5)
                 await writer.commit()
 
             conflict = await _mark_expired_if_needed(
@@ -616,6 +620,11 @@ def test_sync_state_copies_authoritative_meeting_when_session_terminalizes_concu
     session = _create_upload_session(client, meeting["meeting_id"])
 
     async def read_from_stale_snapshot() -> tuple[str, str]:
+        # Only an already expired snapshot takes the locked re-read path.
+        async with client.app_state["sessionmaker"]() as writer:
+            row = await writer.get(UploadSession, UUID(session["session_id"]))
+            row.expires_at = datetime.now(UTC) - timedelta(seconds=5)
+            await writer.commit()
         async with client.app_state["sessionmaker"]() as db:
             stale_meeting = await load_meeting_record(db, meeting_id=UUID(meeting["meeting_id"]))
             stale_session = await load_upload_session_record(db, UUID(session["session_id"]))
@@ -628,7 +637,6 @@ def test_sync_state_copies_authoritative_meeting_when_session_terminalizes_concu
                 persisted_meeting.status = "aborted"
                 persisted_meeting.title = "Concurrent abort title"
                 persisted_session.status = "aborted"
-                persisted_session.expires_at = datetime.now(UTC) - timedelta(seconds=5)
                 await writer.commit()
 
             conflict = await _mark_expired_if_needed(

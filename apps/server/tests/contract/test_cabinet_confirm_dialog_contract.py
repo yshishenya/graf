@@ -61,7 +61,7 @@ def test_unlinking_a_sign_in_method_asks_in_the_shared_dialog() -> None:
         CABINET / "templates" / "cabinet" / "pages" / "settings_account_content.html"
     ).read_text(encoding="utf-8")
     assert (
-        'data-confirm="Отключить этот способ входа?" data-confirm-label="Отключить" data-confirm-tone="danger"'
+        'data-confirm="{{ _(\'Отключить этот способ входа?\') }}" data-confirm-label="{{ _(\'Отключить\') }}" data-confirm-tone="danger"'
         in template
     )
 

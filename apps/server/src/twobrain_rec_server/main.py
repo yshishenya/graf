@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from twobrain_rec_server.admin.templates import ADMIN_STATIC_URL, admin_static_dir
 from twobrain_rec_server.admin.web import router as admin_web_router
+from twobrain_rec_server.agent_access.app import mount_agent_access
 from twobrain_rec_server.api.admin import router as admin_api_router
 from twobrain_rec_server.api.auth import router as auth_router
 from twobrain_rec_server.api.billing import router as billing_router
@@ -59,7 +60,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else None
         )
         try:
-            yield
+            if agent_server is None:
+                yield
+            else:
+                async with agent_server.session_manager.run():
+                    yield
         finally:
             if calendar_task is not None:
                 calendar_task.cancel()
@@ -86,8 +91,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.storage = storage
     app.state.web_csrf_secret = settings.web_csrf_secret
     from twobrain_rec_server.cabinet.user_time import user_time_middleware
+    from twobrain_rec_server.cabinet.view_models import agent_access_nav_enabled_var
+    from twobrain_rec_server.i18n import locale_middleware
+
+    @app.middleware("http")
+    async def agent_access_nav_middleware(request, call_next):
+        token = agent_access_nav_enabled_var.set(bool(request.app.state.settings.agent_access_enabled))
+        try:
+            return await call_next(request)
+        finally:
+            agent_access_nav_enabled_var.reset(token)
 
     app.middleware("http")(user_time_middleware)
+    app.middleware("http")(locale_middleware)
     app.middleware("http")(session_renewal_middleware)
     app.middleware("http")(request_logging_middleware)
     app.add_middleware(ProductAnalyticsIngressGuard)
@@ -117,4 +133,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(summary_autosend_router)
     app.include_router(admin_web_router)
     app.include_router(cabinet_web_router)
+    agent_server = mount_agent_access(app, settings)
     return app

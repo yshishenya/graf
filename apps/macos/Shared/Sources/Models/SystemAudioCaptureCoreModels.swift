@@ -758,66 +758,74 @@ public enum SystemAudioCPUGateEvaluator {
 }
 
 public enum SystemAudioStatusLabels {
-    public static let captureRegion = "Управление записью"
-    public static let recordingStopped = "Запись остановлена"
+    public static var captureRegion: String { GrafL10n.tr("capture.region") }
+    public static var recordingStopped: String { GrafL10n.tr("capture.recordingStopped") }
 
     public static func captureFailureDetail(failureCode: String, hasPlayableFragment: Bool) -> String {
         let reason: String
         switch failureCode {
         case "source_overflow":
-            reason = "источник записи переполнен"
+            reason = GrafL10n.tr("capture.failure.sourceOverflow")
         case "stop_drain_limit_exceeded":
-            reason = "не удалось завершить запись вовремя"
+            reason = GrafL10n.tr("capture.failure.stopDrainLimit")
         case "canonical_artifact_unavailable":
-            reason = "не удалось сохранить итоговый аудиофайл"
+            reason = GrafL10n.tr("capture.failure.canonicalUnavailable")
         case "render_reference_missing":
-            reason = "не удалось получить опорный звук"
-        case "aec_capture_failed":
-            reason = "не удалось обработать звук"
+            reason = GrafL10n.tr("capture.failure.renderReferenceMissing")
+        case "missing_required_source":
+            reason = GrafL10n.tr("capture.failure.missingRequiredSource")
+        case "route_generation_changed":
+            reason = GrafL10n.tr("capture.failure.routeGenerationChanged")
+        case "gap_exceeds_bound":
+            reason = GrafL10n.tr("capture.failure.gapExceedsBound")
+        case "microphone_disconnected_continued_system_audio":
+            reason = GrafL10n.tr("capture.failure.micDisconnectedContinued")
+        case "microphone_gap_bridged_degraded":
+            reason = GrafL10n.tr("capture.failure.micGapBridged")
+        case "aec_capture_failed", "aec_output_invalid":
+            reason = GrafL10n.tr("capture.failure.aecFailed")
         case "source_stopped":
-            reason = "источник звука отключился"
+            reason = GrafL10n.tr("capture.failure.sourceStopped")
         default:
-            reason = "запись прервалась"
+            reason = GrafL10n.tr("capture.failure.default")
         }
         let result = hasPlayableFragment
-            ? "Доступная часть сохранена локально."
-            : "Сохраненного фрагмента нет."
-        return "Запись остановлена: \(reason). \(result)"
+            ? GrafL10n.tr("capture.failure.fragmentSaved")
+            : GrafL10n.tr("capture.failure.noFragment")
+        return GrafL10n.format("capture.failure.detail", ["reason": reason, "result": result])
     }
 
     /// Название микрофона, когда macOS его не назвала. Прежняя английская запись
-    /// «Default Microphone» могла сохраниться в старых записях, её тоже показываем по-русски.
-    public static let defaultMicrophoneName = "Микрофон по умолчанию"
+    /// «Default Microphone» могла сохраниться в старых записях, ее тоже переводим в текущий язык.
+    public static var defaultMicrophoneName: String { GrafL10n.tr("capture.defaultMicrophone") }
     public static let legacyEnglishDefaultMicrophoneName = "Default Microphone"
-    public static let recordButtonTitle = "Начать запись"
-    public static let compactRecordButtonTitle = "Запись"
-    public static let recordButtonAccessibilityLabel = "Начать запись системного звука"
-    public static let stopButtonTitle = "Остановить запись"
-    public static let compactStopButtonTitle = "Остановить"
-    public static let stopButtonAccessibilityLabel = "Остановить запись"
-    public static let pauseButtonTitle = "Выключить микрофон"
-    public static let pauseButtonAccessibilityLabel = "Выключить микрофон в записи GRAF. Системный звук продолжает записываться."
-    public static let resumeButtonTitle = "Включить микрофон"
-    public static let resumeButtonAccessibilityLabel = "Включить микрофон в записи GRAF. Системный звук продолжает записываться."
-    public static let recordingMicrophoneMenuAccessibilityLabel = "Выбрать микрофон записи"
-    public static let recordingSourceTitle = "Источник"
-    public static let recordingSourceSystemAudio = "Системный звук"
-    public static let recordingSourceUnknown = "Источник не определен"
-    public static let localRecordingPausedStatus =
-        "Микрофон выключен. Системный звук продолжает записываться. Остановить можно в любой момент."
-    public static let meetingMuteTruthLimitationCopy =
-        "GRAF не может проверить, выключен ли микрофон во встрече. Чтобы ваша речь не попала в запись, используйте «Выключить микрофон» или «Остановить запись» в GRAF."
-    public static let captureAudioTitle = "Уровни записи"
-    public static let microphoneTitle = "Микрофон"
-    public static let incomingTitle = "Встреча"
-    public static let microphonePendingStatus = "Проверим доступ при старте записи"
-    public static let speakerPendingStatus = "Проверим звук при старте записи"
-    public static let metersWaiting = "Уровни появятся во время записи"
-    public static let activeState = "Есть звук"
-    public static let silentState = "Тихо"
-    public static let waitingForRecordingAudio = "Ожидаем старт записи"
-    public static let calendarGenericMeetingTitle = "Встреча из календаря"
-    public static let meetingDetectionSettingsTitle = "Запись встреч"
+    public static var recordButtonTitle: String { GrafL10n.tr("capture.recordButton") }
+    public static var compactRecordButtonTitle: String { GrafL10n.tr("capture.compactRecordButton") }
+    public static var recordButtonAccessibilityLabel: String { GrafL10n.tr("capture.recordButtonA11y") }
+    public static var stopButtonTitle: String { GrafL10n.tr("capture.stopButton") }
+    public static var compactStopButtonTitle: String { GrafL10n.tr("capture.compactStopButton") }
+    public static var stopButtonAccessibilityLabel: String { GrafL10n.tr("capture.stopButtonA11y") }
+    public static var pauseButtonTitle: String { GrafL10n.tr("capture.muteMicButton") }
+    public static var pauseButtonAccessibilityLabel: String { GrafL10n.tr("capture.muteMicA11y") }
+    public static var resumeButtonTitle: String { GrafL10n.tr("capture.unmuteMicButton") }
+    public static var resumeButtonAccessibilityLabel: String { GrafL10n.tr("capture.unmuteMicA11y") }
+    public static var recordingMicrophoneMenuAccessibilityLabel: String { GrafL10n.tr("capture.micMenuA11y") }
+    public static var recordingSourceTitle: String { GrafL10n.tr("capture.sourceTitle") }
+    public static var recordingSourceSystemAudio: String { GrafL10n.tr("capture.sourceSystemAudio") }
+    public static var recordingSourceUnknown: String { GrafL10n.tr("capture.sourceUnknown") }
+    public static var localRecordingPausedStatus: String { GrafL10n.tr("capture.localPausedStatus") }
+    public static var meetingMuteTruthLimitationCopy: String { GrafL10n.tr("capture.muteTruthLimitation") }
+    public static var captureAudioTitle: String { GrafL10n.tr("capture.audioLevelsTitle") }
+    public static var microphoneTitle: String { GrafL10n.tr("capture.microphoneTitle") }
+    public static var incomingTitle: String { GrafL10n.tr("capture.incomingTitle") }
+    public static var microphonePendingStatus: String { GrafL10n.tr("capture.micPending") }
+    public static var speakerPendingStatus: String { GrafL10n.tr("capture.speakerPending") }
+    public static var metersWaiting: String { GrafL10n.tr("capture.metersWaiting") }
+    public static var activeState: String { GrafL10n.tr("capture.meterActive") }
+    public static var silentState: String { GrafL10n.tr("capture.meterSilent") }
+    public static var waitingForRecordingAudio: String { GrafL10n.tr("capture.waitingForAudio") }
+    public static var calendarGenericMeetingTitle: String { GrafL10n.tr("calendar.genericMeetingTitle") }
+    public static var meetingDetectionSettingsTitle: String { GrafL10n.tr("meetingDetection.settings.pageTitle") }
     public static let recordingMeterFreshnessWindowSeconds: TimeInterval = 1.5
 
     public static func liveSummary(
@@ -829,29 +837,29 @@ public enum SystemAudioStatusLabels {
             return metersWaiting
         }
         if microphoneIsLive && incomingIsLive {
-            return "Микрофон и звук встречи записываются"
+            return GrafL10n.tr("capture.liveSummary.both")
         }
         if microphoneIsLive {
-            return "Микрофон есть, звук встречи тихий"
+            return GrafL10n.tr("capture.liveSummary.micOnly")
         }
         if incomingIsLive {
-            return "Звук встречи есть, микрофон тихий"
+            return GrafL10n.tr("capture.liveSummary.incomingOnly")
         }
-        return "Звук пока не обнаружен"
+        return GrafL10n.tr("capture.liveSummary.none")
     }
 
     public static func microphoneDetail(recordingIsActive: Bool, microphoneIsLive: Bool) -> String {
         guard recordingIsActive else { return waitingForRecordingAudio }
         return microphoneIsLive
-            ? "Микрофон поступает в запись."
-            : "Микрофон пока не слышен."
+            ? GrafL10n.tr("capture.micDetail.live")
+            : GrafL10n.tr("capture.micDetail.silent")
     }
 
     public static func incomingDetail(recordingIsActive: Bool, incomingIsLive: Bool) -> String {
         guard recordingIsActive else { return waitingForRecordingAudio }
         return incomingIsLive
-            ? "Звук встречи поступает в запись."
-            : "Звук встречи пока не слышен."
+            ? GrafL10n.tr("capture.incomingDetail.live")
+            : GrafL10n.tr("capture.incomingDetail.silent")
     }
 
     public static func meterState(isLive: Bool) -> String {
@@ -865,6 +873,7 @@ public enum SystemAudioStatusLabels {
     public static func recordingSourceAccessibilityLabel(_ source: String) -> String {
         "\(recordingSourceTitle): \(source)"
     }
+
 
     public static func meetingDetectionAccessibilityLabel(status: String, health: String?) -> String {
         [

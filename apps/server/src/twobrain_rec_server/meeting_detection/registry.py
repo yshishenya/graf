@@ -61,11 +61,18 @@ ALLOWED_EVIDENCE = {
     "verify_required",
     "future_windows",
 }
+HOST_DOMAIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-]{1,200}$")
+PATH_PATTERN_RE = re.compile(r"^/[A-Za-z0-9_./\-#]*$")
+SIGNING_TEAM_ID_RE = re.compile(r"^[A-Za-z0-9]{4,20}$")
+
 ALLOWED_REQUIRED_SIGNALS = {
     "macos_audio_hal_assertion",
     "browser_metadata",
     "calendar_or_join_intent",
     "windows_future_adapter",
+}
+ALLOWED_BROWSER_CORROBORATING_SIGNALS = {
+    "calendar_or_join_intent",
 }
 ALLOWED_BROWSER_HOST_CATEGORIES = {"first_party", "enterprise_domain", "unknown"}
 ALLOWED_BROWSER_PATTERN_CLASSES = {"meeting_room", "join_intent", "landing", "settings", "unsupported"}
@@ -289,9 +296,12 @@ def _validate_target(
         or len(set(required_signals)) != len(required_signals)
     ):
         raise MeetingTargetRegistryError(f"requiredSignals missing for {target_id}")
-    native_bundle_ids = target.get("nativeBundleIds", [])
-    if native_bundle_ids and (
-        not isinstance(native_bundle_ids, list) or any(not BUNDLE_ID_RE.match(str(bundle_id)) for bundle_id in native_bundle_ids)
+    native_bundle_ids = target.get("nativeBundleIds")
+    if native_bundle_ids is None:
+        native_bundle_ids = []
+    elif not isinstance(native_bundle_ids, list) or any(
+        not isinstance(bundle_id, str) or not BUNDLE_ID_RE.match(bundle_id)
+        for bundle_id in native_bundle_ids
     ):
         raise MeetingTargetRegistryError(f"invalid nativeBundleIds for {target_id}")
     for bundle_id in native_bundle_ids:
@@ -315,19 +325,75 @@ def _validate_target(
         signal_set = set(target["requiredSignals"])
         if (
             "browser_metadata" not in signal_set
-            or "calendar_or_join_intent" not in signal_set
+            or not (signal_set & ALLOWED_BROWSER_CORROBORATING_SIGNALS)
             or "macos_audio_hal_assertion" in signal_set
             or not target.get("browserServicePatterns")
         ):
             raise MeetingTargetRegistryError(
-                f"browser target requires metadata plus calendar/join intent: {target_id}"
+                f"browser target requires metadata plus corroborating signal: {target_id}"
             )
     _validate_browser_patterns(target, target_id=target_id)
+    _validate_optional_catalog_fields(target, target_id=target_id)
+
+
+def _validate_optional_catalog_fields(target: dict[str, Any], *, target_id: str) -> None:
+    def _opt_list(key: str) -> list[Any]:
+        if key not in target or target[key] is None:
+            return []
+        value = target[key]
+        if not isinstance(value, list):
+            raise MeetingTargetRegistryError(f"invalid {key} for {target_id}")
+        return value
+
+    prefixes = _opt_list("nativeBundleIdPrefixes")
+    if any(not isinstance(item, str) or not BUNDLE_ID_RE.match(item) for item in prefixes):
+        raise MeetingTargetRegistryError(f"invalid nativeBundleIdPrefixes for {target_id}")
+    team_ids = _opt_list("signingTeamIds")
+    if any(not isinstance(item, str) or not SIGNING_TEAM_ID_RE.match(item) for item in team_ids):
+        raise MeetingTargetRegistryError(f"invalid signingTeamIds for {target_id}")
+    publishers = _opt_list("windowsPublishers")
+    if any(
+        not isinstance(item, str) or len(item) < 2 or len(item) > 200 or forbidden_content_findings(item)
+        for item in publishers
+    ):
+        raise MeetingTargetRegistryError(f"invalid windowsPublishers for {target_id}")
+    host_domains = _opt_list("hostDomains")
+    if any(
+        not isinstance(item, str)
+        or ".." in item
+        or not HOST_DOMAIN_RE.match(item)
+        or forbidden_content_findings(item)
+        for item in host_domains
+    ):
+        raise MeetingTargetRegistryError(f"invalid hostDomains for {target_id}")
+    for key in ("roomPathPatterns", "excludePathPatterns"):
+        paths = _opt_list(key)
+        if any(
+            not isinstance(item, str)
+            or ".." in item
+            or "?" in item
+            or len(item) > 160
+            or not PATH_PATTERN_RE.match(item)
+            for item in paths
+        ):
+            raise MeetingTargetRegistryError(f"invalid {key} for {target_id}")
+    suffixes = _opt_list("titleCleanupSuffixes")
+    if any(
+        not isinstance(item, str) or len(item) < 2 or len(item) > 120 or forbidden_content_findings(item)
+        for item in suffixes
+    ):
+        raise MeetingTargetRegistryError(f"invalid titleCleanupSuffixes for {target_id}")
+    if (
+        "supportsCustomDomains" in target
+        and target["supportsCustomDomains"] is not None
+        and not isinstance(target["supportsCustomDomains"], bool)
+    ):
+        raise MeetingTargetRegistryError(f"invalid supportsCustomDomains for {target_id}")
 
 
 def _validate_browser_patterns(target: dict[str, Any], *, target_id: str) -> None:
-    patterns = target.get("browserServicePatterns", [])
-    if not patterns:
+    patterns = target.get("browserServicePatterns")
+    if patterns in (None, []):
         return
     if not isinstance(patterns, list):
         raise MeetingTargetRegistryError(f"invalid browserServicePatterns for {target_id}")
@@ -440,6 +506,10 @@ async def _active_non_target_rule_entries(
     *,
     workspace_id: UUID,
 ) -> list[dict[str, str]]:
+    scope_rank = case(
+        (MeetingDetectionNonTargetRule.workspace_id == workspace_id, 0),
+        else_=1,
+    )
     rows = (
         await db.scalars(
             select(MeetingDetectionNonTargetRule)
@@ -452,18 +522,27 @@ async def _active_non_target_rule_entries(
                 MeetingDetectionNonTargetRule.platform,
                 MeetingDetectionNonTargetRule.rule_kind,
                 MeetingDetectionNonTargetRule.rule_value,
+                scope_rank,
+                MeetingDetectionNonTargetRule.created_at.desc(),
             )
         )
     ).all()
-    return [
-        {
-            "platform": row.platform,
-            "ruleKind": row.rule_kind,
-            "ruleValue": row.rule_value,
-            "reasonCode": row.reason_code,
-        }
-        for row in rows
-    ]
+    entries: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        key = (row.platform, row.rule_kind, row.rule_value)
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append(
+            {
+                "platform": row.platform,
+                "ruleKind": row.rule_kind,
+                "ruleValue": row.rule_value,
+                "reasonCode": row.reason_code,
+            }
+        )
+    return entries
 
 
 async def _replace_registry_entries(

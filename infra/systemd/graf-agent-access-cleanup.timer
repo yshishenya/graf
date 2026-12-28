@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily cleanup of expired GRAF agent authorization records
+
+[Timer]
+OnCalendar=*-*-* 03:35:00 UTC
+Persistent=true
+Unit=graf-agent-access-cleanup.service
+
+[Install]
+WantedBy=timers.target

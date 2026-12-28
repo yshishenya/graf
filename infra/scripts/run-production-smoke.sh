@@ -15,7 +15,7 @@ else
   exit 2
 fi
 
-REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
+REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-ru-gpu}"
 REMOTE_PATH="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 if [[ "$MODE" == "forward" ]]; then
   RUN_ID="$4"

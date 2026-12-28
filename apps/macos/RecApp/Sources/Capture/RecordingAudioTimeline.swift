@@ -116,6 +116,8 @@ public struct RecordingAudioTimelineMetrics: Equatable, Sendable {
     public internal(set) var overlapTrimmedFramesBySource: [RecordingAudioInput: Int64]
     public internal(set) var continuityGapBridgedFrames: Int64
     public internal(set) var continuityRouteChangeCount: Int
+    public internal(set) var microphoneGapDegraded: Bool
+    public internal(set) var microphoneStoppedDuringCapture: Bool
 
     public init(
         outputFrameCount: Int64 = 0,
@@ -130,7 +132,9 @@ public struct RecordingAudioTimelineMetrics: Equatable, Sendable {
         gapFramesBySource: [RecordingAudioInput: Int64] = [:],
         overlapTrimmedFramesBySource: [RecordingAudioInput: Int64] = [:],
         continuityGapBridgedFrames: Int64 = 0,
-        continuityRouteChangeCount: Int = 0
+        continuityRouteChangeCount: Int = 0,
+        microphoneGapDegraded: Bool = false,
+        microphoneStoppedDuringCapture: Bool = false
     ) {
         self.outputFrameCount = outputFrameCount
         self.echoProcessedFrameCount = echoProcessedFrameCount
@@ -145,6 +149,8 @@ public struct RecordingAudioTimelineMetrics: Equatable, Sendable {
         self.overlapTrimmedFramesBySource = overlapTrimmedFramesBySource
         self.continuityGapBridgedFrames = continuityGapBridgedFrames
         self.continuityRouteChangeCount = continuityRouteChangeCount
+        self.microphoneGapDegraded = microphoneGapDegraded
+        self.microphoneStoppedDuringCapture = microphoneStoppedDuringCapture
     }
 }
 
@@ -164,7 +170,7 @@ public struct RecordingAudioTimelineConfiguration: Equatable, Sendable {
     public init(
         reorderWindowFrames: Int = 48_000,
         maximumKnownGapSeconds: Double = 15,
-        maximumBridgedGapSeconds: Double = 0.5,
+        maximumBridgedGapSeconds: Double = 2.0,
         maximumBufferedFramesPerSource: Int = 48_000 * 20,
         maximumClockRecoveryFramesPerBatch: Int = 48,
         maximumOutputFrames: Int64? = nil
@@ -214,6 +220,7 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
     private let diagnosticLogger: ((String) -> Void)?
     private var pendingBootstrapBatches: [(source: RecordingAudioInput, batch: RecordingAudioBatch)] = []
     private var states: [RecordingAudioInput: SourceState] = [:]
+    private var endedSources: Set<RecordingAudioInput> = []
     private var observedRouteGenerations: [RecordingAudioInput: Int] = [:]
     private var routeRebasePending: Set<RecordingAudioInput> = []
     private var routeOffsets: [RecordingAudioInput: Int64] = [:]
@@ -259,6 +266,14 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
         }
         try validate(batch)
         try validateDiscontinuity(source: source, batch: batch)
+        if batch.discontinuity == .sourceStopped && endedSources.contains(source) {
+            if epoch == nil, pendingBootstrapBatches.contains(where: { $0.source == .systemAudio }) {
+                try establishEpochForSingleSurvivingSource()
+            } else if epoch != nil {
+                try emitAvailableFrames(final: false)
+            }
+            return
+        }
         let normalizedBatch = normalizePresentationTime(batch: batch)
         try validateClockDomain(normalizedBatch.presentationTime)
         try validateRouteGeneration(source, batch: normalizedBatch)
@@ -269,6 +284,8 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
             pendingBootstrapBatches.append((source, normalizedBatch))
             if hasBothSourcesInBootstrap {
                 try establishEpochAndProcessBootstrapBatches()
+            } else if source == .systemAudio && endedSources.contains(.microphone) {
+                try establishEpochForSingleSurvivingSource()
             }
             return
         }
@@ -282,13 +299,19 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
         guard !finished else { return }
 
         if epoch == nil, !pendingBootstrapBatches.isEmpty {
-            guard hasBothSourcesInBootstrap else {
+            if hasBothSourcesInBootstrap {
+                try establishEpochAndProcessBootstrapBatches()
+            } else if endedSources.contains(.microphone),
+                      pendingBootstrapBatches.contains(where: { $0.source == .systemAudio }) {
+                try establishEpochForSingleSurvivingSource()
+            } else {
                 throw RecordingAudioTimelineError.missingRequiredSource
             }
-            try establishEpochAndProcessBootstrapBatches()
         }
 
-        guard RecordingAudioInput.allCases.allSatisfy({ states[$0]?.lastInputEndFrame != nil }) else {
+        let requiredSources = RecordingAudioInput.allCases.filter { !endedSources.contains($0) }
+        guard !requiredSources.isEmpty,
+              requiredSources.allSatisfy({ states[$0]?.lastInputEndFrame != nil }) else {
             throw RecordingAudioTimelineError.missingRequiredSource
         }
 
@@ -379,6 +402,33 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
         pendingBootstrapBatches.removeAll(keepingCapacity: true)
         bootstrapBufferedCanonicalFrames.removeAll(keepingCapacity: false)
         for item in batches {
+            if item.batch.discontinuity == .routeChanged {
+                routeRebasePending.insert(item.source)
+            }
+            try process(source: item.source, batch: item.batch)
+        }
+        try emitAvailableFrames(final: false)
+    }
+
+    private func establishEpochForSingleSurvivingSource() throws {
+        guard !pendingBootstrapBatches.isEmpty else { return }
+        guard let first = pendingBootstrapBatches.first?.batch.presentationTime else { return }
+        guard pendingBootstrapBatches.allSatisfy({ $0.batch.presentationTime.clockDomain == first.clockDomain }) else {
+            throw RecordingAudioTimelineError.uncomparablePresentationTimes
+        }
+        let systemStarts = pendingBootstrapBatches
+            .filter { $0.source == .systemAudio }
+            .map(\.batch.presentationTime)
+        guard let commonStart = systemStarts.min(by: { $0.seconds < $1.seconds }) else { return }
+
+        epoch = commonStart
+        let batches = pendingBootstrapBatches
+        pendingBootstrapBatches.removeAll(keepingCapacity: true)
+        bootstrapBufferedCanonicalFrames.removeAll(keepingCapacity: false)
+        for item in batches {
+            if item.batch.discontinuity == .routeChanged {
+                routeRebasePending.insert(item.source)
+            }
             try process(source: item.source, batch: item.batch)
         }
         try emitAvailableFrames(final: false)
@@ -449,11 +499,20 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
             throw RecordingAudioTimelineError.sourceOverflow
         case .routeChanged:
             // A route change is a normal device switch, not a lost meeting.
-            // Mark a rebase and continue with the next real batch.
-            routeRebasePending.insert(source)
+            // Mark a rebase once epoch exists (during bootstrap, batches carry `.routeChanged`).
+            if epoch != nil {
+                routeRebasePending.insert(source)
+            }
             metrics.continuityRouteChangeCount += 1
             diagnosticLogger?("recording_timeline_route_changed source=\(source.rawValue)")
         case .sourceStopped:
+            if source == .microphone, !endedSources.contains(.systemAudio) {
+                endedSources.insert(.microphone)
+                metrics.microphoneStoppedDuringCapture = true
+                routeRebasePending.remove(.microphone)
+                diagnosticLogger?("recording_timeline_microphone_stopped_continuing_system_audio")
+                return
+            }
             throw RecordingAudioTimelineError.sourceStopped
         }
     }
@@ -592,11 +651,17 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
             guard gapFrames <= maximumKnownGapFrames else {
                 throw RecordingAudioTimelineError.gapExceedsBound
             }
-            guard gapFrames <= maximumBridgedGapFrames else {
-                // A material gap after a device switch must stay visible. Keep
-                // the prefix and let the writer persist a truthful partial
-                // recording instead of shifting later audio earlier.
-                throw RecordingAudioTimelineError.renderReferenceMissing
+            let routeBridgeLimitFrames = source == .microphone
+                ? min(maximumKnownGapFrames, Int64(3.0 * Self.canonicalSampleRate))
+                : maximumBridgedGapFrames
+            if gapFrames > routeBridgeLimitFrames {
+                if source == .microphone {
+                    metrics.microphoneGapDegraded = true
+                    diagnosticLogger?("recording_timeline_microphone_route_gap_degraded frames=\(gapFrames)")
+                } else {
+                    // A material gap after a device switch on the render reference must stay visible.
+                    throw RecordingAudioTimelineError.renderReferenceMissing
+                }
             }
             if gapFrames > 0 {
                 canonicalSamples.insert(
@@ -720,18 +785,27 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
                 }
                 values.insert(contentsOf: recovered, at: 0)
                 start = expectedStart
-            } else if source == .systemAudio,
-                      gapFrames <= maximumBridgedGapFrames {
-                // A short incoming-audio gap is physically silence. Bridge it
-                // so the AEC reference stays contiguous; this is not hidden
-                // speech loss because the bound is deliberately small.
+            } else if gapFrames <= maximumBridgedGapFrames {
+                // Symmetrically bridge brief glitches (<= 2.0s) on either microphone
+                // or system audio with silence so transient callbacks never fail capture.
                 values.insert(
                     contentsOf: repeatElement(Float.zero, count: Int(gapFrames)),
                     at: 0
                 )
                 start = expectedStart
                 metrics.continuityGapBridgedFrames += gapFrames
-            } else if source == .systemAudio {
+            } else if source == .microphone {
+                // Longer bounded microphone loss keeps the meeting recording alive
+                // with honest partial-continuity metadata instead of throwing missingRequiredSource.
+                values.insert(
+                    contentsOf: repeatElement(Float.zero, count: Int(gapFrames)),
+                    at: 0
+                )
+                start = expectedStart
+                metrics.continuityGapBridgedFrames += gapFrames
+                metrics.microphoneGapDegraded = true
+                diagnosticLogger?("recording_timeline_microphone_gap_degraded frames=\(gapFrames)")
+            } else {
                 // Longer incoming loss is material. Do not mask it with
                 // silence; let the writer keep a truthful partial prefix.
                 throw RecordingAudioTimelineError.renderReferenceMissing
@@ -790,11 +864,12 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
         // late once the reorder window expires, even when its PTS is valid.
         // That false lateBatch was then surfaced as timeline_misaligned and
         // caused otherwise recoverable recordings to fail at stop.
-        let sourceWatermarks = RecordingAudioInput.allCases.compactMap {
+        let requiredSources = RecordingAudioInput.allCases.filter { !endedSources.contains($0) }
+        let sourceWatermarks = requiredSources.compactMap {
             states[$0]?.lastInputEndFrame
         }
         let highWaterFrame: Int64
-        if sourceWatermarks.count == RecordingAudioInput.allCases.count {
+        if !requiredSources.isEmpty, sourceWatermarks.count == requiredSources.count {
             highWaterFrame = sourceWatermarks.min() ?? 0
         } else {
             highWaterFrame = 0
@@ -820,7 +895,7 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
                 metrics.ptsGapCount += 1
                 throw RecordingAudioTimelineError.renderReferenceMissing
             }
-            guard states[.microphone]?.hasCoverage(
+            guard endedSources.contains(.microphone) || states[.microphone]?.hasCoverage(
                 timelineStartFrame: emittedThroughFrame,
                 frameCount: frameCount
             ) == true else {

@@ -162,6 +162,7 @@ from twobrain_rec_server.domain.statuses import (
     MediaRevisionStatus,
     UploadSessionStatus,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.normalization.statuses import CANONICAL_PROFILE_VERSION
 from twobrain_rec_server.outcomes.progress import (
     batch_latest_summary_attempts,
@@ -183,7 +184,10 @@ WEB_STATUS_FILTER_GROUPS: dict[MeetingReviewStatus, frozenset[MeetingReviewStatu
     "failed": frozenset({"failed", "blocked", "unavailable"}),
 }
 GENERATED_TITLE_MONTH_FRAGMENTS = frozenset(
-    {"янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"}
+    {
+        "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    }
 )
 GENERATED_CAPTURE_TITLE_SQL_RE = (
     r"^(current( display)? system audio|system audio|yandex telemost|zoom(\.us)?|meeting)"
@@ -322,9 +326,12 @@ def _account_profile_view(user: UserIdentity | None, identities: tuple[ExternalI
             (identity.email for identity in identities if identity.email and identity.is_verified),
             None,
         ),
-        locale=(user.locale if user else "ru-RU"),
-        timezone=(user.timezone if user else None),
-        theme=(user.theme if user else "system"),
+        locale=(getattr(user, "locale", "ru-RU") if user else "ru-RU"),
+        locale_mode=(getattr(user, "locale_mode", "manual") if user else "manual"),
+        transcription_language=(getattr(user, "transcription_language", "ru-en") if user else "ru-en"),
+        summary_output_language=(getattr(user, "summary_output_language", "auto") if user else "auto"),
+        timezone=(getattr(user, "timezone", None) if user else None),
+        theme=(getattr(user, "theme", "system") if user else "system"),
     )
 
 
@@ -1097,12 +1104,14 @@ async def list_shared_with_me_meetings(
                         ),
                         duration_label=format_duration(meeting.duration_seconds),
                         status_label=(
-                            "В обработке"
+                            t("В обработке", "Processing")
                             if meeting.processing_status in {"submitted", "processing", "uploading"}
-                            else "Готово"
+                            else t("Готово", "Ready")
                         ),
                         access_label=(
-                            "Полный доступ" if decision.can_view_full_meeting else "Только итоги"
+                            t("Полный доступ", "Full access")
+                            if decision.can_view_full_meeting
+                            else t("Только итоги", "AI Notes only")
                         ),
                         href=(
                             f"/shared-meetings/{meeting.id}?"
@@ -1218,7 +1227,7 @@ def _meeting_search_candidate_filter(
     display_only_candidates = []
     if not include_visible_time and _query_can_match_generated_recording_title(normalized_query):
         display_only_candidates.append(Meeting.title_source.notin_(AUTHORITATIVE_TITLE_SOURCES))
-    if normalized_query in "загруженная запись":
+    if normalized_query in "загруженная запись" or normalized_query in "uploaded recording":
         display_only_candidates.append(
             or_(
                 Meeting.title.ilike("manual-upload-%"),
@@ -1250,19 +1259,28 @@ def _meeting_visible_row_search_expression(*, time_basis: MeetingListTimeBasis):
     projected-field searches from expanding into per-meeting access/media queries.
     """
 
+    from twobrain_rec_server.domain.languages import current_ui_lang
+
+    is_en = current_ui_lang() == "en"
     upload_fallback = and_(Meeting.started_at.is_(None), _manual_upload_condition())
     timestamp_value = Meeting.updated_at if time_basis == "updated" else _meeting_time_expression()
     localized_timestamp = func.timezone(literal(display_timezone_name()), timestamp_value)
     date_prefix = (
-        literal("Обновлено ")
+        literal("Updated " if is_en else "Обновлено ")
         if time_basis == "updated"
-        else case((upload_fallback, literal("Загружено ")), else_=literal(""))
+        else case(
+            (upload_fallback, literal("Uploaded " if is_en else "Загружено ")),
+            else_=literal(""),
+        )
     )
     time_label = case(
-        (timestamp_value.is_(None), literal("Без даты")),
+        (timestamp_value.is_(None), literal("No date" if is_en else "Без даты")),
         else_=func.concat(
             date_prefix,
-            func.to_char(localized_timestamp, literal("DD.MM.YYYY, HH24:MI")),
+            func.to_char(
+                localized_timestamp,
+                literal("MM/DD/YYYY, HH24:MI" if is_en else "DD.MM.YYYY, HH24:MI"),
+            ),
             literal(" (UTC)" if display_timezone_name() == "UTC" else ""),
         ),
     )
@@ -1276,14 +1294,14 @@ def _meeting_visible_row_search_expression(*, time_basis: MeetingListTimeBasis):
             duration_hours > 0,
             func.concat(
                 cast(duration_hours, String),
-                literal(" ч"),
+                literal(" h" if is_en else " ч"),
                 case(
                     (
                         duration_minutes > 0,
                         func.concat(
                             literal(" "),
                             cast(duration_minutes, String),
-                            literal(" мин"),
+                            literal(" min" if is_en else " мин"),
                         ),
                     ),
                     else_=literal(""),
@@ -1292,9 +1310,9 @@ def _meeting_visible_row_search_expression(*, time_basis: MeetingListTimeBasis):
         ),
         (
             total_minutes > 0,
-            func.concat(cast(total_minutes, String), literal(" мин")),
+            func.concat(cast(total_minutes, String), literal(" min" if is_en else " мин")),
         ),
-        else_=func.concat(cast(duration_seconds, String), literal(" с")),
+        else_=func.concat(cast(duration_seconds, String), literal(" s" if is_en else " с")),
     )
 
     raw_title = func.nullif(func.btrim(Meeting.title), "")
@@ -1377,17 +1395,17 @@ def _meeting_visible_row_search_expression(*, time_basis: MeetingListTimeBasis):
         ),
         (
             or_(generated_manual_title, generated_manual_without_title),
-            literal("Загруженная запись"),
+            literal("Uploaded recording" if is_en else "Загруженная запись"),
         ),
         (
             or_(safe_title_value.is_(None), generated_capture_title, fallback_looking_title),
-            literal("Запись"),
+            literal("Recording" if is_en else "Запись"),
         ),
         (
             safe_title_value.op("~*")(rf"\.({MEDIA_FILENAME_EXTENSION_ALTERNATION})$"),
             func.coalesce(
                 func.nullif(func.btrim(cleaned_file_title), ""),
-                literal("Загруженная запись"),
+                literal("Uploaded recording" if is_en else "Загруженная запись"),
             ),
         ),
         else_=normalized_title,
@@ -1415,7 +1433,12 @@ def _escaped_contains_pattern(value: str) -> str:
 
 
 def _query_can_match_generated_recording_title(normalized_query: str) -> bool:
-    if normalized_query in "запись без названия" or normalized_query.startswith("запись"):
+    if (
+        normalized_query in "запись без названия"
+        or normalized_query.startswith("запись")
+        or normalized_query in "untitled recording"
+        or normalized_query.startswith("recording")
+    ):
         return True
     if any(fragment in normalized_query for fragment in GENERATED_TITLE_MONTH_FRAGMENTS):
         return True
@@ -1558,16 +1581,16 @@ def _upload_progress_label(status: str) -> str:
         UploadSessionStatus.RETRYING.value,
         UploadSessionStatus.FINALIZING.value,
     }:
-        return "Отправляем"
+        return t("Отправляем", "Uploading")
     if status in {
         UploadSessionStatus.FAILED.value,
         UploadSessionStatus.ABORTED.value,
         UploadSessionStatus.EXPIRED.value,
     }:
-        return "Нужна помощь"
+        return t("Нужна помощь", "Needs attention")
     if status == UploadSessionStatus.DEGRADED.value:
-        return "Готово с замечаниями"
-    return "Готово"
+        return t("Готово с замечаниями", "Ready with notes")
+    return t("Готово", "Ready")
 
 
 @contextmanager

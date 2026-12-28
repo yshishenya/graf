@@ -24,7 +24,7 @@ final class DesktopNotificationAppIntegrationTests: XCTestCase {
         let start = try XCTUnwrap(app.range(of: "private func localCaptureFailureCopy("))
         let end = try XCTUnwrap(app.range(of: "private func recordingBlockerPresentation(", range: start.upperBound..<app.endIndex))
         let body = app[start.lowerBound..<end.lowerBound]
-        XCTAssertTrue(body.contains("localPlaybackURL(itemId: item.id)"))
+        XCTAssertTrue(body.contains("localReviewAudioURL(itemId: item.id)"))
         XCTAssertTrue(body.contains("$0.sessionId == sessionID"))
     }
 

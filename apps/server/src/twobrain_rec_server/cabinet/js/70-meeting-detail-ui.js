@@ -122,6 +122,7 @@
   };
 
   const reportPlaybackFailure = (player) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const shell = player?.closest?.("[data-playback-shell]");
     const playbackError = shell?.querySelector("[data-playback-error]");
     if (playbackError) playbackError.hidden = false;
@@ -131,7 +132,7 @@
     const pauseIcon = toggle.querySelector("[data-playback-pause-icon]");
     if (playIcon) playIcon.hidden = false;
     if (pauseIcon) pauseIcon.hidden = true;
-    toggle.setAttribute("aria-label", "Воспроизвести");
+    toggle.setAttribute("aria-label", tr("detail.playback_play", "Воспроизвести"));
   };
 
   const scrollTranscriptTurnIntoView = (turn, behavior = "auto") => {
@@ -152,6 +153,7 @@
   };
 
   const initSharedLinkPosition = ({ seek = true } = {}) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const sharedMain = document.querySelector("[data-share-media-version]");
     if (sharedMain === sharedLinkContext?.detail) return;
     const pendingSeek = Boolean(sharedLinkMetadata
@@ -188,9 +190,9 @@
           notice.className = "public-reader__notice";
           notice.dataset.sharedVersionNotice = "";
           notice.setAttribute("role", "status");
-          notice.append(document.createTextNode("Запись обновилась. Старая позиция не применена. "));
+          notice.append(document.createTextNode(tr("detail.shared_version_updated", "Запись обновилась. Старая позиция не применена.") + " "));
           const refresh = document.createElement("a");
-          refresh.textContent = "Открыть новую запись с начала";
+          refresh.textContent = tr("detail.shared_open_from_start", "Открыть новую запись с начала");
           const target = new URL(url);
           target.searchParams.delete("media_version");
           target.hash = "recording";
@@ -242,6 +244,7 @@
   };
 
   const initSourceNavigation = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (document.body.dataset.sourceNavigationReady === "true") return;
     document.body.dataset.sourceNavigationReady = "true";
     let sourceReturnTarget = null;
@@ -307,7 +310,7 @@
         scrollTranscriptTurnIntoView(target);
         target.focus({ preventScroll: true });
         const live = document.querySelector("[data-playback-live-status]");
-        if (live) live.textContent = `Открыт источник ${formatTime(seconds)} в расшифровке.`;
+        if (live) live.textContent = tr("detail.source_opened", "Открыт источник {time} в расшифровке.", { time: formatTime(seconds) });
       });
     });
     const sourceId = new URLSearchParams(window.location.hash.slice(1)).get("graf-source");
@@ -317,7 +320,7 @@
       );
       const live = document.querySelector("[data-playback-live-status]");
       if (!target) {
-        if (live) live.textContent = "Источник этой версии недоступен в текущей расшифровке.";
+        if (live) live.textContent = tr("detail.source_unavailable", "Источник этой версии недоступен в текущей расшифровке.");
         return;
       }
       // Exact segment identity only: a newer transcript must not resolve by guessed time.
@@ -335,7 +338,7 @@
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
         scrollTranscriptTurnIntoView(target);
         target.focus({ preventScroll: true });
-        if (live) live.textContent = `Открыт источник ${formatTime(Number(target.dataset.startSeconds))} в расшифровке.`;
+        if (live) live.textContent = tr("detail.source_opened", "Открыт источник {time} в расшифровке.", { time: formatTime(Number(target.dataset.startSeconds)) });
       }));
     }
   };
@@ -349,6 +352,7 @@
   };
 
   const initSpeakerTimelineResize = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (document.body.dataset.speakerTimelineResizeViewportReady !== "true") {
       document.body.dataset.speakerTimelineResizeViewportReady = "true";
       window.addEventListener("resize", resizeSpeakerTimelines, { passive: true });
@@ -417,7 +421,7 @@
           handle.setAttribute("aria-valuemin", String(minimumHeight));
           handle.setAttribute("aria-valuemax", String(minimumHeight));
           handle.setAttribute("aria-valuenow", String(minimumHeight));
-          handle.setAttribute("aria-valuetext", "Стандартная высота");
+          handle.setAttribute("aria-valuetext", tr("detail.timeline_default_height", "Стандартная высота"));
           shell.dataset.speakerTimelineExpandable = "false";
           delete shell.dataset.speakerTimelineHeight;
           return;
@@ -431,8 +435,8 @@
         handle.setAttribute(
           "aria-valuetext",
           currentHeight <= minimumHeight
-            ? "Стандартная высота"
-            : `${Math.round(currentHeight)} пикселей из ${Math.round(maxHeight)}`,
+            ? tr("detail.timeline_default_height", "Стандартная высота")
+            : tr("detail.timeline_height_of", "{current} пикселей из {max}", { current: Math.round(currentHeight), max: Math.round(maxHeight) }),
         );
         shell.dataset.speakerTimelineExpandable = "true";
         shell.dataset.speakerTimelineHeight = String(currentHeight);
@@ -500,7 +504,7 @@
         shell.inert = true;
         setHandleHidden(true);
         collapse.setAttribute("aria-expanded", "false");
-        collapse.setAttribute("aria-label", "Показать дорожки");
+        collapse.setAttribute("aria-label", tr("detail.timeline_show", "Показать дорожки"));
       } else {
         setHandleHidden(contentHeight() <= minimumHeight + 1);
       }
@@ -509,7 +513,10 @@
         shell.inert = collapsed;
         setHandleHidden(collapsed || contentHeight() <= minimumHeight + 1);
         collapse.setAttribute("aria-expanded", String(!collapsed));
-        collapse.setAttribute("aria-label", collapsed ? "Показать дорожки" : "Скрыть дорожки");
+        collapse.setAttribute(
+          "aria-label",
+          collapsed ? tr("detail.timeline_show", "Показать дорожки") : tr("detail.timeline_hide", "Скрыть дорожки"),
+        );
       });
     });
   };
@@ -527,6 +534,7 @@
   };
 
   const initPlayback = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     document.querySelectorAll("[data-playback-shell]").forEach((shell) => {
       window.GRAFPlaybackComments?.init(shell);
       if (shell.dataset.playbackReady === "true") {
@@ -560,7 +568,7 @@
         const pauseIcon = toggle?.querySelector("[data-playback-pause-icon]");
         if (playIcon) playIcon.hidden = playing;
         if (pauseIcon) pauseIcon.hidden = !playing;
-        toggle?.setAttribute("aria-label", playing ? "Приостановить" : "Воспроизвести");
+        toggle?.setAttribute("aria-label", playing ? tr("detail.playback_pause", "Приостановить") : tr("detail.playback_play", "Воспроизвести"));
       };
       const playbackDuration = () => Number.isFinite(player.duration) && player.duration > 0
         ? player.duration : Number.parseFloat(progress?.max || "0") || 0;
@@ -607,7 +615,7 @@
         const interval = allowedIntervals.find(([, end]) => player.currentTime < end);
         if (!interval) {
           player.pause();
-          if (live) live.textContent = "Речь выбранных спикеров закончилась.";
+          if (live) live.textContent = tr("detail.playback_selected_ended", "Речь выбранных спикеров закончилась.");
           return false;
         }
         if (player.currentTime < interval[0]) player.currentTime = interval[0];
@@ -648,7 +656,9 @@
           ? turns.find((turn) => Number(turn.dataset.startSeconds) > player.currentTime)
           : turns.filter((turn) => Number(turn.dataset.startSeconds) < player.currentTime).at(-1);
         if (target) seekTo(Number(target.dataset.startSeconds), { autoplay, sourceIds: target.dataset.sourceSegments });
-        else if (live) live.textContent = direction > 0 ? "Следующей реплики нет." : "Предыдущей реплики нет.";
+        else if (live) live.textContent = direction > 0
+          ? tr("detail.playback_no_next", "Следующей реплики нет.")
+          : tr("detail.playback_no_prev", "Предыдущей реплики нет.");
       };
       const syncSelection = () => {
         allowedIntervals = mergePlaybackIntervals(lanes().filter((lane) => selectedSpeakers.has(lane.dataset.speakerKey))
@@ -659,7 +669,9 @@
         shell.querySelectorAll("[data-listen-speaker]").forEach((input) => { input.checked = selectedSpeakers.has(input.dataset.listenSpeaker); });
         const count = shell.querySelector("[data-listen-count]");
         if (count) { count.hidden = !selectedSpeakers.size; count.textContent = String(selectedSpeakers.size); }
-        if (live) live.textContent = selectedSpeakers.size ? `Выбрано спикеров: ${selectedSpeakers.size}. Остальные пропускаются.` : "Прослушиваются все спикеры.";
+        if (live) live.textContent = selectedSpeakers.size
+          ? tr("detail.playback_selected_speakers", "Выбрано спикеров: {count}. Остальные пропускаются.", { count: selectedSpeakers.size })
+          : tr("detail.playback_all_speakers", "Прослушиваются все спикеры.");
       };
       const menus = [
         [speedToggle, shell.querySelector("[data-playback-speed-menu]")],
@@ -710,7 +722,8 @@
       const intervalTime = (seconds) => {
         const milliseconds = Math.round(Number(seconds) * 1000);
         const fraction = milliseconds % 1000;
-        return formatTime(Math.floor(milliseconds / 1000)) + (fraction ? `,${String(fraction).padStart(3, "0")}` : "");
+        const sep = globalThis.window?.GRAF_I18N?.isEnglish?.() ? "." : ",";
+        return formatTime(Math.floor(milliseconds / 1000)) + (fraction ? `${sep}${String(fraction).padStart(3, "0")}` : "");
       };
       const seekInterval = (segment) => seekTo(Number(segment.dataset.startSeconds), { sourceIds: segment.dataset.sourceSegments });
       shell.addEventListener("click", (event) => {

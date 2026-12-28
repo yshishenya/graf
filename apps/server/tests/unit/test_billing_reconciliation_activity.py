@@ -63,7 +63,7 @@ async def test_observation_preserves_activity_outcome_and_never_repeats_financia
     events = []
     error = RuntimeError("synthetic-private-original-error")
 
-    async def financial(payload):
+    async def financial(payload, *, sessionmaker=None):
         events.append("financial")
         if outcome == "failure":
             raise error
@@ -257,7 +257,7 @@ async def test_observation_repeated_external_cancel_interrupts_optional_cancel_r
 
     work_started, recording_cancel = asyncio.Event(), asyncio.Event()
 
-    async def financial(_payload):
+    async def financial(_payload, *, sessionmaker=None):
         work_started.set()
         await asyncio.sleep(10)
 
@@ -270,9 +270,16 @@ async def test_observation_repeated_external_cancel_interrupts_optional_cancel_r
     monkeypatch.setattr(observation, "_persist_observation", persist)
     before = asyncio.all_tasks()
     task = asyncio.create_task(observation_environment().run(worker.run_billing_reconciliation_activity, {}))
-    await work_started.wait()
-    task.cancel()
-    await recording_cancel.wait()
+    try:
+        await asyncio.wait_for(work_started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.wait_for(recording_cancel.wait(), timeout=5)
+    except TimeoutError:
+        if task.done():
+            await task
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

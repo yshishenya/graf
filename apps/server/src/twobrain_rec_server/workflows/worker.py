@@ -4,7 +4,6 @@ import asyncio
 import logging
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
-from html import escape
 from math import ceil
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -37,7 +36,7 @@ from twobrain_rec_server.billing.notifications import (
     BillingNotification,
     NotificationEvent,
     build_notification,
-    notification_copy,
+    render_billing_notification_email,
 )
 from twobrain_rec_server.billing.operations import provider_key_is_expired
 from twobrain_rec_server.billing.purchases import settle_acceptance_budget
@@ -713,6 +712,7 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                                 BillingNotificationDelivery,
                                 verified_email.c.email,
                                 BillingNotificationPreference.optional_email_enabled,
+                                UserIdentity.locale,
                             )
                             .outerjoin(
                                 verified_email,
@@ -722,6 +722,11 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                             .outerjoin(
                                 BillingNotificationPreference,
                                 BillingNotificationPreference.user_id
+                                == BillingNotificationDelivery.recipient_id,
+                            )
+                            .outerjoin(
+                                UserIdentity,
+                                UserIdentity.id
                                 == BillingNotificationDelivery.recipient_id,
                             )
                             .where(
@@ -756,7 +761,7 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                             .limit(50)
                         )
                     ).all()
-                for row, recipient_email, optional_email_enabled in rows:
+                for row, recipient_email, optional_email_enabled, recipient_locale in rows:
                     claimed = False
                     storage_marker = row.channel == STORAGE_SELECTION_EMAIL_CHANNEL
                     if storage_marker and row.template_key != BillingNotification.STORAGE_SELECTION_CHANGED:
@@ -812,7 +817,6 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                             ))
                             if referral or storage or fair_use or account_close or storage_selection else NotificationEvent(row.event_id, kind, row.safe_payload or {})
                         )
-                        title, body = notification_copy(event, support_email=settings.billing_support_email)
                         action_path = event.safe_payload.get("action_path")
                         base_url = str(getattr(settings, "public_base_url", "")).rstrip("/")
                         action_url = (
@@ -820,20 +824,11 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                             if base_url and isinstance(action_path, str)
                             else None
                         )
-                        plain = (
-                            body
-                            if action_url is None
-                            else f"{body}\n\nОткрыть кабинет: {action_url}"
-                        )
-                        html = (
-                            f"<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;"
-                            f'max-width:560px;line-height:1.5"><h1>{escape(title)}</h1><p>{escape(body)}</p>'
-                            + (
-                                f'<p><a href="{escape(action_url, quote=True)}">Открыть кабинет</a></p>'
-                                if action_url
-                                else ""
-                            )
-                            + "</div>"
+                        title, plain, html = render_billing_notification_email(
+                            event,
+                            action_url=action_url,
+                            support_email=settings.billing_support_email,
+                            locale=recipient_locale,
                         )
                         # Persist an uncertain result before POST: a crash must not
                         # replay mail that Postal may already have accepted.
@@ -2005,6 +2000,59 @@ async def run_processing_pipeline_activity(
                         "processing_status": import_result.status.value,
                     }
                 if single_step:
+                    if import_result.status == ProcessingStatus.POLLING:
+                        now = datetime.now(UTC)
+                        deadline_at = workflow.deadline_at
+                        if deadline_at is not None and deadline_at.tzinfo is None:
+                            deadline_at = deadline_at.replace(tzinfo=UTC)
+                        if deadline_at is not None and now >= deadline_at:
+                            workflow.retry_class = "retryable"
+                            workflow.next_attempt_at = None
+                            workflow.next_attempt_source = None
+                            await store.set_workflow_status(
+                                db,
+                                workflow,
+                                ProcessingStatus.FAILED_RETRYABLE,
+                                reason_code="processing_retry_deadline_exceeded",
+                                terminal=False,
+                            )
+                            return {
+                                "meeting_id": payload["meeting_id"],
+                                "processing_status": ProcessingStatus.FAILED_RETRYABLE.value,
+                                "reason_code": "processing_retry_deadline_exceeded",
+                            }
+                        provider_next_at = getattr(job, "provider_next_retry_at", None)
+                        if provider_next_at is not None and provider_next_at.tzinfo is None:
+                            provider_next_at = provider_next_at.replace(tzinfo=UTC)
+                        provider_retry_after = getattr(job, "retry_after_seconds", None)
+                        next_source: str | None = None
+                        if provider_next_at is not None and provider_next_at > now:
+                            raw_delay = int((provider_next_at - now).total_seconds())
+                            next_source = "provider_next_retry_at"
+                        elif provider_retry_after is not None:
+                            raw_delay = max(0, int(provider_retry_after or 0))
+                            next_source = "provider_retry_after"
+                        else:
+                            raw_delay = int(settings.processing_poll_interval_seconds)
+                        delay = max(5, min(raw_delay, 900))
+                        next_poll_at = now + timedelta(seconds=delay)
+                        if deadline_at is not None and next_poll_at > deadline_at:
+                            next_poll_at = deadline_at
+                            delay = max(1, int((deadline_at - now).total_seconds()))
+                        workflow.retry_class = "none"
+                        workflow.next_attempt_at = next_poll_at
+                        workflow.next_attempt_source = next_source
+                        await store.set_workflow_status(
+                            db,
+                            workflow,
+                            ProcessingStatus.POLLING,
+                            reason_code=None,
+                        )
+                        return {
+                            "meeting_id": payload["meeting_id"],
+                            "processing_status": ProcessingStatus.POLLING.value,
+                            "next_poll_seconds": str(delay),
+                        }
                     schedule = schedule_retry_with_settings(
                         settings,
                         respect_max_attempts=False,
@@ -2682,6 +2730,7 @@ async def deliver_meeting_invitation_activity(
                 return {"invitation_id": str(invitation_id), "status": "meeting_unavailable"}
             workspace = await db.get(Workspace, workspace_id)
             inviter = None
+            invitee_locale: str | None = None
             if workspace is not None:
                 try:
                     await apply_tenant_context(
@@ -2694,6 +2743,36 @@ async def deliver_meeting_invitation_activity(
                         ),
                     )
                     inviter = await db.get(UserIdentity, invitation.invited_by_user_id)
+                    normalized_recipient = address.strip().lower()
+                    if normalized_recipient:
+                        await apply_tenant_context(
+                            db,
+                            WorkspaceAuthContext(
+                                workspace_id=workspace_id,
+                                organization_id=workspace.organization_id,
+                                context_kind="auth_bootstrap",
+                            ),
+                        )
+                        invitee_identity = await db.scalar(
+                            select(ExternalIdentity).where(
+                                func.lower(ExternalIdentity.email) == normalized_recipient,
+                                ExternalIdentity.is_active.is_(True),
+                                ExternalIdentity.is_verified.is_(True),
+                            )
+                        )
+                        if invitee_identity is not None:
+                            await apply_tenant_context(
+                                db,
+                                WorkspaceAuthContext(
+                                    workspace_id=workspace_id,
+                                    organization_id=workspace.organization_id,
+                                    user_id=invitee_identity.user_id,
+                                    context_kind="auth_bootstrap",
+                                ),
+                            )
+                            invitee = await db.get(UserIdentity, invitee_identity.user_id)
+                            if invitee is not None and invitee.locale:
+                                invitee_locale = invitee.locale
                 finally:
                     await apply_tenant_context(db, tenant_context)
             try:
@@ -2708,6 +2787,7 @@ async def deliver_meeting_invitation_activity(
                     occurred_at=meeting.started_at or meeting.created_at,
                     duration_seconds=meeting.duration_seconds,
                     expires_at=invitation.expires_at,
+                    locale=invitee_locale or (inviter.locale if inviter is not None else None),
                 )
             except EmailLoginDeliveryError as exc:
                 invitation.status, invitation.failure_code = invitation_delivery_failure_state(exc)
@@ -2893,6 +2973,9 @@ async def send_account_created_email_activity(
                     ExternalIdentity.email.is_not(None),
                 )
             )
+            recipient_locale = await db.scalar(
+                select(UserIdentity.locale).where(UserIdentity.id == user_id)
+            )
             await apply_tenant_context(db, tenant_context)
             if meeting is None or identity is None or not identity.email:
                 await set_delivery_state(
@@ -2960,6 +3043,7 @@ async def send_account_created_email_activity(
                     graf_url=f"{base_url}/meetings",
                     settings_url=f"{base_url}/settings",
                     delivery_key=f"account-created:{invitation.id}",
+                    locale=recipient_locale,
                 )
             except EmailLoginDeliveryError as exc:
                 await set_delivery_state(

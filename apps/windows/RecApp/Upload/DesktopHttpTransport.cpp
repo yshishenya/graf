@@ -5,6 +5,7 @@
 #include "../Storage/Sha256.h"
 #include "../Storage/CalendarMatchEnvelope.h"
 #include "../Contracts/JsonReader.h"
+#include "../Support/AppStrings.h"
 
 #include <algorithm>
 #include <array>
@@ -207,7 +208,8 @@ template<class String> String digestHex(const std::array<std::uint8_t, 32>& dige
 std::optional<std::vector<LocalTrack>> packageTracks(const UploadCustodyItem& item, std::uint32_t* durationSeconds,
                                                      std::uint64_t* startedAtMs = nullptr,
                                                      std::uint64_t* stoppedAtMs = nullptr,
-                                                     int* displayOffsetMinutes = nullptr) {
+                                                     int* displayOffsetMinutes = nullptr,
+                                                     std::string* fileStem = nullptr) {
     const auto snapshot = LocalRecordingPackage::inspect(item.packageDirectory);
     if (snapshot.integrity != PackageIntegrity::valid) return std::nullopt;
     // The snapshot already validated the wall-clock bounds, including rejecting
@@ -215,6 +217,7 @@ std::optional<std::vector<LocalTrack>> packageTracks(const UploadCustodyItem& it
     if (startedAtMs != nullptr) *startedAtMs = snapshot.startedAtMs;
     if (stoppedAtMs != nullptr) *stoppedAtMs = snapshot.stoppedAtMs;
     if (displayOffsetMinutes != nullptr) *displayOffsetMinutes = snapshot.displayTimezoneOffsetMinutes;
+    if (fileStem != nullptr) *fileStem = snapshot.fileStem;
     const auto manifestPath = item.packageDirectory / "manifest.json";
     const auto manifest = readBoundedText(manifestPath, 256 * 1024);
     if (manifest.empty()) return std::nullopt;
@@ -228,8 +231,17 @@ std::optional<std::vector<LocalTrack>> packageTracks(const UploadCustodyItem& it
     const auto playbackDigest = jsonStringField(manifest.substr(playbackDigestMarker), "sha256");
     if (!playbackDigest || !isSha256(*playbackDigest)) return std::nullopt;
     const auto manifestSize = std::filesystem::file_size(manifestPath);
-    const auto mediaPath = item.packageDirectory / "meeting-transcription.wav";
-    const auto playbackPath = item.packageDirectory / "meeting-review.m4a";
+    const auto resolveTrackPath = [&](std::string_view ext, const char* legacyName) {
+        if (!snapshot.fileStem.empty()) {
+            const auto name = snapshot.fileStem + std::string(ext);
+            const auto candidate = item.packageDirectory / std::filesystem::u8path(name.begin(), name.end());
+            std::error_code existsError;
+            if (std::filesystem::exists(candidate, existsError) && !existsError) return candidate;
+        }
+        return item.packageDirectory / legacyName;
+    };
+    const auto mediaPath = resolveTrackPath(".wav", "meeting-transcription.wav");
+    const auto playbackPath = resolveTrackPath(".m4a", "meeting-review.m4a");
     std::error_code error;
     if (std::filesystem::file_size(mediaPath, error) != *mediaBytes || error) return std::nullopt;
     error.clear();
@@ -410,6 +422,9 @@ Response request(const Config& config, const CustodyWideString& method, const Cu
         headers.append(wide.data(), wide.size()); headers.append(L"\r\n");
     };
     appendHeader(L"X-Client-Version", config.clientVersion);
+    const auto effectiveLocale = AppStrings::EffectiveLocaleTagUtf8();
+    appendHeader(L"Accept-Language", effectiveLocale);
+    appendHeader(L"X-GRAF-Locale", effectiveLocale);
     if (!config.workspaceId.empty()) {
         appendHeader(L"X-Workspace-Id", config.workspaceId);
     }
@@ -1896,8 +1911,9 @@ void uploadPrepared(const Config& config_, const Item& item,
         std::uint64_t startedAtMs = 0;
         std::uint64_t stoppedAtMs = 0;
         int displayOffsetMinutes = 0;
+        String fileStem;
         auto sourceFailure = DesktopTransportStatus::invalidPackage;
-        const auto tracks = loadTracks(&durationSeconds, &startedAtMs, &stoppedAtMs, &displayOffsetMinutes, &sourceFailure);
+        const auto tracks = loadTracks(&durationSeconds, &startedAtMs, &stoppedAtMs, &displayOffsetMinutes, &fileStem, &sourceFailure);
         if (!tracks || !isSafeIdentifier(item.directoryId) || !isSafeIdentifier(item.localRecordingId) ||
             !isSafeIdentifier(item.sessionId)) {
             return withTruth(sourceFailure);
@@ -1951,7 +1967,7 @@ void uploadPrepared(const Config& config_, const Item& item,
         if (remote) meetingId = remote->meetingId;
         if (meetingId.empty()) {
             const auto meetingRequest = DesktopApiClient::createMeetingRequest<String>(
-                item.directoryId, localRevision, durationSeconds, startedAtMs, stoppedAtMs, displayOffsetMinutes);
+                item.directoryId, localRevision, durationSeconds, startedAtMs, stoppedAtMs, displayOffsetMinutes, {}, fileStem);
             if (!meetingRequest) return withTruth(DesktopTransportStatus::invalidPackage);
             const auto createBody = DesktopApiClient::createMeetingBody(*meetingRequest);
             const auto meetingKey = DesktopApiClient::idempotencyKey<String>("meeting", item.directoryId, item.sessionId);
@@ -2066,8 +2082,8 @@ void uploadPrepared(const Config& config_, const Item& item,
 DesktopTransportResult DesktopHttpTransport::upload(const UploadCustodyItem& item, const UploadSend& send) const {
     DesktopTransportResult result;
     result.serverTruth.emplace();
-    uploadPrepared(config_, item, send, [&item](auto* duration, auto* started, auto* stopped, auto* offset, auto*) {
-        return packageTracks(item, duration, started, stopped, offset);
+    uploadPrepared(config_, item, send, [&item](auto* duration, auto* started, auto* stopped, auto* offset, auto* fileStem, auto*) {
+        return packageTracks(item, duration, started, stopped, offset, fileStem);
     }, result);
     return result; // Ordinary compatibility API; protected callers retain an owner.
 }
@@ -2082,9 +2098,15 @@ std::shared_ptr<const ProtectedDesktopTransportResult> DesktopHttpTransport::upl
         result->serverTruth.emplace();
         if (!config.cancellation) return {};
         auto loadTracks = [proof = std::move(proof), &item, &config](std::uint32_t* duration, std::uint64_t* started,
-                std::uint64_t* stopped, int* offset, DesktopTransportStatus* failure) -> std::optional<CustodyVector<BasicLocalTrack<CustodyString>>> {
-                if (!proof || !proof->pair_ || proof->evidence_.integrity != PackageIntegrity::valid ||
-                    proof->pair_->current().phase != CustodyPackagePhase::sealedNormal ||
+                std::uint64_t* stopped, int* offset, CustodyString* fileStem, DesktopTransportStatus* failure) -> std::optional<CustodyVector<BasicLocalTrack<CustodyString>>> {
+                if (!proof || !proof->pair_) return std::nullopt;
+                const auto phase = proof->pair_->current().phase;
+                const bool normalReady = phase == CustodyPackagePhase::sealedNormal &&
+                    proof->evidence_.integrity == PackageIntegrity::valid;
+                const bool playableDegradedReady = phase == CustodyPackagePhase::sealedDegraded &&
+                    proof->evidence_.integrity == PackageIntegrity::degraded &&
+                    proof->evidence_.hasMedia && proof->evidence_.playback.decodedFrames != 0;
+                if ((!normalReady && !playableDegradedReady) ||
                     std::string_view(proof->pair_->current().directory.data()) != std::string_view(item.directoryId) ||
                     std::string_view(reinterpret_cast<const char*>(proof->session_.data()), proof->session_.size()) != std::string_view(item.sessionId))
                     return std::nullopt;
@@ -2092,6 +2114,9 @@ std::shared_ptr<const ProtectedDesktopTransportResult> DesktopHttpTransport::upl
                 if (!evidence.durationMs || evidence.durationMs > 24ULL * 60 * 60 * 1000) return std::nullopt;
                 *duration = static_cast<std::uint32_t>((evidence.durationMs + 999) / 1000);
                 *started = evidence.startedAtMs; *stopped = evidence.stoppedAtMs; *offset = evidence.displayTimezoneOffsetMinutes;
+                if (fileStem && evidence.fileStemLength) {
+                    fileStem->assign(evidence.fileStem.data(), evidence.fileStemLength);
+                }
                 const auto& package = proof->pair_->current();
                 constexpr std::array<CustodyRole, 3> roles{CustodyRole::manifest, CustodyRole::media, CustodyRole::playback};
                 constexpr std::array<const char*, 3> names{"manifest", "media", "playback"};
@@ -2352,6 +2377,112 @@ DesktopHttpTransport::SummarySyncBatchResponse DesktopHttpTransport::fetchSummar
         batch.results.push_back(std::move(item));
     }
     return batch;
+}
+
+DesktopHttpTransport::DesktopAuthExchangeResult DesktopHttpTransport::exchangeDesktopAuthCode(
+    std::string_view origin,
+    std::string_view code,
+    std::string_view codeVerifier,
+    std::string_view manualCode,
+    const UploadSend& send) {
+    DesktopAuthExchangeResult out;
+    if (!DesktopUploadQueueService::validServerOrigin(origin) || codeVerifier.size() < 43 ||
+        codeVerifier.size() > 128 || (code.empty() && manualCode.empty())) {
+        out.error = std::string(AppStrings::TextUtf8(StringId::DesktopAuthInvalidParams));
+        return out;
+    }
+    const auto safeToken = [](std::string_view value) {
+        return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' || c == '=';
+        });
+    };
+    if (!safeToken(codeVerifier) || (!code.empty() && (code.size() > 256 || !safeToken(code))) ||
+        (!manualCode.empty() && (manualCode.size() != 6 || !safeToken(manualCode)))) {
+        out.error = std::string(AppStrings::TextUtf8(StringId::DesktopAuthInvalidCodeFormat));
+        return out;
+    }
+    std::string body = "{\"code_verifier\":\"";
+    body += codeVerifier;
+    body += "\"";
+    if (!code.empty()) {
+        body += ",\"code\":\"";
+        body += code;
+        body += "\"";
+    } else {
+        body += ",\"manual_code\":\"";
+        body += manualCode;
+        body += "\"";
+    }
+    body += "}";
+
+    DesktopHttpConfig config;
+    config.baseOrigin = std::string(origin);
+    UploadResponse response;
+    if (send) {
+        response = send(config, {"POST", "/desktop/auth/exchange", body, true});
+    } else {
+#ifdef _WIN32
+        response = request<UploadResponse>(
+            config, L"POST", L"/desktop/auth/exchange", body, true, {}, std::nullopt, {},
+            std::chrono::steady_clock::now() + std::chrono::seconds(15));
+#else
+        response.transportFailed = true;
+#endif
+    }
+    out.status = response.status;
+    if (response.transportFailed || response.nativeError) {
+        out.error = std::string(AppStrings::TextUtf8(StringId::DesktopAuthServerUnreachable));
+        return out;
+    }
+    if (response.status != 200 || response.body.empty() || response.body.size() > 16384) {
+        out.error = std::string(AppStrings::TextUtf8(response.status == 429
+            ? StringId::DesktopAuthTooManyAttempts
+            : StringId::DesktopAuthCodeExpired));
+        return out;
+    }
+    const auto token = jsonStringField<std::string>(response.body, "session_token");
+    if (!token || token->empty() || token->size() > 4096) {
+        out.error = std::string(AppStrings::TextUtf8(StringId::DesktopAuthNoSessionConfirmation));
+        return out;
+    }
+    out.sessionToken = *token;
+    if (const auto cookie = jsonStringField<std::string>(response.body, "cookie_name"); cookie && !cookie->empty()) {
+        out.cookieName = *cookie;
+    }
+    if (const auto expires = jsonNumberField<std::string>(response.body, "expires_at"); expires && *expires > 0) {
+        out.expiresAtUnix = static_cast<std::int64_t>(*expires);
+    }
+    out.ok = true;
+    return out;
+}
+
+DesktopHttpTransport::WindowsTargetCatalogResult DesktopHttpTransport::fetchWindowsTargetCatalog(
+    std::string_view origin,
+    const UploadSend& send) {
+    WindowsTargetCatalogResult out;
+    if (!DesktopUploadQueueService::validServerOrigin(origin)) return out;
+    DesktopHttpConfig config;
+    config.baseOrigin = std::string(origin);
+    UploadResponse response;
+    if (send) {
+        response = send(config, {"GET", "/desktop/meeting-detection/windows-targets", "", false});
+    } else {
+#ifdef _WIN32
+        response = request<UploadResponse>(
+            config, L"GET", L"/desktop/meeting-detection/windows-targets", "", false, {}, std::nullopt, {},
+            std::chrono::steady_clock::now() + std::chrono::seconds(10));
+#else
+        response.transportFailed = true;
+#endif
+    }
+    out.status = response.status;
+    if (!response.transportFailed && !response.nativeError && response.status == 200 &&
+        !response.body.empty() && response.body.size() <= 131072) {
+        out.ok = true;
+        out.bodyJson = std::move(response.body);
+    }
+    return out;
 }
 
 } // namespace graf::windows

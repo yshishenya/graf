@@ -4,6 +4,7 @@ public enum MeetingDetectionPolicyAction: Equatable, Sendable {
     case suppress(reason: String)
     case detectOnly(targetID: String?)
     case prompt(targetID: String)
+    case heuristicPrompt(targetID: String, displayName: String, allowTimeoutAutoStart: Bool)
     case autoRecord(targetID: String)
 }
 
@@ -110,21 +111,70 @@ public struct MeetingDetectionPolicy: Sendable {
             )
         }
     }
+    public func action(
+        for heuristic: HeuristicEvaluationResult,
+        settings: MeetingDetectionSettingsSnapshot,
+        prerequisites: MeetingDetectionCapturePrerequisites
+    ) -> MeetingDetectionPolicyAction {
+        switch heuristic {
+        case .suppress(let reason):
+            return .suppress(reason: reason)
+        case .strongMatch(let targetID, _, _):
+            let rule = settings.resolvedRule(for: targetID, isUnknown: false)
+            if rule == .never {
+                return .suppress(reason: "target_policy_never")
+            }
+            guard prerequisites.allowsRecordingStart else {
+                return .suppress(reason: prerequisites.blockedReasonCode)
+            }
+            return rule == .always ? .autoRecord(targetID: targetID) : .prompt(targetID: targetID)
+        case .mediumHeuristic(let targetID, let displayName, _):
+            let rule = settings.resolvedRule(for: targetID, isUnknown: true)
+            if rule == .never {
+                return .suppress(reason: "unknown_target_policy_never")
+            }
+            guard prerequisites.allowsRecordingStart else {
+                return .suppress(reason: prerequisites.blockedReasonCode)
+            }
+            if rule == .always && settings.customTargetRules[targetID] == .always {
+                return .autoRecord(targetID: targetID)
+            }
+            // Medium heuristics never auto-start on the 8-second countdown unless explicitly remembered.
+            return .heuristicPrompt(
+                targetID: targetID,
+                displayName: displayName,
+                allowTimeoutAutoStart: false
+            )
+        }
+    }
 }
 
 public struct MeetingDetectionSettingsSnapshot: Equatable, Sendable {
     public let automaticRecordingRules: [String: AutomaticRecordingRule]
+    public let customTargetRules: [String: AutomaticRecordingRule]
+    public let unknownTargetRule: AutomaticRecordingRule
 
     public init(
-        automaticRecordingRules: [String: AutomaticRecordingRule] = [:]
+        automaticRecordingRules: [String: AutomaticRecordingRule] = [:],
+        customTargetRules: [String: AutomaticRecordingRule] = [:],
+        unknownTargetRule: AutomaticRecordingRule = .ask
     ) {
         self.automaticRecordingRules = automaticRecordingRules
+        self.customTargetRules = customTargetRules
+        self.unknownTargetRule = unknownTargetRule
     }
 
     public func recordingRule(for targetID: String) -> AutomaticRecordingRule {
+        resolvedRule(for: targetID, isUnknown: false)
+    }
+
+    public func resolvedRule(for targetID: String, isUnknown: Bool) -> AutomaticRecordingRule {
+        if let custom = customTargetRules[targetID] {
+            return custom
+        }
         if let rule = automaticRecordingRules[targetID] {
             return rule
         }
-        return .ask
+        return isUnknown ? unknownTargetRule : .ask
     }
 }

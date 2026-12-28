@@ -5,11 +5,13 @@ namespace graf::windows {
 ReadinessResult WindowsReadinessGate::evaluate(const ReadinessInputs& inputs) {
     ReadinessResult result;
     result.webViewReady = inputs.webViewRuntimeReady;
-    if (!inputs.microphonePermissionGranted) {
-        result.addBlocker(ReasonCode::microphonePermissionDenied);
-    }
-    if (!inputs.microphoneEndpointReady) {
-        result.addBlocker(ReasonCode::microphoneEndpointUnavailable);
+    if (!inputs.allowSystemAudioOnly) {
+        if (!inputs.microphonePermissionGranted) {
+            result.addBlocker(ReasonCode::microphonePermissionDenied);
+        }
+        if (!inputs.microphoneEndpointReady) {
+            result.addBlocker(ReasonCode::microphoneEndpointUnavailable);
+        }
     }
     if (!inputs.renderEndpointReady) {
         result.addBlocker(ReasonCode::renderEndpointUnavailable);

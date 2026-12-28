@@ -24,7 +24,7 @@ public struct EmbeddedCabinetMicrophoneSettingsSnapshot: Equatable, Sendable {
 
     public init(
         selectedID: String,
-        defaultLabel: String = "По умолчанию macOS",
+        defaultLabel: String = GrafL10n.tr("captureControl.macOSDefault"),
         inputs: [EmbeddedCabinetMicrophoneInputSnapshot],
         status: String,
         note: String? = nil,
@@ -219,7 +219,7 @@ final class EmbeddedCabinetRecordingSettingsBridge: NSObject, @preconcurrency WK
     }
 
     func response(to request: Request) throws -> [String: Any] {
-        let targets = try targets().filter(\.isVerifiedNativePromptTarget)
+        let targets = try targets().filter(\.isConfigurablePromptTarget)
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
         var settings = try store.load()
         var errorMessage: String?
@@ -241,7 +241,7 @@ final class EmbeddedCabinetRecordingSettingsBridge: NSObject, @preconcurrency WK
                 NotificationCenter.default.post(name: .twoBrainRecMeetingDetectionSettingsDidChange, object: nil)
             } catch {
                 settings = try store.load()
-                errorMessage = "Не удалось сохранить настройки. Повторите попытку."
+                errorMessage = GrafL10n.tr("webview.recSettings.saveFailed")
             }
         case "setMicrophone":
             guard let rawMicrophoneID = request.microphoneID,
@@ -288,13 +288,13 @@ final class EmbeddedCabinetRecordingSettingsBridge: NSObject, @preconcurrency WK
                 isMainFrame: message.frameInfo.isMainFrame, isLoading: webView.isLoading,
                 nonce: nonce, routePolicy: routePolicy
               ) else {
-            replyHandler(nil, "Настройки недоступны на этой странице.")
+            replyHandler(nil, GrafL10n.tr("webview.recSettings.unavailableHere"))
             return
         }
         do {
             replyHandler(try response(to: request), nil)
         } catch {
-            replyHandler(nil, "Не удалось загрузить настройки этого Mac. Откройте локальные настройки или повторите попытку.")
+            replyHandler(nil, GrafL10n.tr("webview.recSettings.loadFailed"))
         }
     }
 }

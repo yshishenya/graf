@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 
 public struct RecordingBlockerPresentation: Equatable, Sendable {
     public enum Kind: String, Equatable, Sendable {
@@ -23,21 +24,21 @@ public struct RecordingBlockerPresentation: Equatable, Sendable {
     public var title: String {
         switch kind {
         case .permission:
-            return "Нужно разрешение"
+            return GrafL10n.tr("blocker.permission")
         case .storage:
-            return "Проблема с локальной копией"
+            return GrafL10n.tr("blocker.storage")
         case .capture:
-            return "Запись не началась"
+            return GrafL10n.tr("blocker.capture")
         case .policy:
-            return "Запись недоступна"
+            return GrafL10n.tr("blocker.policy")
         case .indicator:
-            return "Индикатор записи недоступен"
+            return GrafL10n.tr("blocker.indicator")
         case .source:
-            return "Проверьте источник"
+            return GrafL10n.tr("blocker.source")
         case .alreadyRecording:
-            return "Запись уже идет"
+            return GrafL10n.tr("blocker.alreadyRecording")
         case .unknown:
-            return "Что-то пошло не так"
+            return GrafL10n.tr("blocker.unknown")
         }
     }
 

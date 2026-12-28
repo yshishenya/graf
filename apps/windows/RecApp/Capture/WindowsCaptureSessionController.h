@@ -59,7 +59,8 @@ public:
     WindowsCaptureSessionController& operator=(const WindowsCaptureSessionController&) = delete;
 
     void setEndpoints(WasapiEndpointSnapshot render, WasapiEndpointSnapshot microphone,
-                      bool explicitlySelectedMicrophone = false);
+                      bool explicitlySelectedMicrophone = false,
+                      bool enableRouteRecovery = false);
     // Record returns starting; health polling promotes it only after both
     // endpoints are ready. Stop may return stopping while cancellation unwinds.
     // Continue polling until terminal: only the UI poll finalizes a pending Stop.
@@ -151,6 +152,7 @@ private:
     RecordingIndicator indicator_;
     std::unique_ptr<WasapiCaptureWorker> renderWorker_;
     std::unique_ptr<WasapiCaptureWorker> microphoneWorker_;
+    bool systemAudioOnly_ = false;
     CaptureFinalization finalization_;
     // Latched when a deliberate stop is accepted; interruption is the default
     // so an unclassified or fault-driven finalization keeps its audio.

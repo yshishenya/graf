@@ -26,7 +26,7 @@ def test_migration_verification_dry_run_reports_remote_compose_context() -> None
     output = _run_script("infra/scripts/verify-rec-migration.sh", "--dry-run", env=env)
 
     assert "migration_verification_result=blocked" in output
-    assert "2brain.dev" in output
+    assert "ru-gpu" in output
     assert "/opt/projects/2brain-rec" in output
 
 

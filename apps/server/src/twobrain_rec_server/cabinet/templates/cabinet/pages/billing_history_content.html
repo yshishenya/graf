@@ -1,47 +1,47 @@
-{% import "cabinet/components/primitives.html" as ui %}
+{% import "cabinet/components/primitives.html" as ui with context %}
 <main id="cabinet-main" class="cabinet-main billing-page" tabindex="-1">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content">
-      {{ ui.settings_header("История платежей") }}
+      {{ ui.settings_header(_("История платежей", "Payment history")) }}
       <section class="settings-section cabinet-card" aria-labelledby="billing-history-title">
         <div class="billing-row-section billing-history-head">
           <div>
-            <h2 id="billing-history-title">Платежи</h2>
-            <p class="muted">Счета и чеки по вашему пространству · <a href="#billing-help">Вопросы и возвраты</a></p>
+            <h2 id="billing-history-title">{{ _("Платежи", "Payments") }}</h2>
+            <p class="muted">{{ _("Счета и чеки по вашему пространству", "Invoices and receipts for your workspace") }} · <a href="#billing-help">{{ _("Вопросы и возвраты", "Questions & refunds") }}</a></p>
           </div>
-          <a class="button quiet" href="/billing">К тарифу и оплате</a>
+          <a class="button quiet" href="/billing">{{ _("К тарифу и оплате", "Back to plan & billing") }}</a>
         </div>
         {% if invoices %}
-        <ul class="billing-history-list" aria-label="История платежей">
+        <ul class="billing-history-list" aria-label="{{ _('История платежей', 'Payment history') }}">
           {% for invoice in invoices %}
           <li class="billing-history-row">
             <div class="billing-history-row__date">
-              <span>{{ invoice.created_at_label|default("Дата уточняется") }}</span>
-              <span class="muted">{{ invoice.purpose_label|default("Оплата тарифа") }} · {{ invoice.cycle_label|default("Период уточняется") }}</span>
+              <span>{{ invoice.created_at_label|default(_("Дата уточняется", "Date pending")) }}</span>
+              <span class="muted">{{ invoice.purpose_label|default(_("Оплата тарифа", "Plan payment")) }} · {{ invoice.cycle_label|default(_("Период уточняется", "Period pending")) }}</span>
             </div>
             <div class="billing-history-row__amount">
               <strong>{{ invoice.amount_label }}</strong>
-              <span class="muted">{{ invoice.status_label|default("Статус уточняется") }} · {{ invoice.receipt_label|default("Чек: статус уточняется") }}</span>
+              <span class="muted">{% if current_lang() == 'en' %}{{ invoice.status_label|default("Checking status") }}{% else %}{{ invoice.status_label|default("Статус уточняется") }}{% endif %} · {{ invoice.receipt_label|default(_("Чек: статус уточняется", "Receipt: checking status")) }}</span>
               {% if invoice.service_label|default(None) %}<span role="status">{{ invoice.service_label }}</span>{% endif %}
-              {% if invoice.planned_service_period_label|default(None) and invoice.planned_service_period_label != invoice.service_period_label %}<span class="muted">Запланированный срок: {{ invoice.planned_service_period_label }}</span>{% endif %}
+              {% if invoice.planned_service_period_label|default(None) and invoice.planned_service_period_label != invoice.service_period_label %}<span class="muted">{{ _("Запланированный срок:", "Planned period:") }} {{ invoice.planned_service_period_label }}</span>{% endif %}
             </div>
             <div class="billing-history-row__actions">
-              {% if invoice.status_url|default(None) %}<a class="button quiet" href="{{ invoice.status_url }}">{{ invoice.status_action_label }}</a><a href="{{ invoice.detail_url }}">Сведения и чек</a>{% else %}<a class="button quiet" href="{{ invoice.detail_url }}">Платеж и чек</a>{% endif %}
+              {% if invoice.status_url|default(None) %}<a class="button quiet" href="{{ invoice.status_url }}">{{ invoice.status_action_label }}</a><a href="{{ invoice.detail_url }}">{{ _("Сведения и чек", "Details & receipt") }}</a>{% else %}<a class="button quiet" href="{{ invoice.detail_url }}">{{ _("Платеж и чек", "Payment & receipt") }}</a>{% endif %}
             </div>
           </li>
           {% endfor %}
         </ul>
-        {% else %}<p role="status">Платежей пока нет.</p>{% endif %}
+        {% else %}<p role="status">{{ _("Платежей пока нет.", "No payments yet.") }}</p>{% endif %}
       </section>
       <section class="settings-section cabinet-card" id="billing-help" tabindex="-1" aria-labelledby="billing-refund-title">
-        <h2 id="billing-refund-title">Помощь с оплатой и возвратом</h2>
+        <h2 id="billing-refund-title">{{ _("Помощь с оплатой и возвратом", "Billing help & refunds") }}</h2>
         {% if support_email and support_mailto|default(None) %}
-        <p>Напишите в поддержку. Номер платежа можно скопировать в его сведениях.</p>
-        <p class="billing-support-contact"><a href="{{ support_mailto }}">{{ support_email }}</a> <button class="button quiet" type="button" hidden data-copy-value="{{ support_email }}">Скопировать адрес</button></p>
-        <p class="muted">Не отправляйте данные карты, идентификаторы ЮKassa, ссылки или содержимое встреч. Запрос на возврат отправьте письмом в поддержку.</p>
+        <p>{{ _("Напишите в поддержку. Номер платежа можно скопировать в его сведениях.", "Contact support. You can copy the payment reference from its details page.") }}</p>
+        <p class="billing-support-contact"><a href="{{ support_mailto }}">{{ support_email }}</a> {% if current_lang() == 'en' %}<button class="button quiet" type="button" hidden data-copy-value="{{ support_email }}">Copy address</button>{% else %}<button class="button quiet" type="button" hidden data-copy-value="{{ support_email }}">Скопировать адрес</button>{% endif %}</p>
+        <p class="muted">{{ _("Не отправляйте данные карты, идентификаторы ЮKassa, ссылки или содержимое встреч. Запрос на возврат отправьте письмом в поддержку.", "Do not send card details, payment provider IDs, meeting links, or meeting content. Send refund requests by email to support.") }}</p>
         {% else %}
-        <p role="status">Контакт поддержки пока не настроен. Обращение из этого раздела сейчас недоступно.</p>
-        <a class="button quiet" href="/billing">Вернуться к тарифу и оплате</a>
+        <p role="status">{{ _("Контакт поддержки пока не настроен. Обращение из этого раздела сейчас недоступно.", "Support contact is not configured yet. Reaching support from this page is currently unavailable.") }}</p>
+        <a class="button quiet" href="/billing">{{ _("Вернуться к тарифу и оплате", "Back to plan & billing") }}</a>
         {% endif %}
       </section>
     </div>

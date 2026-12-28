@@ -381,8 +381,8 @@ final class CaptureControlTests: XCTestCase {
             let detail = SystemAudioStatusLabels.captureFailureDetail(
                 failureCode: "render_reference_missing", hasPlayableFragment: hasFragment)
             XCTAssertEqual(detail, hasFragment
-                ? "Запись остановлена: не удалось получить опорный звук. Доступная часть сохранена локально."
-                : "Запись остановлена: не удалось получить опорный звук. Сохраненного фрагмента нет.")
+                ? "Запись остановлена: пропадал опорный системный звук. Доступная часть сохранена локально."
+                : "Запись остановлена: пропадал опорный системный звук. Сохраненного фрагмента нет.")
         }
     }
 
@@ -453,16 +453,19 @@ final class CaptureControlTests: XCTestCase {
         XCTAssertFalse(settingsSource.contains("promptToggleTitle"))
         XCTAssertFalse(settingsSource.contains("recordingPromptBinding"))
         XCTAssertTrue(settingsSource.contains("ScrollView"))
-        XCTAssertTrue(settingsSource.contains("pageTitle = \"Запись встреч\""))
-        XCTAssertTrue(settingsSource.contains("autoRecordSectionTitle = \"Автозапись для приложений\""))
-        XCTAssertTrue(settingsSource.contains("Автозапись"))
-        XCTAssertTrue(settingsSource.contains("Для всех приложений"))
+        XCTAssertEqual(MeetingDetectionSettingsView.pageTitle, "Запись встреч")
+        XCTAssertEqual(MeetingDetectionSettingsView.autoRecordSectionTitle, "Автозапись для приложений")
+        XCTAssertEqual(MeetingDetectionSettingsView.applyToAllTitle, "Для всех приложений")
+        XCTAssertTrue(settingsSource.contains("meetingDetection.settings.pageTitle"))
+        XCTAssertTrue(settingsSource.contains("meetingDetection.settings.autoRecordSection"))
+        XCTAssertTrue(settingsSource.contains("meetingDetection.settings.applyToAll"))
         XCTAssertTrue(settingsSource.contains("ForEach(filteredTargets"))
         XCTAssertTrue(settingsSource.contains("AutomaticRecordingRulePicker"))
         XCTAssertTrue(settingsSource.contains("bulkRuleBinding"))
         XCTAssertTrue(settingsSource.contains("ForEach(AutomaticRecordingRule.allCases"))
         XCTAssertTrue(settingsSource.contains("Picker(title, selection: pickerSelection)"))
-        XCTAssertTrue(settingsSource.contains("\"Разные правила\""))
+        XCTAssertTrue(settingsSource.contains("meetingDetection.settings.mixedRulesOption"))
+        XCTAssertEqual(GrafL10n.tr("meetingDetection.settings.mixedRulesOption"), "Разные правила")
         XCTAssertTrue(settingsSource.contains("rule.displayName"))
         XCTAssertFalse(settingsSource.contains("bundleID"))
         XCTAssertTrue(settingsSource.contains("twoBrainRecMeetingTargetRegistryDidChange"))

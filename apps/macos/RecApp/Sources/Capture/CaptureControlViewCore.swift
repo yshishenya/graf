@@ -19,11 +19,11 @@ public enum CaptureControlView {
     public static func storageWarningText(for risk: LocalBufferRiskState?) -> String? {
         switch risk {
         case .warning:
-            return "Запись разрешена, но старые локальные записи скоро нужно будет удалить. Освободите место на Mac."
+            return GrafL10n.tr("captureControl.storageWarning.warning")
         case .critical:
-            return "На Mac почти не осталось места. Освободите диск, чтобы новая запись могла начаться."
+            return GrafL10n.tr("captureControl.storageWarning.critical")
         case .mustDegradeOrStop:
-            return "Недостаточно безопасного места на Mac для новой записи. Освободите диск."
+            return GrafL10n.tr("captureControl.storageWarning.mustStop")
         case .healthy, .none:
             return nil
         }
@@ -32,13 +32,13 @@ public enum CaptureControlView {
     public static func readinessSummary(for status: DesktopPermissionOnboardingStatus) -> String? {
         switch (status.microphone, status.systemAudio) {
         case (.granted, .granted):
-            return "Микрофон и системный звук готовы"
+            return GrafL10n.tr("captureControl.readiness.ready")
         case (.granted, _):
-            return "Нужен доступ к системному звуку"
+            return GrafL10n.tr("captureControl.readiness.needSystemAudio")
         case (_, .granted):
-            return "Нужен доступ к микрофону"
+            return GrafL10n.tr("captureControl.readiness.needMic")
         default:
-            return "Нужен доступ к микрофону и системному звуку"
+            return GrafL10n.tr("captureControl.readiness.needBoth")
         }
     }
 
@@ -69,16 +69,16 @@ public enum CaptureControlView {
         }
         let sourceTitle = switch session.triggerEvidence["degradedSource"] {
         case "microphone":
-            "Микрофон"
+            GrafL10n.tr("capture.microphoneTitle")
         case "system_audio":
-            "Системный звук"
+            GrafL10n.tr("capture.sourceSystemAudio")
         case "echo_processing":
-            "Модуль подавления эха"
+            GrafL10n.tr("captureControl.degradedSource.echo")
         default:
-            "Один из источников"
+            GrafL10n.tr("captureControl.degradedSource.other")
         }
-        let recovery = session.triggerEvidence["recoveryAction"] ?? "Остановите запись и проверьте источник."
-        return "\(sourceTitle) недоступен. \(recovery)"
+        let recovery = session.triggerEvidence["recoveryAction"] ?? GrafL10n.tr("captureControl.degradedSource.defaultRecovery")
+        return GrafL10n.format("captureControl.degradedSource.message", ["source": sourceTitle, "recovery": recovery])
     }
 
     public static func shouldEnableRecordButton(
@@ -170,18 +170,18 @@ public enum CaptureControlView {
         if name == SystemAudioStatusLabels.legacyEnglishDefaultMicrophoneName {
             name = SystemAudioStatusLabels.defaultMicrophoneName
         }
-        let displayName = (name?.isEmpty == false ? name : nil) ?? "текущий микрофон macOS"
+        let displayName = (name?.isEmpty == false ? name : nil) ?? GrafL10n.tr("captureControl.micStatus.currentFallback")
 
         switch selection.selectionResult {
         case .accepted:
             if selection.mode == .macOSDefaultFallback {
-                return "Микрофон записи: \(displayName) (по умолчанию macOS)"
+                return GrafL10n.format("captureControl.micStatus.acceptedDefault", ["name": displayName])
             }
-            return "Микрофон записи: \(displayName)"
+            return GrafL10n.format("captureControl.micStatus.accepted", ["name": displayName])
         case .rejected:
-            return "Микрофон записи не подходит: \(displayName)"
+            return GrafL10n.format("captureControl.micStatus.rejected", ["name": displayName])
         case .unavailable:
-            return "Микрофон записи недоступен: \(displayName)"
+            return GrafL10n.format("captureControl.micStatus.unavailable", ["name": displayName])
         }
     }
 
@@ -191,15 +191,16 @@ public enum CaptureControlView {
         guard let selection else { return nil }
         switch selection.rejectionReason {
         case .unsupportedVirtualInput:
-            return "Выберите встроенный, USB, проводной или Bluetooth-микрофон для записи."
+            return GrafL10n.tr("captureControl.micRecovery.virtual")
         case .deviceUnavailable:
-            return "Выбранный микрофон недоступен. Подключите его снова или выберите другой вход."
+            return GrafL10n.tr("captureControl.micRecovery.unavailable")
         case .inputIdentityUnproven:
-            return "Не удалось надежно определить микрофон записи. Выберите другой вход."
+            return GrafL10n.tr("captureControl.micRecovery.unproven")
         case .none:
             return nil
         }
     }
+
 }
 
 /// Изолированный наблюдатель уровней для верхней капсулы записи:

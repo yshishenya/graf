@@ -9,6 +9,7 @@ from twobrain_rec_server.config import Settings
 from twobrain_rec_server.main import create_app
 from twobrain_rec_server.public.content import (
     GUIDES_PATH,
+    PUBLIC_ARTICLES,
     PUBLIC_CONTENT_PAGES,
     PUBLIC_CONTENT_SURFACES,
     ZOOM_GUIDE_PATH,
@@ -30,7 +31,8 @@ def test_hub_is_indexable_and_links_join_the_published_guides():
         assert "noindex" not in parser.meta.get("robots", "")
         assert "noindex" not in response.headers.get("x-robots-tag", "")
         assert "Руководства по записи" in response.text
-        assert response.text.count('class="guide-card"') == 4
+        # Four guides plus the search articles, each listed once.
+        assert response.text.count('class="guide-card"') == 4 + len(PUBLIC_ARTICLES)
         first, second, third, zoom = PUBLIC_CONTENT_PAGES
         assert response.text.index(first.path) < response.text.index(second.path)
         assert response.text.index(third.path) < response.text.index(zoom.path)

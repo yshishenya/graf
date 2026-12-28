@@ -2,27 +2,27 @@
   <div class="cabinet-workspace deletion-index">
     <header class="cabinet-topbar">
       <div class="page-title">
-        <h1>Отчеты об удалении</h1>
+        <h1>{{ _("Отчеты об удалении", "Deletion reports") }}</h1>
       </div>
-      <a class="cabinet-link cabinet-link--quiet" href="{{ base_path }}/meetings">К списку встреч</a>
+      <a class="cabinet-link cabinet-link--quiet" href="{{ base_path }}/meetings">{{ _("К списку встреч", "Back to meetings") }}</a>
     </header>
-    <p class="muted">Записи удалены из списка. В отчете указано, какие данные GRAF уже очистил, а какие еще ожидают очистки.</p>
+    <p class="muted">{{ _("Записи удалены из списка. В отчете указано, какие данные GRAF уже очистил, а какие еще ожидают очистки.", "Recordings were removed from your list. Each report shows what GRAF has already purged and what is still pending.") }}</p>
     {% if rows %}
     <ol class="deletion-index__list" role="list">
       {% for row in rows %}
       <li class="cabinet-card deletion-index__item">
-        <a class="cabinet-link" href="{{ base_path }}/meetings/{{ row.meeting_id }}/deletion-report">Отчет об удалении встречи</a>
-        <span class="muted">от {{ user_time_element(row.created_at) }}</span>
+        <a class="cabinet-link" href="{{ base_path }}/meetings/{{ row.meeting_id }}/deletion-report">{{ _("Отчет об удалении встречи", "Meeting deletion report") }}</a>
+        <span class="muted">{{ _("от", "from") }} {{ user_time_element(row.created_at) }}</span>
       </li>
       {% endfor %}
     </ol>
     {% else %}
-    <p class="empty-state" role="status"><strong>Подтвержденных запросов удаления пока нет</strong></p>
+    <p class="empty-state" role="status"><strong>{{ _("Подтвержденных запросов удаления пока нет", "No confirmed deletion requests yet") }}</strong></p>
     {% endif %}
     {% if page > 1 or has_more %}
-    <nav class="deletion-index__pagination" aria-label="Страницы удалений">
-      {% if page > 1 %}<a class="button quiet" href="{{ base_path }}/deletions?page={{ page - 1 }}">Предыдущая</a>{% endif %}
-      {% if has_more %}<a class="button quiet" href="{{ base_path }}/deletions?page={{ page + 1 }}">Следующая</a>{% endif %}
+    <nav class="deletion-index__pagination" aria-label="{{ _('Страницы удалений', 'Deletion report pages') }}">
+      {% if page > 1 %}<a class="button quiet" href="{{ base_path }}/deletions?page={{ page - 1 }}">{{ _("Предыдущая", "Previous") }}</a>{% endif %}
+      {% if has_more %}<a class="button quiet" href="{{ base_path }}/deletions?page={{ page + 1 }}">{{ _("Следующая", "Next") }}</a>{% endif %}
     </nav>
     {% endif %}
   </div>

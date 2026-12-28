@@ -21,7 +21,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       </ol></section></div></div>`);
     await page.addScriptTag({ path: path.join(assets, 'user-time.js') });
     await page.addScriptTag({ path: path.join(assets, 'cabinet.js') });
-    const local = { id:'local-b', title:'Бета', startedAt:'2026-09-05T21:30:00Z', durationSeconds:60, status:'Ожидает отправки', canOpen:true, canDelete:true, uploadComplete:false };
+    const local = { id:'local-b', title:'Бета', startedAt:'2026-09-05T21:30:00Z', durationSeconds:60, status:'Ожидает отправки', canSave:true, canDelete:true, uploadComplete:false };
     const order = () => page.locator('[data-meeting-row]').evaluateAll(rows=>rows.map(row=>row.dataset.meetingId || row.dataset.grafLocalRecordingId));
     const update = (rows = [local]) => page.evaluate(rows=>window.GRAFLocalRecordings.update(rows),rows);
     const expected = {
@@ -68,6 +68,8 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     }
     await update([{...local, durationSeconds:30, sessionDurationSeconds:120, showsPartialDuration:true}]);
     assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-duration').textContent(), 'Сохранено 30 с из 2 мин', 'known Mac partial duration is unchanged');
+    await update([{...local, durationSeconds:1440, sessionDurationSeconds:1440, showsPartialDuration:true}]);
+    assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-duration').textContent(), '24 мин', 'matching rounded durations avoid redundant partial copy');
     await update([{...local, showsPartialDuration:true}]);
     assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-duration').textContent(), '1 мин', 'partial label needs both measured lengths');
     await update([{...local, durationSeconds:undefined}]);
@@ -76,7 +78,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-duration').textContent(), '1 мин', 'known duration restores on refresh');
     assert.equal(await page.locator('[data-graf-local-recording-row] time').textContent(),'06.09.2026, 02:30');
     assert.equal(await page.locator('[data-graf-local-recording-row] time').getAttribute('datetime'),local.startedAt);
-    assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-title').getAttribute('aria-describedby'),'graf-local-time-local-b');
+    assert.equal(await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').getAttribute('aria-describedby'),'graf-local-time-local-b');
     await page.fill('#meeting-search','06.09.2026'); await update();
     assert.equal(await page.locator('[data-graf-local-recording-row]').count(),1);
     await page.fill('#meeting-search','05.09.2026'); await update();
@@ -100,15 +102,16 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     assert.equal(await page.locator('[data-graf-local-recording-row]').count(),0);
     await update([local]);
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').count(),1);
-    await update([{...local, canDelete:false, canOpen:false}]);
+    await update([{...local, canDelete:false, canSave:false}]);
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').isDisabled(),true);
-    assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-open]').count(),0);
-    await update([{...local, canDelete:true, canOpen:false}]);
+    assert.equal(await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').count(),0);
+    await update([{...local, canDelete:true, canSave:false}]);
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').isEnabled(),true);
-    assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-open]').count(),0);
-    await update([{...local, canDelete:false, canOpen:true}]);
+    assert.equal(await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').count(),0);
+    await update([{...local, canDelete:false, canSave:true}]);
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').isDisabled(),true);
-    assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-open]').count(),1);
+    assert.equal(await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').count(),1);
+    assert.equal(await page.locator('[data-graf-local-recording-row] button.meeting-title').count(),0);
     await page.locator("ol.meeting-list").evaluate((list, html) => list.insertAdjacentHTML("beforeend", html), retainedServerRow);
     // Equal instants are ordered by stable IDs regardless of incoming array order.
     await page.selectOption('#meeting-sort','started_asc');
@@ -135,7 +138,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     });
     await update([local]);
     await page.locator('[data-graf-local-recording-row] [data-meeting-select]').check();
-    await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="open"]').focus();
+    await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').focus();
     await update([{...local,meetingId:'server-a'}]);
     assert.equal(await page.locator('[data-meeting-id="server-a"] [data-meeting-select]').isChecked(),true);
     assert.equal(await page.locator('[data-meeting-id="server-a"] [data-meeting-open]').evaluate(node => node === document.activeElement),true);
@@ -224,7 +227,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     assert.equal(await page.locator('[data-delete-dialog]').evaluate(node => node.open),false);
     assert.match(await page.locator('#delete-feedback-region').textContent(),/Ожидают подтверждения: 1/);
     await page.evaluate(() => { window.GRAFDesktopPlatform = 'windows'; window.GRAFLocalRecordings.update([
-      {id:'protected-unknown',title:'Запись',status:'Ожидает отправки',canOpen:false,canSend:false,canDelete:false}
+      {id:'protected-unknown',title:'Запись',status:'Ожидает отправки',canSave:false,canSend:false,canDelete:false}
     ], [], false); });
     assert.equal(await page.locator('[data-graf-local-recording-row] time').textContent(), 'На этом компьютере', 'protected inventory has no recording date');
     assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-duration').textContent(), 'Длительность неизвестна');
@@ -413,6 +416,137 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     await page.evaluate(() => window.GRAFLocalRecordings.update([], [{id:'manual-delete',phase:'accepted',target:{meeting:{_0:'00000000-0000-0000-0000-000000000262'}}}]));
     assert.equal(await page.locator('[data-upload-activity-row]').count(),0);
     assert.equal(await page.locator('[data-upload-activity-announcer]').textContent(),'');
+    const buildLayoutMarkup = (theme) => `<meta name="graf-timezone" content="UTC"><meta name="graf-time-preferred" content="UTC"><meta name="graf-time-reload" content="false">
+      <div class="app-shell desktop-embedded" data-theme="${theme}"><aside class="sidebar"></aside><main class="main cabinet-main"><div class="cabinet-workspace"><div id="meeting-list-region"><div data-meeting-result-count hidden></div><section class="card list-card cabinet-card" data-meeting-list><ol class="meeting-list">
+        <li class="meeting-row cabinet-row" data-meeting-row data-meeting-id="srv-layout" data-sort-started="2026-09-07T10:00:00Z">
+          <span class="row-leading"><label class="row-select-hit"><input class="row-check" type="checkbox" data-meeting-select></label><span class="row-icon"></span></span>
+          <div class="meeting-content"><span class="meeting-heading"><a class="meeting-title" data-meeting-open href="/meetings/srv-layout"><span class="row-title">Server meeting</span></a><span class="meeting-duration muted">10 мин</span></span></div>
+          <form class="row-delete-form" data-row-delete-form><button class="row-delete icon-button" type="button" data-row-delete></button></form>
+          <span class="row-access-icon row-access-icon--private"></span><span class="meeting-date">07.09.2026, 10:00</span>
+        </li>
+      </ol></section></div></div></main></div>`;
+    const layoutRows = [
+      {
+        id:'local-layout', title:'Yandex Telemost — 06.09.2026, 00:30', startedAt:'2026-09-06T00:30:00Z',
+        durationSeconds:1440, sessionDurationSeconds:1440, showsPartialDuration:true,
+        status:'Не удалось отправить', canSave:true, canSend:true, canDelete:true,
+      },
+      {
+        id:'local-long-partial', title:'Длинная локальная встреча с частичным сохранением',
+        durationSeconds:30, sessionDurationSeconds:120, showsPartialDuration:true,
+        status:'Только на этом компьютере', canSave:true, canSend:false, canDelete:true,
+      },
+      {
+        id:'local-send-only', title:'Локальная встреча для повторной отправки без сохранения',
+        startedAt:'2026-09-05T10:00:00Z', durationSeconds:60,
+        status:'Не удалось отправить', canSave:false, canSend:true, canDelete:false,
+      },
+    ];
+    const measureRowLayout = async (targetPage, rowId) => targetPage.evaluate((id) => {
+      const box = selector => {
+        const el = document.querySelector(selector);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return {
+          left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
+          visibility:style.visibility,opacity:style.opacity,display:style.display,
+        };
+      };
+      const p = `[data-graf-local-recording-row][data-graf-local-recording-id="${id}"]`;
+      return {
+        row: box(p),
+        leading: box(`${p} .row-leading`),
+        selectHit: box(`${p} .row-select-hit`),
+        content: box(`${p} .meeting-content`),
+        srvTitle: box('[data-meeting-id="srv-layout"] .meeting-title'),
+        localTitle: box(`${p} .meeting-title`),
+        duration: box(`${p} .meeting-duration`),
+        actions: box(`${p} .local-recording-actions`),
+        save: box(`${p} [data-graf-local-recording-action="save"]`),
+        send: box(`${p} [data-graf-local-recording-action="send"]`),
+        delForm: box(`${p} .row-delete-form`),
+        del: box(`${p} [data-row-delete]`),
+        date: box(`${p} .meeting-date`),
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    }, rowId);
+    for (const theme of ['dark', 'light']) {
+      const layoutPage = await browser.newPage({viewport:{width:1000,height:600},timezoneId:'UTC'});
+      layoutPage.on('pageerror', error => errors.push(error.message));
+      try {
+        await layoutPage.route('https://synthetic.invalid/**', route => route.fulfill({contentType:'text/html', body:'<html></html>'}));
+        await layoutPage.goto('https://synthetic.invalid/meetings');
+        await layoutPage.setContent(buildLayoutMarkup(theme));
+        await layoutPage.evaluate((t) => { document.documentElement.dataset.theme = t; document.body.dataset.theme = t; }, theme);
+        await layoutPage.addStyleTag({path:path.join(assets,'cabinet.css')});
+        await layoutPage.addScriptTag({path:path.join(assets,'user-time.js')});
+        await layoutPage.addScriptTag({path:path.join(assets,'cabinet.js')});
+        await layoutPage.evaluate((rows) => window.GRAFLocalRecordings.update(rows), layoutRows);
+        assert.equal(await layoutPage.locator('[data-graf-local-recording-id="local-send-only"] [data-graf-local-recording-action="send"]').getAttribute('aria-describedby'), 'graf-local-time-local-send-only', `${theme}: send-only keeps time aria-describedby`);
+        const desktopBefore = await measureRowLayout(layoutPage, 'local-layout');
+        assert.equal(desktopBefore.overflowX, false, `${theme}: desktop local row has no horizontal overflow`);
+        assert.equal(Math.abs(desktopBefore.localTitle.left - desktopBefore.srvTitle.left) <= 1, true, `${theme}: local row title aligns with server row title`);
+        assert.equal(desktopBefore.save.width > 60 && desktopBefore.send.width > 50, true, `${theme}: desktop local actions are full width`);
+        assert.equal(desktopBefore.save.right < desktopBefore.send.left && desktopBefore.send.right < desktopBefore.date.left, true, `${theme}: desktop actions sit left of date`);
+        assert.equal(desktopBefore.delForm.visibility, 'hidden', `${theme}: idle delete control stays hidden from accessibility and Shift+Tab`);
+        await layoutPage.locator('[data-graf-local-recording-row][data-graf-local-recording-id="local-layout"]').hover();
+        const desktopHovered = await measureRowLayout(layoutPage, 'local-layout');
+        assert.equal(Math.abs(desktopHovered.save.left - desktopBefore.save.left) <= 1 && Math.abs(desktopHovered.send.left - desktopBefore.send.left) <= 1, true, `${theme}: desktop hover does not shift buttons`);
+        assert.equal(desktopHovered.send.right < desktopHovered.del.left, true, `${theme}: desktop hover delete does not overlap Send button`);
+        assert.equal(desktopHovered.delForm.visibility, 'visible', `${theme}: desktop hover reveals delete button`);
+        await layoutPage.mouse.move(0, 0);
+        await layoutPage.locator('[data-graf-local-recording-id="local-layout"] [data-meeting-select]').focus();
+        const desktopFocused = await measureRowLayout(layoutPage, 'local-layout');
+        assert.equal(desktopFocused.delForm.visibility, 'visible', `${theme}: keyboard focus-within reveals delete button for Tab navigation`);
+        await layoutPage.evaluate(() => document.activeElement?.blur?.());
+        await layoutPage.setViewportSize({width:390,height:600});
+        const narrowBefore = await measureRowLayout(layoutPage, 'local-layout');
+        assert.equal(narrowBefore.overflowX, false, `${theme}: narrow embedded row has no horizontal overflow`);
+        assert.equal(narrowBefore.save.top >= narrowBefore.content.bottom - 1, true, `${theme}: narrow embedded wraps actions cleanly beneath content`);
+        assert.equal(narrowBefore.date.top < narrowBefore.save.top, true, `${theme}: narrow embedded keeps date on row line 1`);
+        const rectsDisjoint = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1;
+        assert.equal(rectsDisjoint(narrowBefore.save, narrowBefore.send), true, `${theme}: narrow embedded keeps Save and Send non-overlapping`);
+        assert.equal(narrowBefore.save.right <= narrowBefore.send.left + 1 || narrowBefore.send.top >= narrowBefore.save.bottom - 1, true, `${theme}: narrow embedded keeps Save before Send in visual flow`);
+        await layoutPage.locator('[data-graf-local-recording-row][data-graf-local-recording-id="local-layout"]').hover();
+        const narrowHovered = await measureRowLayout(layoutPage, 'local-layout');
+        assert.equal(Math.abs(narrowHovered.row.height - narrowBefore.row.height) <= 1, true, `${theme}: narrow hover keeps row height stable`);
+        assert.equal(Math.abs(narrowHovered.save.top - narrowBefore.save.top) <= 1 && Math.abs(narrowHovered.save.left - narrowBefore.save.left) <= 1, true, `${theme}: narrow hover does not shift actions`);
+        assert.equal(narrowHovered.del.top >= narrowHovered.content.bottom - 1 && narrowHovered.send.right <= narrowHovered.del.left + 1 && rectsDisjoint(narrowHovered.send, narrowHovered.del), true, `${theme}: narrow delete aligns on line 2 after Send matching Tab order`);
+        const narrowPartial = await measureRowLayout(layoutPage, 'local-long-partial');
+        assert.equal(narrowPartial.localTitle.width >= 50, true, `${theme}: narrow long partial duration does not crush title`);
+        assert.equal(narrowPartial.duration.right <= narrowPartial.date.left + 1, true, `${theme}: narrow long partial duration does not overlap date`);
+      } finally { await layoutPage.close(); }
+    }
+    const touchContext = await browser.newContext({viewport:{width:390,height:600},hasTouch:true,timezoneId:'UTC'});
+    const touchPage = await touchContext.newPage();
+    touchPage.on('pageerror', error => errors.push(error.message));
+    try {
+      await touchPage.route('https://synthetic.invalid/**', route => route.fulfill({contentType:'text/html', body:'<html></html>'}));
+      await touchPage.goto('https://synthetic.invalid/meetings');
+      await touchPage.setContent(buildLayoutMarkup('dark'));
+      await touchPage.evaluate(() => {
+        document.documentElement.dataset.theme = 'dark';
+        document.body.dataset.theme = 'dark';
+        window.GRAFDesktopPlatform = 'windows';
+      });
+      await touchPage.addStyleTag({path:path.join(assets,'cabinet.css')});
+      await touchPage.addScriptTag({path:path.join(assets,'user-time.js')});
+      await touchPage.addScriptTag({path:path.join(assets,'cabinet.js')});
+      await touchPage.evaluate((rows) => window.GRAFLocalRecordings.update(rows), layoutRows);
+      assert.equal(await touchPage.locator('[data-graf-local-recording-id="local-long-partial"] time').textContent(), 'На этом компьютере', 'touch embedded tests real Windows unknown-date label');
+      const touchPartial = await measureRowLayout(touchPage, 'local-long-partial');
+      assert.equal(touchPartial.overflowX, false, 'touch embedded has no horizontal overflow');
+      assert.equal(touchPartial.localTitle.width >= 40, true, 'touch embedded keeps title legible beside На этом компьютере');
+      assert.equal(touchPartial.duration.right <= touchPartial.date.left + 1, true, 'touch embedded keeps partial duration clear of date');
+      assert.equal(touchPartial.save.right <= touchPartial.del.left + 1 && touchPartial.del.top >= touchPartial.content.bottom - 1, true, 'touch embedded separates Save and visible delete on line 2');
+      assert.equal(touchPartial.selectHit.opacity, '1', 'touch embedded keeps local checkbox visible when canDelete is true');
+      const touchSendOnly = await measureRowLayout(touchPage, 'local-send-only');
+      assert.equal(touchSendOnly.leading.width <= 26 && touchSendOnly.selectHit.display === 'none', true, 'touch embedded hides disabled checkbox when canDelete is false');
+    } finally {
+      await touchPage.close();
+      await touchContext.close();
+    }
     assert.deepEqual(errors,[]);
     console.log('mixed meeting list: seven sorts, stable ties, filters, dates, upload handoff and HTMX passed');
   } finally { await browser.close(); }

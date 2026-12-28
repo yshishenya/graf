@@ -153,11 +153,11 @@ final class RecordingDeletionRecoveryAcceptanceTests: XCTestCase {
         XCTAssertEqual(scanned.first?.state, .terminalDeleted)
         XCTAssertTrue(try XCTUnwrap(scanned.first).hasConfirmedDeletion)
         XCTAssertTrue(EmbeddedCabinetLocalRecordingRow.rows(for: scanned, recordingsRootURL: root).isEmpty)
-        XCTAssertThrowsError(try restarted.localPlaybackURL(itemId: original.id))
+        XCTAssertThrowsError(try restarted.localReviewAudioURL(itemId: original.id))
         _ = try await restarted.processDueItems()
         let calls = await client.calls
         XCTAssertEqual(calls, 0)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("meeting-review.m4a").path), "The restored artifact exists; it is its authority to open/send that is revoked")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("meeting-review.m4a").path), "The restored artifact exists; it is its authority to save/send that is revoked")
     }
 
     private func makeScope() throws -> RecordingDeletionScope {

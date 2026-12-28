@@ -1,6 +1,7 @@
 #include "GrafAppActivation.h"
 
 #ifdef _WIN32
+#include "../Shell/WindowsOnboardingState.h"
 #include "../Web/WebViewRoutePolicy.h"
 
 #include <combaseapi.h>
@@ -24,6 +25,7 @@ struct PendingActivation {
     bool closed = false;
     std::optional<graf::windows::ProductAttributionHandoff> handoff;
     std::optional<std::string> sharedRoute;
+    std::optional<std::string> authCode;
     std::uint64_t sharedRevision = 0;
 };
 
@@ -50,6 +52,7 @@ PendingActivationSnapshot takePendingActivation() {
     snapshot.bringForward = std::exchange(pendingActivation.bringForward, false);
     snapshot.handoff = std::exchange(pendingActivation.handoff, std::nullopt);
     snapshot.sharedRoute = pendingActivation.sharedRoute;
+    snapshot.authCode = std::exchange(pendingActivation.authCode, std::nullopt);
     snapshot.sharedRevision = pendingActivation.sharedRevision;
     return snapshot;
 }
@@ -86,6 +89,13 @@ bool clearPendingSharedRouteIfRevision(std::uint64_t revision) {
 bool receiveProtocolActivation(std::string_view uri) noexcept {
     try {
         if (uri.size() > graf::windows::ProductAttributionHandoff::maximumLinkBytes) return false;
+        if (auto authCode = graf::windows::WindowsOnboardingState::parseAuthCallbackCode(uri)) {
+            std::lock_guard<std::mutex> lock(activationMutex);
+            if (pendingActivation.closed) return false;
+            pendingActivation.bringForward = true;
+            pendingActivation.authCode = std::move(authCode);
+            return true;
+        }
         auto shared = graf::windows::WebViewRoutePolicy::sharedMeetingRoute(uri);
         auto handoff = shared ? std::optional<graf::windows::ProductAttributionHandoff>{}
             : graf::windows::ProductAttributionHandoff::parse(uri, attributionNow());

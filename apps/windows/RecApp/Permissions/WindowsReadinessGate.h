@@ -16,6 +16,9 @@ struct ReadinessInputs {
     bool storageWritable = false;
     bool webViewRuntimeReady = false;
     bool aacEncoderReady = false;
+    // Когда на ПК нет физического микрофона, пользователь может осознанно
+    // записывать только звук собеседников (WASAPI loopback) без глухой блокировки.
+    bool allowSystemAudioOnly = false;
 };
 
 struct ReadinessResult {

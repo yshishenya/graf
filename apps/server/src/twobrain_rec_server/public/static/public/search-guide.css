@@ -24,3 +24,15 @@
 .guide-platforms h2 { margin-top: 0; }
 .guide-related { border-top: 1px solid #d9d9e5; margin-top: 36px; }
 .guide-footer { border-top: 1px solid #d9d9e5; color: #505466; }
+.guide-actions .cta-note { margin: 10px 0 0; font-size: 15px; color: var(--muted, #5b5f6b); }
+
+.call-sample { background: #fff; padding: clamp(18px,4vw,32px); margin: 28px 0; border-radius: 16px; }
+.call-sample h2 { margin-top: 0; }
+.call-sample dl { display: grid; grid-template-columns: auto 1fr; gap: 18px 24px; margin: 24px 0; line-height: 1.55; }
+.call-sample dt { color: #5031a8; font-weight: 600; font-variant-numeric: tabular-nums; }
+.call-sample dd { margin: 0; }
+.call-sample details[open] { margin-bottom: 20px; }
+.call-sample summary { border-top: 1px solid #d9d9e5; padding: 16px 0 8px; font-weight: 650; color: #5031a8; cursor: pointer; }
+.call-sample summary:focus-visible { outline-color: #5031a8; }
+.call-sample details p:first-of-type { margin-top: 12px; }
+@media(max-width:600px){.call-sample dl{grid-template-columns:1fr;gap:4px}.call-sample dd{margin-bottom:10px}}

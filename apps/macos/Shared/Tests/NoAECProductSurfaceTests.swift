@@ -60,8 +60,10 @@ final class AECProductSurfaceTests: XCTestCase {
             encoding: .utf8
         )
 
-        XCTAssertTrue(writer.contains("meeting-transcription.wav"))
-        XCTAssertTrue(writer.contains("meeting-review.m4a"))
+        let naming = try String(contentsOf: root.appendingPathComponent("apps/macos/Shared/Sources/Models/RecordingFileNaming.swift"), encoding: .utf8)
+        XCTAssertTrue(writer.contains("RecordingFileNaming.isSafeLocalBasename") || writer.contains("artifact.transcriptionAudioURL.lastPathComponent"))
+        XCTAssertTrue(naming.contains("meeting-transcription.wav"))
+        XCTAssertTrue(naming.contains("meeting-review.m4a"))
         for historicalArtifactName in [["mic", ".wav"].joined(), ["incoming", ".wav"].joined()] {
             XCTAssertFalse(writer.contains(historicalArtifactName))
         }

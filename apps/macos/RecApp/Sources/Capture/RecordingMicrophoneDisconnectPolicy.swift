@@ -19,6 +19,7 @@ public enum RecordingMicrophoneDisconnectPolicy {
         return sessionState == .active || sessionState == .paused
     }
 
-    public static let recoveryAction =
-        "Микрофон отключился. Запись остановлена, доступная часть сохранена. Выберите микрофон и начните новую запись."
+    public static var recoveryAction: String {
+        GrafL10n.tr("captureControl.micDisconnectedRecovery")
+    }
 }

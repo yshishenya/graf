@@ -1126,6 +1126,7 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
             media_scribe_source_mode: "single_wav_v1",
             title: item.recordingMetadata?.title,
             title_source: item.recordingMetadata?.titleSource,
+            file_stem: RecordingFileNaming.sanitizeFileStem(item.explicitFileStem),
             calendar_match_attempt_id: item.calendarMatchAttemptId,
             started_at: item.recordingMetadata?.recordingStartedAt,
             ended_at: item.recordingMetadata?.recordingStoppedAt,
@@ -1391,6 +1392,13 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
            !sessionToken.isEmpty {
             request.setValue(sessionToken, forHTTPHeaderField: "X-Auth-Session")
         }
+        let localeTag = GrafL10n.currentLocale.bcp47
+        if request.value(forHTTPHeaderField: "X-GRAF-Locale") == nil {
+            request.setValue(localeTag, forHTTPHeaderField: "X-GRAF-Locale")
+        }
+        if request.value(forHTTPHeaderField: "Accept-Language") == nil {
+            request.setValue(localeTag, forHTTPHeaderField: "Accept-Language")
+        }
         return request
     }
 
@@ -1550,6 +1558,7 @@ public struct DesktopCreateMeetingPayload: Encodable, Sendable {
     public let media_scribe_source_mode: String
     public let title: String?
     public let title_source: RecordingTitleSource?
+    public let file_stem: String?
     public let calendar_match_attempt_id: String?
     public let started_at: Date?
     public let ended_at: Date?

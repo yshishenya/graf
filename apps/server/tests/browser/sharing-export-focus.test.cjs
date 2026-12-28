@@ -91,7 +91,13 @@ async function verifyWindowsAudioDownload(browser) {
       await page.route('https://graf.test/**', route => {
         if (route.request().method() === 'POST') return route.fulfill(mode === 'failure'
           ? {status:503, json:{code:'export_generation_failed'}}
-          : {contentType:'text/plain', headers:{'Content-Disposition':'attachment; filename="synthetic.txt"'}, body:'Synthetic export'});
+          : {
+            contentType: 'text/plain',
+            headers: {
+              'Content-Disposition': "attachment; filename=\"2026-12-21_19-30_Zhyldyk_zhyiyn_abcdef.txt\"; filename*=UTF-8''2026-12-21_19-30_%D0%96%D1%8B%D0%BB%D0%B4%D1%8B%D0%BA_%D0%B6%D1%8B%D0%B9%D1%8B%D0%BD_abcdef.txt",
+            },
+            body: 'Synthetic export',
+          });
         return route.fulfill({contentType:'text/html', body:`<meta charset="utf-8">
           <main class="detail-page-main" id="cabinet-main" data-meeting-id="synthetic">
             <header data-meeting-detail-header></header>
@@ -117,7 +123,7 @@ async function verifyWindowsAudioDownload(browser) {
       else {
         // WebKit can deliver the browser download after the form reports success.
         const [browserDownload] = await Promise.all([page.waitForEvent('download'), submit.click()]);
-        assert.equal(browserDownload.suggestedFilename(), 'synthetic.txt');
+        assert.equal(browserDownload.suggestedFilename(), '2026-12-21_19-30_Жылдык_жыйын_abcdef.txt');
         assert.equal(fs.readFileSync(await browserDownload.path(), 'utf8'), 'Synthetic export');
       }
       await page.locator(`[data-export-status][data-state=${mode === 'failure' ? 'error' : 'success'}]`).waitFor({state:'attached'});
@@ -214,9 +220,9 @@ async function verifyWindowsAudioDownload(browser) {
             data: {command: 'export_download_ack', nonce: 'current', uri, accepted: true}
           })), b);
           const download = await downloaded;
-          assert.equal(download.suggestedFilename(), 'synthetic.txt');
+          assert.equal(download.suggestedFilename(), '2026-12-21_19-30_Жылдык_жыйын_abcdef.txt');
           assert.equal(fs.readFileSync(await download.path(), 'utf8'), 'Synthetic export');
-          assert.deepEqual(filenames, ['synthetic.txt'], 'only the acknowledged current download starts');
+          assert.deepEqual(filenames, ['2026-12-21_19-30_Жылдык_жыйын_abcdef.txt'], 'only the acknowledged current download starts');
           await page.evaluate(uri => {
             const scope = window.GRAFDesktopSaveRoute('current', location.href);
             window.GRAFDesktopExportAuthority('current', 9);

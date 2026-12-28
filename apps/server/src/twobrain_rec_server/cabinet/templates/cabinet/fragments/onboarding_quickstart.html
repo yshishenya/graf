@@ -1,0 +1,89 @@
+{% import "cabinet/components/icons.html" as icons %}
+{% if quickstart and quickstart.visible %}
+<section
+  class="onboarding-quickstart"
+  aria-labelledby="onboarding-quickstart-title"
+  data-onboarding-quickstart
+  data-onboarding-embedded="{{ 'true' if quickstart.embedded else 'false' }}"
+  data-onboarding-base-completed="{{ quickstart.completed_count }}"
+  data-onboarding-total="{{ quickstart.total_count }}"
+>
+  <div class="onboarding-quickstart__head">
+    <div class="onboarding-quickstart__title-wrap">
+      <h2 id="onboarding-quickstart-title">{{ _("Быстрый старт", "Quick start") }}</h2>
+      <span class="onboarding-quickstart__counter" data-onboarding-counter>{{ _("{done} из {total}", "{done} of {total}", done=quickstart.completed_count, total=quickstart.total_count) }}</span>
+      {% if quickstart.trial_active %}
+      <span class="onboarding-quickstart__trial">{{ _("· 7 дней полного доступа", "· 7 days of full access") }}</span>
+      {% endif %}
+    </div>
+    <div class="onboarding-quickstart__head-actions">
+      {% if quickstart.embedded %}
+      <button class="onboarding-quickstart__sound-link" type="button" data-onboarding-open-permissions>{{ _("Проверить звук", "Check audio") }}</button>
+      {% endif %}
+      <form method="post" action="{{ quickstart.state_action_url }}" data-onboarding-dismiss-form>
+        {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
+        <input type="hidden" name="action" value="dismiss_checklist">
+        <button class="icon-button onboarding-quickstart__hide" type="submit" aria-label="{{ _('Скрыть быстрый старт', 'Hide quick start') }}" title="{{ _('Скрыть', 'Hide') }}">{{ icons.icon("x") }}</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="onboarding-quickstart__grid">
+    <a class="onboarding-tile{% if quickstart.demo_opened %} is-done{% endif %}" href="{{ quickstart.demo_url }}" data-onboarding-step="demo">
+      <span class="onboarding-tile__icon" aria-hidden="true">{{ icons.icon("check" if quickstart.demo_opened else "sparkles") }}</span>
+      <span class="onboarding-tile__copy">
+        <strong>{{ _("Посмотреть пример", "View example") }}</strong>
+        <span class="muted">{{ _("Итоги и расшифровка", "AI Notes and transcript") }}</span>
+      </span>
+    </a>
+
+    {% if quickstart.embedded %}
+    <button class="onboarding-tile" type="button" data-onboarding-start-recording data-onboarding-step="first_meeting">
+      <span class="onboarding-tile__icon" aria-hidden="true">{{ icons.icon("audio") }}</span>
+      <span class="onboarding-tile__copy">
+        <strong>{{ _("Записать встречу", "Record a meeting") }}</strong>
+        <span class="muted">{{ _("Звонок или файл", "Call or file") }}</span>
+      </span>
+    </button>
+    {% else %}
+    <button class="onboarding-tile" type="button" data-manual-upload-open data-onboarding-step="first_meeting">
+      <span class="onboarding-tile__icon" aria-hidden="true">{{ icons.icon("upload") }}</span>
+      <span class="onboarding-tile__copy">
+        <strong>{{ _("Загрузить запись", "Upload recording") }}</strong>
+        <span class="muted">{{ _("Аудио или видео", "Audio or video") }}</span>
+      </span>
+    </button>
+    {% endif %}
+
+    <a class="onboarding-tile{% if quickstart.has_calendar %} is-done{% endif %}" href="{{ quickstart.calendar_url }}" data-onboarding-step="calendar">
+      <span class="onboarding-tile__icon" aria-hidden="true">{{ icons.icon("check" if quickstart.has_calendar else "calendar-days") }}</span>
+      <span class="onboarding-tile__copy">
+        <strong>{{ _('Календарь подключен', 'Calendar connected') if quickstart.has_calendar else _('Подключить календарь', 'Connect calendar') }}</strong>
+        <span class="muted">{{ _("Яндекс или Google", "Yandex or Google") }}</span>
+      </span>
+    </a>
+  </div>
+</section>
+{% endif %}
+{% if quickstart and quickstart.show_demo_row %}
+<div class="onboarding-demo-row" aria-label="{{ _('Пример встречи', 'Sample meeting') }}" data-onboarding-demo-row>
+  <a class="onboarding-demo-row__link" href="{{ quickstart.demo_url }}">
+    <span class="onboarding-demo-row__icon" aria-hidden="true">{{ icons.icon("audio") }}</span>
+    <span class="onboarding-demo-row__body">
+      <span class="onboarding-demo-row__headline">
+        <span class="onboarding-demo-row__title">{{ _("Планерка команды продукта", "Product team sync") }}</span>
+        <span class="onboarding-demo-row__duration">0:36</span>
+      </span>
+      <span class="onboarding-demo-row__meta muted">{{ _("Пример · 3 спикера · готовые итоги", "Sample · 3 speakers · ready AI Notes") }}</span>
+    </span>
+  </a>
+  <div class="onboarding-demo-row__right">
+    <span class="onboarding-demo-row__tag">{{ _("Пример", "Sample") }}</span>
+    <form method="post" action="{{ quickstart.state_action_url }}">
+      {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
+      <input type="hidden" name="action" value="dismiss_demo">
+      <button class="icon-button onboarding-demo-row__delete" type="submit" aria-label="{{ _('Удалить пример встречи', 'Delete sample meeting') }}" title="{{ _('Удалить пример', 'Delete sample') }}">{{ icons.icon("trash") }}</button>
+    </form>
+  </div>
+</div>
+{% endif %}

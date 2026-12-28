@@ -21,6 +21,7 @@ from twobrain_rec_server.cabinet.web_routes.support import (
 )
 from twobrain_rec_server.db.models import Meeting
 from twobrain_rec_server.db.models.notifications import ServerNotification as Notice
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.notifications.inbox import (
     acknowledge_revision,
     authorized_card,
@@ -71,15 +72,15 @@ def _group_label(iso_timestamp: str, now: datetime) -> str:
     try:
         parsed = datetime.fromisoformat(iso_timestamp)
     except ValueError:
-        return 'Ранее'
+        return t('Ранее', 'Earlier')
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     day_diff = (now.astimezone(UTC).date() - parsed.astimezone(UTC).date()).days
     if day_diff <= 0:
-        return 'Сегодня'
+        return t('Сегодня', 'Today')
     if day_diff == 1:
-        return 'Вчера'
-    return 'Ранее'
+        return t('Вчера', 'Yesterday')
+    return t('Ранее', 'Earlier')
 
 
 async def notification_snapshot_db(request: Request, tenant_scope: TenantScope = WebTenantDependency):
@@ -180,7 +181,7 @@ async def notifications_html(request: Request, filter: Filter = 'unread',
     data = await inbox_page(request, db, tenant_scope, principal, filter, cursor, 30)
     embedded = request.url.path.startswith('/desktop/')
     html = _page_shell(
-        'Уведомления',
+        t('Уведомления', 'Notifications'),
         embedded=embedded,
         active_nav='notifications',
         content_template='cabinet/pages/notification_history.html',

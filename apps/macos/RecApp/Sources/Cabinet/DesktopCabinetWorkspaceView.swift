@@ -4,8 +4,8 @@ import TwoBrainRecShared
 
 @MainActor
 public struct DesktopCabinetWorkspaceView: View {
-    public static let workspaceAccessibilityLabel = "Встречи и обзор записей"
-    public static let loadingTitle = "Загружаем встречи…"
+    public static var workspaceAccessibilityLabel: String { GrafL10n.tr("cabinet.workspaceA11y") }
+    public static var loadingTitle: String { GrafL10n.tr("cabinet.loadingTitle") }
     public static let shellEmbeddedSurfaceMinHeight: CGFloat = 520
 
     private let configuration: DesktopCabinetConfiguration?
@@ -30,6 +30,7 @@ public struct DesktopCabinetWorkspaceView: View {
     private let externalCabinetState: Binding<DesktopCabinetState>?
     private let externalNavigationController: EmbeddedCabinetNavigationController?
     @StateObject private var internalNavigationController = EmbeddedCabinetNavigationController()
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     @State private var internalCabinetState: DesktopCabinetState
     @State private var hasFinishedFirstLoad = false
     @Binding private var currentRoute: URL?
@@ -86,6 +87,7 @@ public struct DesktopCabinetWorkspaceView: View {
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         content
             .accessibilitySortPriority(1)
             .accessibilityElement(children: .contain)
@@ -179,7 +181,7 @@ public struct DesktopCabinetWorkspaceView: View {
                     if let homeRecoveryTarget {
                         recoveryButton(
                             target: homeRecoveryTarget,
-                            title: "К списку встреч",
+                            title: GrafL10n.tr("cabinet.action.backToMeetings"),
                             systemImage: "house",
                             prominent: false
                         )
@@ -215,7 +217,7 @@ public struct DesktopCabinetWorkspaceView: View {
                for: activeCabinetState,
                configuration: configuration
            ) {
-            return "Войти в кабинет"
+            return GrafL10n.tr("cabinet.action.signIn")
         }
         guard activeCabinetState == .blockedRoute else {
             return activeCabinetState.recoveryActionTitle
@@ -226,7 +228,7 @@ public struct DesktopCabinetWorkspaceView: View {
         else {
             return activeCabinetState.recoveryActionTitle
         }
-        return "Вернуться"
+        return GrafL10n.tr("common.back")
     }
 
     private var recoveryURL: URL? {

@@ -156,6 +156,16 @@ RLS_BILLING_TABLES = frozenset(
     }
 )
 
+# Per-user agent access (F308): no workspace predicate, the owner sees every workspace.
+RLS_AGENT_ACCESS_TABLES = frozenset(
+    {
+        "agent_oauth_clients",
+        "agent_authorization_requests",
+        "agent_connections",
+        "agent_secrets",
+    }
+)
+
 RLS_COVERED_TABLES = tuple(
     sorted(
         RLS_DIRECT_WORKSPACE_TABLES
@@ -163,6 +173,7 @@ RLS_COVERED_TABLES = tuple(
         | RLS_ORGANIZATION_TABLES
         | RLS_OPERATOR_TABLES
         | RLS_BILLING_TABLES
+        | RLS_AGENT_ACCESS_TABLES
     )
 )
 

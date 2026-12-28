@@ -147,12 +147,14 @@ from twobrain_rec_server.deletion.service import (
     request_meeting_deletion,
     retry_meeting_deletion,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.ingest.manual_media_upload import accept_manual_media_upload
 from twobrain_rec_server.outcomes.service import (
     load_egress_default_outcome,
     load_meeting_default_slot,
     load_pinned_egress_outcome,
 )
+from twobrain_rec_server.storage.file_naming import build_content_disposition
 from twobrain_rec_server.workflows.temporal_client import (
     cancel_invitation_delivery_workflow,
     connect_temporal_client,
@@ -593,6 +595,7 @@ async def create_cabinet_manual_media_upload_route(
         local_recording_id=upload.local_recording_id,
         temporal_client=await get_app_temporal_client(request.app),
         archive_audio=upload.archive_audio,
+        requested_language=upload.language,
     )
     await commit_if_available(db)
     return ManualMediaUploadResponse(
@@ -694,7 +697,7 @@ async def get_shared_meeting_summary_route(
     return PublicShareSummaryResponse.model_validate(
         narrow_summary_projection(
             protocol=outcome_set.protocol_json if outcome_set else None,
-            meeting_label=meeting.title or "Встреча",
+            meeting_label=meeting.title or t("Встреча", "Meeting"),
             occurred_at=meeting.started_at or meeting.created_at,
             duration_seconds=meeting.duration_seconds,
             summary_sections=[
@@ -1131,7 +1134,7 @@ async def rotate_meeting_share_link_route(
     await db.commit()
     _mark_share_secret_response(response)
     return ShareGrantResponse(
-        grant=grant_view(grant, display_name="Ссылка"),
+        grant=grant_view(grant, display_name=t("Ссылка", "Link")),
         share_url=(
             (f"/api/v1/cabinet/public-shares/{raw_token}?workspace_id={db.info.get('share_owner_workspace', tenant_scope.workspace_id)}")
             if grant.audience_type == "link"
@@ -1381,7 +1384,7 @@ async def resolve_login_required_share_link_route(
             ).all()
         projection = narrow_summary_projection(
             protocol=outcome_set.protocol_json if outcome_set else None,
-            meeting_label=meeting.title or "Встреча",
+            meeting_label=meeting.title or t("Встреча", "Meeting"),
             occurred_at=meeting.started_at or meeting.created_at,
             duration_seconds=meeting.duration_seconds,
             summary_sections=[
@@ -1459,7 +1462,7 @@ async def resolve_public_meeting_share_route(
         ).all()
     projection = narrow_summary_projection(
         protocol=outcome_set.protocol_json if outcome_set else None,
-        meeting_label=meeting.title or "Встреча",
+        meeting_label=meeting.title or t("Встреча", "Meeting"),
         occurred_at=meeting.started_at or meeting.created_at,
         duration_seconds=meeting.duration_seconds,
         summary_sections=[{"category": item.category, "text": item.text or ""} for item in items],
@@ -1577,7 +1580,7 @@ async def accept_meeting_share_invitation_route(
             ).all()
         projection = narrow_summary_projection(
             protocol=outcome_set.protocol_json if outcome_set else None,
-            meeting_label=meeting.title or "Встреча",
+            meeting_label=meeting.title or t("Встреча", "Meeting"),
             occurred_at=meeting.started_at or meeting.created_at,
             duration_seconds=meeting.duration_seconds,
             summary_sections=[
@@ -1720,7 +1723,7 @@ async def download_meeting_artifact_route(
     await _commit_or_close_stream(db, download.body)
     headers = {
         "Cache-Control": "private, no-store",
-        "Content-Disposition": f'attachment; filename="{download.filename}"',
+        "Content-Disposition": build_content_disposition("attachment", download.filename),
         "Content-Length": str(download.byte_length),
         "X-Content-Type-Options": "nosniff",
     }
@@ -1835,7 +1838,7 @@ async def download_shared_meeting_artifact_route(
     await _commit_or_close_stream(db, download.body)
     headers = {
         "Cache-Control": "private, no-store",
-        "Content-Disposition": f'attachment; filename="{download.filename}"',
+        "Content-Disposition": build_content_disposition("attachment", download.filename),
         "Content-Length": str(download.byte_length),
         "X-Content-Type-Options": "nosniff",
     }
@@ -1888,13 +1891,14 @@ async def get_shared_meeting_content_export_capabilities_route(
         meeting=meeting,
         viewer_user_id=principal.user_id,
     )
-    await _shared_summary_outcome(db, meeting=meeting, grant=grant)
     return await content_export_capabilities(
         db,
         meeting=meeting,
         access=decision,
         result=result,
-        pinned_summary_revision=_shared_summary_pin(grant),
+        pinned_summary_revision=await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        ),
     )
 
 
@@ -1933,8 +1937,9 @@ async def create_shared_meeting_content_export_route(
     )
     pinned_summary_revision = _shared_summary_pin(grant)
     if payload.content_scope in {"summary", "combined"}:
-        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
-        pinned_summary_revision = _shared_summary_pin(grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
         if pinned_summary_revision is None:
             raise ProblemDetail(
                 status=409,
@@ -1977,10 +1982,7 @@ async def create_shared_meeting_content_export_route(
         content=generated.body,
         media_type=generated.media_type,
         headers={
-            "Content-Disposition": (
-                f'attachment; filename="{generated.filename}"; '
-                f"filename*=UTF-8''{generated.filename}"
-            ),
+            "Content-Disposition": build_content_disposition("attachment", generated.filename),
             "Content-Length": str(generated.byte_length),
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",
@@ -2023,8 +2025,9 @@ async def get_meeting_content_export_capabilities_route(
             meeting=meeting,
             viewer_user_id=principal.user_id,
         )
-        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
-        pinned_summary_revision = _shared_summary_pin(grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
     return await content_export_capabilities(
         db,
         meeting=meeting,
@@ -2088,8 +2091,9 @@ async def create_meeting_content_export_route(
             meeting=meeting,
             viewer_user_id=principal.user_id,
         )
-        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
-        pinned_summary_revision = _shared_summary_pin(grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
         if (
             pinned_summary_revision is not None
             and payload.outcome_set_id != pinned_summary_revision[1]
@@ -2131,9 +2135,7 @@ async def create_meeting_content_export_route(
     await db.commit()
     filename = generated.filename
     headers = {
-        "Content-Disposition": (
-            f"attachment; filename=\"{filename}\"; filename*=UTF-8''{filename}"
-        ),
+        "Content-Disposition": build_content_disposition("attachment", filename),
         "Content-Length": str(generated.byte_length),
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, no-store",
@@ -2222,7 +2224,7 @@ async def download_meeting_export_package_route(
     return Response(
         content=download.body,
         media_type=download.media_type,
-        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
+        headers={"Content-Disposition": build_content_disposition("attachment", download.filename)},
     )
 
 
@@ -2401,7 +2403,7 @@ async def _shared_summary_outcome(
     meeting: Meeting,
     grant: MeetingShareGrant | None = None,
 ) -> MeetingOutcomeSet | None:
-    """Read the grant's immutable summary pin; backfill one old grant once."""
+    """Read the grant's summary pin; a grant without one follows the meeting default."""
 
     if grant is not None and (grant.published_summary_id or getattr(grant, "_shared_publication_override", None)):
         await load_shared_summary_projection(db, workspace_id=meeting.workspace_id, meeting=meeting, grant=grant)
@@ -2429,6 +2431,29 @@ async def _shared_summary_outcome(
     )
     outcome = await load_egress_default_outcome(db, meeting=meeting, slot=slot)
     return outcome
+
+
+async def _shared_summary_export_pin(
+    db: AsyncSession,
+    *,
+    meeting: Meeting,
+    grant: MeetingShareGrant | None,
+    full_view: bool,
+) -> tuple[str, UUID] | None:
+    """Export exactly what this recipient sees, including auto-claimed grants without a pin."""
+    if full_view:
+        # The full page shows the current summary; a pin only limits summary-only access.
+        grant = None
+    elif grant is not None and grant.published_summary_id:
+        # The page shows the frozen publication, which exports cannot render.
+        raise ProblemDetail(
+            status=409, code="summary_default_missing", title="Summary default is unavailable"
+        )
+    outcome = await _shared_summary_outcome(db, meeting=meeting, grant=grant)
+    pin = _shared_summary_pin(grant)
+    if pin is not None or (grant is None and not full_view):
+        return pin
+    return (outcome.template_key, outcome.id) if outcome is not None else None
 
 
 def _shared_summary_pin(grant: MeetingShareGrant | None) -> tuple[str, UUID] | None:
@@ -2610,7 +2635,11 @@ async def continue_public_meeting(request: Request, share_token: str,
     from twobrain_rec_server.cabinet.summary_sharing import encryption_key, seal
     await resolve_public_share(db, settings=request.app.state.settings, workspace_id=workspace_id, token=share_token)
     if position_ms is not None and tab != "recording":
-        raise ProblemDetail(status=422, code="invalid_share_position", title="Некорректная позиция записи")
+        raise ProblemDetail(
+            status=422,
+            code="invalid_share_position",
+            title=t("Некорректная позиция записи", "Invalid playback position"),
+        )
     query = {"workspace_id":str(workspace_id)}
     if media_version:
         query["media_version"] = media_version

@@ -1011,7 +1011,7 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
     public let sessionDurationSeconds: Int
     public let status: String
     public let progressPercent: Int?
-    public let canOpen: Bool
+    public let canSave: Bool
     public let showsPartialDuration: Bool
     public let canSend: Bool
     public let canDelete: Bool
@@ -1042,35 +1042,35 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
             let localCaptureFailure = item.captureFailureCode?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 && !item.artifactProfile.isUploadable
                 && [.degraded, .blocked, .failed].contains(item.state)
-            let canOpen = DesktopUploadQueueService.canProjectLocalPlayback(
+            let canSave = DesktopUploadQueueService.canProjectLocalAudioSave(
                 item: item,
                 recordingsRootURL: recordingsRootURL
             )
             let showsPartialDuration = localCaptureFailure
-                && canOpen
+                && canSave
                 && item.artifactProfile.durationSeconds < sessionDurationSeconds
             let status: String = if item.deletionOperation?.blocksContent == true {
-                "Удаление ожидает подтверждения"
+                GrafL10n.tr("webview.row.deletionPending")
             } else if !item.lifecycleAccessAvailable {
-                "Не удалось подтвердить доступ к записи"
+                GrafL10n.tr("webview.row.accessUnconfirmed")
             } else if damaged {
-                "Запись повреждена"
+                GrafL10n.tr("webview.row.damaged")
             } else if item.hasUnsupportedRecordingSource && !item.state.isTerminal {
-                "Старый формат · отправка недоступна"
-            } else if localCaptureFailure && canOpen {
-                "Сохранена часть записи"
+                GrafL10n.tr("webview.row.legacyFormat")
+            } else if localCaptureFailure && canSave {
+                GrafL10n.tr("webview.row.partialSaved")
             } else if item.state == .uploading,
                       let percent = DesktopMeetingShellLocalQueuePolicy.progressPercent(for: item) {
-                "Отправляется · \(percent)%"
+                GrafL10n.format("webview.row.uploadingPercent", ["percent": "\(percent)"])
             } else {
                 switch item.state {
-                case .saving: "Сохраняется"
-                case .queued: "Ожидает отправки"
-                case .uploading: "Отправляется"
-                case .retrying: "Ожидает повторной отправки"
-                case .uploaded: "Отправлено"
-                case .degraded, .blocked, .failed: "Не удалось отправить"
-                case .terminalDeleted: "Удалено"
+                case .saving: GrafL10n.tr("upload.state.saving")
+                case .queued: GrafL10n.tr("upload.state.queued")
+                case .uploading: GrafL10n.tr("upload.state.uploading")
+                case .retrying: GrafL10n.tr("webview.row.retrying")
+                case .uploaded: GrafL10n.tr("upload.state.uploaded")
+                case .degraded, .blocked, .failed: GrafL10n.tr("webview.row.uploadFailed")
+                case .terminalDeleted: GrafL10n.tr("upload.state.terminalDeleted")
                 }
             }
             let spaceToFreeBytes = LocalCacheCleanupCandidatePolicy.cleanupBytes(for: item)
@@ -1078,14 +1078,14 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
             return Self(
                 id: item.id,
                 meetingId: item.meetingId ?? item.serverTruth.meetingId,
-                title: item.recordingMetadata?.displayTitle(timeZone: timeZone) ?? "Запись",
+                title: item.recordingMetadata?.displayTitle(timeZone: timeZone) ?? GrafL10n.tr("common.recording"),
                 generatedTitlePrefix: item.recordingMetadata?.generatedDisplayTitlePrefix,
                 startedAt: startedAt,
                 durationSeconds: max(0, item.artifactProfile.durationSeconds),
                 sessionDurationSeconds: sessionDurationSeconds,
                 status: status,
                 progressPercent: DesktopMeetingShellLocalQueuePolicy.progressPercent(for: item),
-                canOpen: canOpen,
+                canSave: canSave,
                 showsPartialDuration: showsPartialDuration,
                 canSend: !damaged && !item.lifecycleBlocksContent
                     && item.isUploadEligible
@@ -1153,29 +1153,49 @@ public struct EmbeddedCabinetDeletionSelection: Sendable {
 
 public enum EmbeddedCabinetLocalRecordingBridge {
     public static let messageHandlerName = "grafLocalRecording"
-    public static let openAction = "open"
+    public static let saveAction = "save"
     public static let sendAction = "send"
     public static let deleteAction = "delete"
     public static let freeSpaceAction = "freeSpace"
 
-    public static let documentScript = """
-    (() => {
-      if (window.__grafLocalRecordingBridgeBound) return;
-      window.__grafLocalRecordingBridgeBound = true;
-      window.GRAFRecordingDeletionBridgeVersion = 2;
-      document.addEventListener('click', (event) => {
-        const button = event.target instanceof Element
-          ? event.target.closest('[data-graf-local-recording-action]')
-          : null;
-        if (!button) return;
-        const action = button.dataset.grafLocalRecordingAction;
-        const id = button.dataset.grafLocalRecordingId;
-        if (!action || !id) return;
-        if (action === 'delete' && !window.confirm('Удалить локальную запись с этого Mac?')) return;
-        window.webkit.messageHandlers.grafLocalRecording.postMessage({action, id});
-      });
-    })();
-    """
+    public static var documentScript: String {
+        let confirmPayload: [String: String] = [
+            "ru": GrafL10n.tr("webview.localRecording.deleteConfirm", locale: .ru),
+            "en": GrafL10n.tr("webview.localRecording.deleteConfirm", locale: .en),
+        ]
+        let confirmJSON = (try? JSONSerialization.data(withJSONObject: confirmPayload, options: [.sortedKeys]))
+            .flatMap { String(data: $0, encoding: .utf8) }?
+            .replacingOccurrences(of: "</", with: "<\\/")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029") ?? "{}"
+        let fallbackLang = GrafL10n.currentLocale.languageCode
+        return """
+        (() => {
+          if (window.__grafLocalRecordingBridgeBound) return;
+          window.__grafLocalRecordingBridgeBound = true;
+          window.GRAFRecordingDeletionBridgeVersion = 2;
+          const deleteConfirmByLang = \(confirmJSON);
+          const resolveLang = () => {
+            const raw = (document.querySelector('meta[name="graf-locale"]')?.content
+              || document.documentElement?.getAttribute('data-locale')
+              || document.documentElement?.getAttribute('lang')
+              || '\(fallbackLang)').toLowerCase();
+            return raw.startsWith('en') ? 'en' : 'ru';
+          };
+          document.addEventListener('click', (event) => {
+            const button = event.target instanceof Element
+              ? event.target.closest('[data-graf-local-recording-action]')
+              : null;
+            if (!button) return;
+            const action = button.dataset.grafLocalRecordingAction;
+            const id = button.dataset.grafLocalRecordingId;
+            if (!action || !id) return;
+            if (action === 'delete' && !window.confirm(deleteConfirmByLang[resolveLang()] || deleteConfirmByLang.ru)) return;
+            window.webkit.messageHandlers.grafLocalRecording.postMessage({action, id});
+          });
+        })();
+        """
+    }
 
     public static func rowsScript(_ rows: [EmbeddedCabinetLocalRecordingRow], operations: [RecordingDeletionOperation] = [], recoveryRequired: Bool = false) -> String {
         let encoder = JSONEncoder()
@@ -1198,10 +1218,10 @@ public enum EmbeddedCabinetLocalRecordingBridge {
         guard let object = body as? [String: Any],
               let action = object["action"] as? String,
               let id = object["id"] as? String,
-              [openAction, sendAction, deleteAction, freeSpaceAction].contains(action),
+              [saveAction, sendAction, deleteAction, freeSpaceAction].contains(action),
               let row = rows.first(where: { $0.id == id }),
-              action == openAction
-                ? row.canOpen
+              action == saveAction
+                ? row.canSave
                 : (action == sendAction
                     ? row.canSend
                     : (action == freeSpaceAction ? row.canFreeSpace == true : row.canDelete))
@@ -1211,11 +1231,6 @@ public enum EmbeddedCabinetLocalRecordingBridge {
         if let route {
             switch route.kind {
             case .meetingList: break
-            case .meetingDetail:
-                guard action == openAction,
-                      let meetingID = row.meetingId.flatMap(UUID.init(uuidString:)),
-                      let routeID = route.meetingId.flatMap(UUID.init(uuidString:)),
-                      meetingID == routeID else { return nil }
             default: return nil
             }
         }
@@ -1562,12 +1577,30 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             name: EmbeddedCabinetRecordingSettingsBridge.handlerName
         )
         configuration.userContentController.addScriptMessageHandler(
+            context.coordinator.hotkeySettingsBridge,
+            contentWorld: .page,
+            name: EmbeddedCabinetHotkeySettingsBridge.handlerName
+        )
+        configuration.userContentController.addScriptMessageHandler(
+            context.coordinator.agentConnectorsBridge,
+            contentWorld: .page,
+            name: EmbeddedCabinetAgentConnectorsBridge.handlerName
+        )
+        configuration.userContentController.addScriptMessageHandler(
             context.coordinator.notificationSettingsBridge, contentWorld: .page,
             name: EmbeddedCabinetNotificationSettingsBridge.handlerName
         )
         configuration.userContentController.addScriptMessageHandler(
             context.coordinator.resultVisibilityBridge, contentWorld: .page,
             name: EmbeddedCabinetResultVisibilityBridge.handlerName
+        )
+        configuration.userContentController.add(
+            context.coordinator.onboardingBridge,
+            name: EmbeddedCabinetOnboardingBridge.onboardingHandlerName
+        )
+        configuration.userContentController.add(
+            context.coordinator.onboardingBridge,
+            name: EmbeddedCabinetOnboardingBridge.desktopAuthHandlerName
         )
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.wantsLayer = true
@@ -1694,6 +1727,12 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             forName: EmbeddedCabinetRecordingSettingsBridge.handlerName, contentWorld: .page
         )
         container.webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: EmbeddedCabinetHotkeySettingsBridge.handlerName, contentWorld: .page
+        )
+        container.webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: EmbeddedCabinetAgentConnectorsBridge.handlerName, contentWorld: .page
+        )
+        container.webView.configuration.userContentController.removeScriptMessageHandler(
             forName: EmbeddedCabinetNotificationSettingsBridge.handlerName, contentWorld: .page
         )
         container.webView.configuration.userContentController.removeScriptMessageHandler(
@@ -1708,6 +1747,12 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         container.webView.configuration.userContentController.removeScriptMessageHandler(
             forName: EmbeddedCabinetLocalRecordingBridge.messageHandlerName
         )
+        container.webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: EmbeddedCabinetOnboardingBridge.onboardingHandlerName
+        )
+        container.webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: EmbeddedCabinetOnboardingBridge.desktopAuthHandlerName
+        )
     }
 
     // macOS 14 imports these Objective-C delegate requirements as
@@ -1718,8 +1763,11 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
     public final class Coordinator: NSObject, @preconcurrency WKNavigationDelegate, @preconcurrency WKUIDelegate, @preconcurrency WKScriptMessageHandler, @preconcurrency WKDownloadDelegate, @preconcurrency WKHTTPCookieStoreObserver {
         let calendarJoinBridge = EmbeddedCabinetCalendarJoinBridge()
         let recordingSettingsBridge: EmbeddedCabinetRecordingSettingsBridge
+        let hotkeySettingsBridge: EmbeddedCabinetHotkeySettingsBridge
+        let agentConnectorsBridge: EmbeddedCabinetAgentConnectorsBridge
         let notificationSettingsBridge: EmbeddedCabinetNotificationSettingsBridge
         let resultVisibilityBridge: EmbeddedCabinetResultVisibilityBridge
+        let onboardingBridge: EmbeddedCabinetOnboardingBridge
         private let routePolicy: DesktopCabinetRoutePolicy
         private let desktopHeaders: [String: String]
         private let navigationRequestPolicy: DesktopCabinetNavigationRequestPolicy
@@ -1770,9 +1818,12 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         ) {
             self.routePolicy = routePolicy
             recordingSettingsBridge = EmbeddedCabinetRecordingSettingsBridge(routePolicy: routePolicy)
+            hotkeySettingsBridge = EmbeddedCabinetHotkeySettingsBridge(routePolicy: routePolicy)
+            agentConnectorsBridge = EmbeddedCabinetAgentConnectorsBridge(routePolicy: routePolicy)
             self.notificationPresenter = notificationPresenter
             notificationSettingsBridge = EmbeddedCabinetNotificationSettingsBridge(routePolicy: routePolicy, presenter: notificationPresenter)
             resultVisibilityBridge = EmbeddedCabinetResultVisibilityBridge(routePolicy: routePolicy)
+            onboardingBridge = EmbeddedCabinetOnboardingBridge(routePolicy: routePolicy)
             self.desktopHeaders = desktopHeaders
             navigationRequestPolicy = DesktopCabinetNavigationRequestPolicy(
                 routePolicy: routePolicy,
@@ -1987,8 +2038,11 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             cancelJavaScriptConfirmation()
             calendarJoinBridge.invalidate()
             recordingSettingsBridge.invalidate()
+            hotkeySettingsBridge.invalidate()
+            agentConnectorsBridge.invalidate()
             notificationSettingsBridge.invalidate()
             resultVisibilityBridge.invalidate()
+            onboardingBridge.invalidate()
             navigationController.detach(webView: webView)
             return cleanup
         }
@@ -2027,12 +2081,12 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
                 return
             }
             let alert = NSAlert()
-            alert.messageText = "Подтвердите действие"
+            alert.messageText = GrafL10n.tr("webview.jsConfirm.title")
             alert.informativeText = message
             alert.alertStyle = .warning
-            let cancel = alert.addButton(withTitle: "Отмена")
+            let cancel = alert.addButton(withTitle: GrafL10n.tr("common.cancel"))
             cancel.keyEquivalent = "\r"
-            alert.addButton(withTitle: "Продолжить").keyEquivalent = ""
+            alert.addButton(withTitle: GrafL10n.tr("common.continue")).keyEquivalent = ""
             alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
             let id = UUID()
             pendingConfirmation = (id, alert, completionHandler)
@@ -2349,7 +2403,30 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
                         )
                     }
                     authContinuation = nextAuthContinuation
-                    switch navigationRequestPolicy.decision(
+                    let effectiveNavigationRequestPolicy: DesktopCabinetNavigationRequestPolicy = {
+                        guard !desktopHeaders.isEmpty else { return navigationRequestPolicy }
+                        let hasLocaleHeader = desktopHeaders.keys.contains {
+                            $0.caseInsensitiveCompare("X-GRAF-Locale") == .orderedSame ||
+                                $0.caseInsensitiveCompare("X-GRAF-Client") == .orderedSame
+                        }
+                        var updatedHeaders = desktopHeaders
+                        if hasLocaleHeader {
+                            // Deduplicate case-insensitively to prevent reload loops and advertise the
+                            // real macOS system locale so switching back to Auto never sends stale manual state.
+                            updatedHeaders = updatedHeaders.filter {
+                                $0.key.caseInsensitiveCompare("X-GRAF-Locale") != .orderedSame &&
+                                    $0.key.caseInsensitiveCompare("Accept-Language") != .orderedSame
+                            }
+                            let systemLocaleTag = GrafLocale.resolveFromPreferredLanguages(Locale.preferredLanguages).bcp47
+                            updatedHeaders["X-GRAF-Locale"] = systemLocaleTag
+                            updatedHeaders["Accept-Language"] = systemLocaleTag
+                        }
+                        return DesktopCabinetNavigationRequestPolicy(
+                            routePolicy: routePolicy,
+                            desktopHeaders: updatedHeaders
+                        )
+                    }()
+                    switch effectiveNavigationRequestPolicy.decision(
                         forNavigationRequest: navigationAction.request,
                         isForMainFrame: navigationAction.targetFrame?.isMainFrame != false
                     ) {
@@ -2463,9 +2540,9 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             )
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
-            panel.title = "Сохранить файл"
-            panel.message = "Выберите папку и имя файла."
-            panel.prompt = "Сохранить"
+            panel.title = GrafL10n.tr("webview.savePanel.title")
+            panel.message = GrafL10n.tr("webview.savePanel.message")
+            panel.prompt = GrafL10n.tr("webview.savePanel.prompt")
             let hostWebView = downloadWebView
             let hostWindow = hostWebView?.window
             downloadWebView = nil
@@ -2549,9 +2626,9 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             panel.allowsMultipleSelection = false
             panel.canCreateDirectories = false
             panel.resolvesAliases = true
-            panel.title = "Выберите аудиофайл"
-            panel.message = "Выберите один файл записи для загрузки в GRAF."
-            panel.prompt = "Выбрать"
+            panel.title = GrafL10n.tr("webview.openPanel.title")
+            panel.message = GrafL10n.tr("webview.openPanel.message")
+            panel.prompt = GrafL10n.tr("webview.openPanel.prompt")
 
             let complete: (NSApplication.ModalResponse) -> Void = { [weak self] response in
                 guard let self, self.isActive else {
@@ -2646,6 +2723,8 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             applyUpdateVisibility(to: webView)
             applyLocalRecordingRows(to: webView)
             recordingSettingsBridge.activate(webView)
+            hotkeySettingsBridge.activate(webView)
+            agentConnectorsBridge.activate(webView)
             logNavigationEvent(
                 "cabinet_navigation_finished",
                 detail: "state=\(finishedState.rawValue) \(urlLogDetail(url))"
@@ -2661,6 +2740,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             }
             let synchronize: @MainActor () -> Void = { [weak self, weak webView] in
                 guard let self, let webView, isCurrentDocument() else { return }
+                self.onboardingBridge.activate(webView)
                 self.resultVisibilityBridge.activate(webView, isCurrentDocument: { [weak self, weak webView] in
                     guard let self, let webView else { return false }
                     return self.isActive && !self.webContentProcessTerminated
@@ -2675,6 +2755,14 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
                         await self.notificationSettingsBridge.activateAfterRefreshingContext(
                             webView, expectedAuthEpoch: authEpoch, isCurrentDocument: isCurrentDocument
                         )
+                    }
+                }
+                if DesktopLocaleContext.canRead(from: url, routePolicy: self.routePolicy) {
+                    webView.evaluateJavaScript(DesktopLocaleContext.documentScript) { body, error in
+                        guard isCurrentDocument(), error == nil,
+                              let fields = body as? [String: String],
+                              fields["documentURL"].flatMap(URL.init(string:)) == url else { return }
+                        DesktopLocaleContext.shared.update(from: fields, origin: url, routePolicy: self.routePolicy)
                     }
                 }
                 guard DesktopUserTimeContext.canRead(from: url, routePolicy: self.routePolicy) else {
@@ -2804,6 +2892,8 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             onVisibleRecordings([])
             calendarJoinBridge.invalidate()
             recordingSettingsBridge.invalidate()
+            hotkeySettingsBridge.invalidate()
+            agentConnectorsBridge.invalidate()
             notificationSettingsBridge.invalidate()
             resultVisibilityBridge.invalidate()
             userTimeDocumentRevision &+= 1
@@ -2822,6 +2912,8 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             authContinuation = .none
             calendarJoinBridge.invalidate()
             recordingSettingsBridge.invalidate()
+            hotkeySettingsBridge.invalidate()
+            agentConnectorsBridge.invalidate()
             notificationSettingsBridge.invalidate()
             resultVisibilityBridge.invalidate()
             paymentNavigation = paymentNavigation.stopped()
@@ -2851,6 +2943,8 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             cabinetState = nextState
             if restoresFinishedDocument, let url = webView.url {
                 recordingSettingsBridge.activate(webView)
+                hotkeySettingsBridge.activate(webView)
+                agentConnectorsBridge.activate(webView)
                 synchronizeUserTime(from: webView, url: url, after: authNavigation)
             }
             if nextState == .expiredSession || nextState == .workspaceReselectionRequired {

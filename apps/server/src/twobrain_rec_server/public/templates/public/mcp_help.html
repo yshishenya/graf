@@ -1,0 +1,301 @@
+<!doctype html>
+{% set show_windows = windows_available if windows_available is defined else true %}
+<html lang="ru" class="article-document">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page_title }}</title>
+  {% include "public/_meta.html" %}
+  <meta name="description" content="{{ social_description }}">
+  <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}" sizes="any">
+  <link rel="icon" href="{{ cabinet_static_asset_url('favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ public_static_asset_url('landing.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('content.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('article.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('content-header.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('mcp-help.css') }}">
+  <script defer src="{{ public_static_asset_url('mcp-help.js') }}"></script>
+</head>
+<body class="guides-page quality-page article-page mcp-help-page">
+  <a class="skip-link" href="#main">К содержанию</a>
+  {% include "public/_content_header.html" %}
+  <main id="main">
+    <section class="guides-intro section-dark"><div class="quality-width">
+      <div class="mcp-help-hero-meta">
+        <p class="eyebrow">Помощь · GRAF MCP</p>
+        <a class="mcp-lang-switch" href="#en">English quick start ↓</a>
+      </div>
+      <h1>Подключение ИИ-агентов к встречам GRAF</h1>
+      <p class="guides-lead">Читайте итоги, ищите договоренности и цитаты с таймкодами прямо из Claude, ChatGPT, Codex, Cursor, VS Code, Gemini CLI, Antigravity, Raycast и Windsurf.</p>
+    </div></section>
+
+    <section class="quality-body section-light" aria-label="Справка по подключению MCP"><div class="quality-width">
+      <div class="mcp-endpoint-card" id="quick-start-ru">
+        <p class="mcp-endpoint-card__label">Адрес удаленного MCP-сервера</p>
+        <div class="mcp-code-bar">
+          <code class="mcp-code-bar__code">{{ server_url }}</code>
+          <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="{{ server_url }}" data-mcp-copy-done="Скопировано">Скопировать</button>
+        </div>
+        <dl class="mcp-facts-strip">
+          <div>
+            <dt>Транспорт</dt>
+            <dd>Streamable HTTP</dd>
+          </div>
+          <div>
+            <dt>Авторизация</dt>
+            <dd>OAuth 2.1 с PKCE — без паролей и ключей API</dd>
+          </div>
+          <div>
+            <dt>Уровень доступа</dt>
+            <dd>Только чтение текстов, аудиофайлы не передаются</dd>
+          </div>
+        </dl>
+      </div>
+
+      <h2>Как подключить за пару кликов</h2>
+      <p class="mcp-section-lead">Управлять подключениями и копировать готовые конфиги удобно в кабинете GRAF: <a href="/settings/agents">Настройки → ИИ-агенты</a>. Или выберите свою программу ниже:</p>
+
+      <ul class="mcp-client-grid" aria-label="Инструкции по подключению клиентов">
+        <li class="mcp-client-card">
+          <div class="mcp-client-card__head">
+            <span class="mcp-client-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>
+            </span>
+            <div class="mcp-client-card__titles">
+              <h3>Claude</h3>
+              <span class="mcp-client-card__sub">Сайт, приложение и мобильный Claude</span>
+            </div>
+          </div>
+          <p>Откройте карточку GRAF в официальном каталоге коннекторов Claude и нажмите <strong>Connect</strong>.</p>
+          <div class="mcp-client-card__footer">
+            <a class="mcp-btn-primary" href="{{ claude_directory_url }}" target="_blank" rel="noopener noreferrer">Открыть в Claude</a>
+          </div>
+        </li>
+
+        <li class="mcp-client-card">
+          <div class="mcp-client-card__head">
+            <span class="mcp-client-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 19 10.6l-6.2 2.2-2.2 6.2z"/></svg>
+            </span>
+            <div class="mcp-client-card__titles">
+              <h3>Cursor</h3>
+              <span class="mcp-client-card__sub">Редактор кода с поддержкой MCP</span>
+            </div>
+          </div>
+          <p>Установка в один клик добавит сервер GRAF в настройки Cursor и откроет вход через браузер.</p>
+          <div class="mcp-client-card__footer">
+            <a class="mcp-btn-primary" href="{{ cursor_deeplink }}">Установить в Cursor</a>
+          </div>
+        </li>
+
+        <li class="mcp-client-card">
+          <div class="mcp-client-card__head">
+            <span class="mcp-client-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16.5 4 4 2v12l-4 2-12-9.5 12-6.5z"/><path d="M16.5 4v16"/></svg>
+            </span>
+            <div class="mcp-client-card__titles">
+              <h3>VS Code</h3>
+              <span class="mcp-client-card__sub">GitHub Copilot и встроенный MCP</span>
+            </div>
+          </div>
+          <p>Добавьте сервер GRAF напрямую в VS Code одной кнопкой — без ручного редактирования JSON.</p>
+          <div class="mcp-client-card__footer">
+            <a class="mcp-btn-primary" href="{{ vscode_deeplink }}">Установить в VS Code</a>
+          </div>
+        </li>
+
+        <li class="mcp-client-card">
+          <div class="mcp-client-card__head">
+            <span class="mcp-client-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8 9.5 3 2.5-3 2.5M13 14.5h3"/></svg>
+            </span>
+            <div class="mcp-client-card__titles">
+              <h3>Claude Code</h3>
+              <span class="mcp-client-card__sub">Терминальный агент Anthropic</span>
+            </div>
+          </div>
+          <p>Выполните команду ниже или установите официальный плагин <a href="{{ plugin_repo_url }}" target="_blank" rel="noopener noreferrer">yshishenya/graf-mcp-plugin</a>.</p>
+          <div class="mcp-code-bar">
+            <code class="mcp-code-bar__code">claude mcp add --transport http --scope user graf {{ server_url }}</code>
+            <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="claude mcp add --transport http --scope user graf {{ server_url }}" data-mcp-copy-done="Скопировано">Скопировать</button>
+          </div>
+        </li>
+
+        <li class="mcp-client-card">
+          <div class="mcp-client-card__head">
+            <span class="mcp-client-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"/></svg>
+            </span>
+            <div class="mcp-client-card__titles">
+              <h3>ChatGPT и Codex</h3>
+              <span class="mcp-client-card__sub">Агент OpenAI и каталог плагинов</span>
+            </div>
+          </div>
+          <p>Для Codex CLI выполните команду ниже. Плагин для каталога ChatGPT проходит проверку OpenAI — пока можно добавить адрес сервера вручную.</p>
+          <div class="mcp-code-bar">
+            <code class="mcp-code-bar__code">codex mcp add graf --url {{ server_url }} &amp;&amp; codex mcp login graf</code>
+            <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="codex mcp add graf --url {{ server_url }} && codex mcp login graf" data-mcp-copy-done="Скопировано">Скопировать</button>
+          </div>
+        </li>
+
+        <li class="mcp-client-card">
+          <div class="mcp-client-card__head">
+            <span class="mcp-client-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c1.2 4.8 4.2 7.8 9 9-4.8 1.2-7.8 4.2-9 9-1.2-4.8-4.2-7.8-9-9 4.8-1.2 7.8-4.2 9-9z"/></svg>
+            </span>
+            <div class="mcp-client-card__titles">
+              <h3>Gemini CLI, Antigravity, Raycast и Windsurf</h3>
+              <span class="mcp-client-card__sub">Готовые команды и JSON-конфиги</span>
+            </div>
+          </div>
+          <p>Откройте раздел <a href="/settings/agents">Настройки → ИИ-агенты</a> — там собраны готовые команды, расширение Gemini CLI и JSON-фрагменты для вашего аккаунта.</p>
+          <div class="mcp-client-card__footer">
+            <a class="mcp-btn-secondary" href="/settings/agents">Открыть настройки агентов</a>
+          </div>
+        </li>
+      </ul>
+
+      <h2>Какие инструменты доступны агенту</h2>
+      <p class="mcp-section-lead">Доступ работает <strong>только на чтение</strong>. Агент не получает аудиофайлы, не может управлять записью, запускать обработку или удалять встречи.</p>
+      <ul class="mcp-tools-grid" aria-label="Список MCP-инструментов GRAF">
+        <li>
+          <code>graf_status</code>
+          <p>Проверка подключения и выбранного рабочего пространства.</p>
+        </li>
+        <li>
+          <code>graf_list_meetings</code>
+          <p>Список встреч с фильтрацией по названию и датам.</p>
+        </li>
+        <li>
+          <code>graf_get_meeting</code>
+          <p>Карточка встречи, список говорящих и статус готовых материалов.</p>
+        </li>
+        <li>
+          <code>graf_get_summary</code>
+          <p>Опубликованные итоги встречи, решения и следующие шаги.</p>
+        </li>
+        <li>
+          <code>graf_get_transcript</code>
+          <p>Расшифровка по частям с говорящими и отметками времени.</p>
+        </li>
+        <li>
+          <code>graf_search</code>
+          <p>Полнотекстовый поиск по расшифровкам и итогам с учетом русской морфологии.</p>
+        </li>
+      </ul>
+
+      <h2>Приватность и отзыв доступа</h2>
+      <div class="mcp-privacy-card">
+        <p>Подключение создается только после явного подтверждения на экране согласия GRAF. Агент видит ровно те встречи, которые видите вы в выбранном пространстве, а также встречи, которыми с вами поделились лично.</p>
+        <p>Прочитанные тексты передаются в выбранный вами внешний ИИ-сервис; GRAF не контролирует регион и срок их хранения на стороне этого сервиса. Подробнее — в <a href="/privacy#privacy-ai-agents">Политике обработки персональных данных</a>.</p>
+        <p>Отключить любую программу можно мгновенно в разделе <a href="/settings/agents">Настройки → ИИ-агенты</a>. Доступ также автоматически отзывается при завершении других входов, закрытии учетной записи или потере доступа к пространству.</p>
+      </div>
+
+      <div class="mcp-offer-card">
+        <h2>Нет аккаунта GRAF?</h2>
+        <p>GRAF записывает звонки в Zoom, Google Meet, Microsoft Teams, Telegram и Яндекс Телемосте без ботов в списке участников {% if show_windows %}на macOS и Windows{% else %}на macOS{% endif %}, а готовое аудио или видео можно загрузить прямо в браузере. Пробный период — 7 дней бесплатно, без карты.</p>
+        <div class="mcp-offer-actions">
+          <a class="mcp-btn-primary" href="/download">Скачать GRAF — 7 дней бесплатно</a>
+          <a class="mcp-btn-secondary" href="/login?next=/meetings">Загрузить запись в браузере</a>
+        </div>
+      </div>
+
+      <section id="en" lang="en" class="mcp-en-section" aria-labelledby="en-heading">
+        <p class="eyebrow eyebrow-dark">English · Quick Start</p>
+        <h2 id="en-heading">GRAF MCP Server — Connect Your Meetings to AI</h2>
+        <p class="mcp-section-lead"><strong>GRAF</strong> is a bot-free meeting recorder and transcription workspace for {% if show_windows %}macOS and Windows{% else %}macOS{% endif %} (plus browser audio/video uploads). Record calls in Zoom, Google Meet, Microsoft Teams, Telegram, or any desktop app without bots joining your call, then search transcripts and summaries directly from your AI assistant.</p>
+        <div class="mcp-offer-actions">
+          <a class="mcp-btn-primary" href="/download">Download GRAF (7-Day Free Trial)</a>
+          <a class="mcp-btn-secondary" href="/settings/agents">Open GRAF AI Agents Settings</a>
+        </div>
+
+        <h3>Remote MCP Endpoint</h3>
+        <div class="mcp-endpoint-card">
+          <div class="mcp-code-bar">
+            <code class="mcp-code-bar__code">{{ server_url }}</code>
+            <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="{{ server_url }}" data-mcp-copy-done="Copied">Copy URL</button>
+          </div>
+          <dl class="mcp-facts-strip">
+            <div>
+              <dt>Transport</dt>
+              <dd>Streamable HTTP</dd>
+            </div>
+            <div>
+              <dt>Authentication</dt>
+              <dd>OAuth 2.1 with PKCE (DCR &amp; CIMD supported; no API keys)</dd>
+            </div>
+            <div>
+              <dt>Access Level</dt>
+              <dd>Strictly read-only — summaries, transcripts &amp; search, no audio</dd>
+            </div>
+          </dl>
+        </div>
+
+        <h3>1-Click Setup</h3>
+        <ul class="mcp-client-grid" aria-label="English MCP client setup">
+          <li class="mcp-client-card">
+            <div class="mcp-client-card__titles">
+              <h3>Claude</h3>
+              <span class="mcp-client-card__sub">Web, Desktop &amp; Mobile</span>
+            </div>
+            <p>Connect directly from the official Claude Connector Directory.</p>
+            <div class="mcp-client-card__footer">
+              <a class="mcp-btn-primary" href="{{ claude_directory_url }}" target="_blank" rel="noopener noreferrer">Connect in Claude</a>
+            </div>
+          </li>
+
+          <li class="mcp-client-card">
+            <div class="mcp-client-card__titles">
+              <h3>Cursor &amp; VS Code</h3>
+              <span class="mcp-client-card__sub">1-Click IDE Deep Links</span>
+            </div>
+            <p>Install GRAF directly into your editor and complete sign-in via OAuth.</p>
+            <div class="mcp-client-card__footer">
+              <a class="mcp-btn-primary" href="{{ cursor_deeplink }}">Install in Cursor</a>
+              <a class="mcp-btn-secondary" href="{{ vscode_deeplink }}">Install in VS Code</a>
+            </div>
+          </li>
+
+          <li class="mcp-client-card">
+            <div class="mcp-client-card__titles">
+              <h3>Claude Code</h3>
+              <span class="mcp-client-card__sub">CLI or <a href="{{ plugin_repo_url }}" target="_blank" rel="noopener noreferrer">official GRAF plugin</a></span>
+            </div>
+            <div class="mcp-code-bar">
+              <code class="mcp-code-bar__code">claude mcp add --transport http --scope user graf {{ server_url }}</code>
+              <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="claude mcp add --transport http --scope user graf {{ server_url }}" data-mcp-copy-done="Copied">Copy</button>
+            </div>
+          </li>
+
+          <li class="mcp-client-card">
+            <div class="mcp-client-card__titles">
+              <h3>Codex CLI</h3>
+              <span class="mcp-client-card__sub">OpenAI Terminal Agent</span>
+            </div>
+            <div class="mcp-code-bar">
+              <code class="mcp-code-bar__code">codex mcp add graf --url {{ server_url }} &amp;&amp; codex mcp login graf</code>
+              <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="codex mcp add graf --url {{ server_url }} && codex mcp login graf" data-mcp-copy-done="Copied">Copy</button>
+            </div>
+          </li>
+        </ul>
+
+        <h3>Participant Notice &amp; Privacy</h3>
+        <p>GRAF records only when explicitly started by the user with a persistent visible indicator. Under GRAF Terms of Service (Section 5), users must inform all meeting participants before recording begins. Revoke any AI agent immediately at <a href="/settings/agents">Settings → AI Agents</a>. See our <a href="/privacy#privacy-ai-agents">Privacy Policy</a> and <a href="/terms">Terms of Service</a>.</p>
+
+        <h3>Official Directories &amp; Registries</h3>
+        <ul class="mcp-directories-grid">
+          <li><strong>Official MCP Registry</strong><code>pro.2brain.rec/graf</code> (<a href="https://registry.modelcontextprotocol.io/v0/servers?search=pro.2brain.rec/graf" target="_blank" rel="noopener noreferrer">registry entry</a>)</li>
+          <li><strong>Glama Connector</strong><a href="https://glama.ai/mcp/connectors/pro.2brain.rec/graf" target="_blank" rel="noopener noreferrer">glama.ai/mcp/connectors/pro.2brain.rec/graf</a></li>
+          <li><strong>Claude Directory</strong><a href="{{ claude_directory_url }}" target="_blank" rel="noopener noreferrer">claude.ai/directory/graf</a></li>
+          <li><strong>LobeHub MCP Marketplace</strong><a href="https://lobehub.com/mcp/yshishenya-graf-mcp" target="_blank" rel="noopener noreferrer">lobehub.com/mcp/yshishenya-graf-mcp</a></li>
+          <li><strong>Grok Build / Cursor Directory</strong><a href="https://grok-build.directory/plugins/graf" target="_blank" rel="noopener noreferrer">grok-build.directory/plugins/graf</a></li>
+          <li><strong>Gemini CLI &amp; Antigravity</strong><a href="https://github.com/yshishenya/graf-gemini-extension" target="_blank" rel="noopener noreferrer">graf-gemini-extension</a> · <a href="https://github.com/yshishenya/graf-antigravity-plugin" target="_blank" rel="noopener noreferrer">graf-antigravity-plugin</a></li>
+        </ul>
+      </section>
+
+      <p class="mcp-support-row"><strong>Поддержка / Support:</strong> если подключение не работает или нужен разбор ошибки, напишите нам на <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
+    </div></section>
+  </main>
+  <footer class="guides-footer"><div class="shell"><p>GRAF · Запись и итоги встреч</p><nav aria-label="Служебные ссылки"><a href="/download">Скачать</a><a href="/help">Помощь</a><a href="/guides">Все руководства</a><a href="/privacy">Политика конфиденциальности</a></nav></div></footer>
+</body>
+</html>

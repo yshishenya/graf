@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "registryVersion": "2026.07.21.1",
-  "generatedAt": "2026-07-21T00:00:00Z",
+  "registryVersion": "2026.12.21.1",
+  "generatedAt": "2026-12-21T00:00:00Z",
   "targets": [
     {
       "id": "zoom",
@@ -17,7 +17,22 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Runtime start is driven by macOS AudioHAL ownership."
+      "comments": "Runtime start is driven by macOS AudioHAL ownership.",
+      "nativeBundleIdPrefixes": [
+        "us.zoom."
+      ],
+      "windowsProcessNames": [
+        "Zoom.exe",
+        "CptHost.exe"
+      ],
+      "windowsPublishers": [
+        "Zoom Video Communications, Inc."
+      ],
+      "titleCleanupSuffixes": [
+        " - Zoom",
+        " | Zoom",
+        " - Zoom Workplace"
+      ]
     },
     {
       "id": "yandex_telemost",
@@ -33,7 +48,24 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Runtime start is driven by macOS AudioHAL ownership."
+      "comments": "Runtime start is driven by macOS AudioHAL ownership.",
+      "nativeBundleIdPrefixes": [
+        "ru.yandex.desktop.telemost"
+      ],
+      "windowsProcessNames": [
+        "YandexTelemost.exe",
+        "Telemost.exe"
+      ],
+      "windowsPublishers": [
+        "Yandex LLC",
+        "Yandex",
+        "ООО ЯНДЕКС"
+      ],
+      "titleCleanupSuffixes": [
+        " — Яндекс Телемост",
+        " - Яндекс Телемост",
+        " — Yandex Telemost"
+      ]
     },
     {
       "id": "microsoft_teams_classic",
@@ -49,7 +81,17 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "Teams.exe"
+      ],
+      "windowsPublishers": [
+        "Microsoft Corporation"
+      ],
+      "titleCleanupSuffixes": [
+        " | Microsoft Teams",
+        " - Microsoft Teams"
+      ]
     },
     {
       "id": "microsoft_teams_new",
@@ -65,7 +107,18 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "ms-teams.exe",
+        "Teams.exe"
+      ],
+      "windowsPublishers": [
+        "Microsoft Corporation"
+      ],
+      "titleCleanupSuffixes": [
+        " | Microsoft Teams",
+        " - Microsoft Teams"
+      ]
     },
     {
       "id": "slack_calls",
@@ -81,7 +134,19 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "slack.exe"
+      ],
+      "windowsPublishers": [
+        "Slack Technologies, Inc.",
+        "Slack Technologies LLC",
+        "Salesforce, Inc."
+      ],
+      "titleCleanupSuffixes": [
+        " - Slack",
+        " | Slack"
+      ]
     },
     {
       "id": "webex",
@@ -98,7 +163,20 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "CiscoCollabHost.exe",
+        "atmgr.exe",
+        "webexmta.exe"
+      ],
+      "windowsPublishers": [
+        "Cisco Systems, Inc.",
+        "WebEx Communications, Inc."
+      ],
+      "titleCleanupSuffixes": [
+        " - Webex",
+        " | Webex"
+      ]
     },
     {
       "id": "facetime",
@@ -130,7 +208,19 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "Discord.exe",
+        "DiscordPTB.exe",
+        "DiscordCanary.exe"
+      ],
+      "windowsPublishers": [
+        "Discord Inc."
+      ],
+      "titleCleanupSuffixes": [
+        " - Discord",
+        " | Discord"
+      ]
     },
     {
       "id": "skype",
@@ -162,7 +252,14 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "WhatsApp.exe"
+      ],
+      "windowsPublishers": [
+        "WhatsApp Inc.",
+        "Meta Platforms, Inc."
+      ]
     },
     {
       "id": "voov_meeting",
@@ -226,7 +323,21 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "ktalk.exe",
+        "Kontur.Talk.exe"
+      ],
+      "windowsPublishers": [
+        "SKB Kontur",
+        "АО ПФ СКБ Контур",
+        "JSC PF SKB Kontur"
+      ],
+      "titleCleanupSuffixes": [
+        " — Контур.Толк",
+        " - Контур.Толк",
+        " - Kontur.Talk"
+      ]
     },
     {
       "id": "mts_link",
@@ -242,7 +353,24 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "MTS Link.exe",
+        "mtslink.exe",
+        "WeTeams.exe"
+      ],
+      "windowsPublishers": [
+        "MTS",
+        "Webinar",
+        "МТС",
+        "ООО ВЕБИНАР"
+      ],
+      "titleCleanupSuffixes": [
+        " — МТС Линк",
+        " - МТС Линк",
+        " - MTS Link",
+        " — Webinar"
+      ]
     },
     {
       "id": "trueconf",
@@ -258,7 +386,19 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "TrueConf.exe"
+      ],
+      "windowsPublishers": [
+        "TrueConf",
+        "TrueConf LLC",
+        "ООО ТРУКОНФ"
+      ],
+      "titleCleanupSuffixes": [
+        " — TrueConf",
+        " - TrueConf"
+      ]
     },
     {
       "id": "vk_calls",
@@ -274,7 +414,21 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "VK Calls.exe",
+        "vkcalls.exe"
+      ],
+      "windowsPublishers": [
+        "VK",
+        "VK LLC",
+        "ООО ВК"
+      ],
+      "titleCleanupSuffixes": [
+        " — VK Звонки",
+        " - VK Звонки",
+        " - VK Calls"
+      ]
     },
     {
       "id": "vk_teams",
@@ -290,7 +444,20 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "vkteams.exe",
+        "VKTeams.exe"
+      ],
+      "windowsPublishers": [
+        "VK",
+        "VK LLC",
+        "ООО ВК"
+      ],
+      "titleCleanupSuffixes": [
+        " — VK Teams",
+        " - VK Teams"
+      ]
     },
     {
       "id": "vinteo",
@@ -354,7 +521,20 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "jazz.exe",
+        "SaluteJazz.exe"
+      ],
+      "windowsPublishers": [
+        "SberDevices",
+        "ООО СберДевайсы"
+      ],
+      "titleCleanupSuffixes": [
+        " — SaluteJazz",
+        " - SaluteJazz",
+        " — Jazz"
+      ]
     },
     {
       "id": "iva_connect",
@@ -370,7 +550,19 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Current IVA Connect App Store package is available on Apple-silicon macOS."
+      "comments": "Current IVA Connect App Store package is available on Apple-silicon macOS.",
+      "windowsProcessNames": [
+        "iva.exe",
+        "IVAConnect.exe"
+      ],
+      "windowsPublishers": [
+        "IVA Technologies",
+        "ООО ИВКС"
+      ],
+      "titleCleanupSuffixes": [
+        " — IVA Connect",
+        " - IVA Connect"
+      ]
     },
     {
       "id": "videomost",
@@ -402,7 +594,20 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Bundle identity inspected from the official signed DION 5.33.0 universal DMG."
+      "comments": "Bundle identity inspected from the official signed DION 5.33.0 universal DMG.",
+      "windowsProcessNames": [
+        "dion.exe",
+        "DION.exe"
+      ],
+      "windowsPublishers": [
+        "DION",
+        "T1",
+        "ООО ИТ-Сервис"
+      ],
+      "titleCleanupSuffixes": [
+        " — DION",
+        " - DION"
+      ]
     },
     {
       "id": "yandex_telemost_web",
@@ -418,12 +623,31 @@
         }
       ],
       "mode": "manual_or_browser_only",
-      "evidence": "verify_required",
+      "evidence": "confirmed",
       "requiredSignals": [
         "browser_metadata",
         "calendar_or_join_intent"
       ],
-      "comments": "Browser foundation target: classify only with safe metadata plus calendar/join intent; browser extension remains future work."
+      "comments": "Browser target matched by URL/window metadata + active audio or calendar/join intent.",
+      "hostDomains": [
+        "telemost.yandex.ru",
+        "telemost.yandex.com"
+      ],
+      "roomPathPatterns": [
+        "/j/"
+      ],
+      "excludePathPatterns": [
+        "/settings",
+        "/download",
+        "/about",
+        "/support"
+      ],
+      "titleCleanupSuffixes": [
+        " — Яндекс Телемост",
+        " - Яндекс Телемост",
+        " — Yandex Telemost",
+        " - Yandex Telemost"
+      ]
     },
     {
       "id": "google_meet_web",
@@ -439,12 +663,30 @@
         }
       ],
       "mode": "manual_or_browser_only",
-      "evidence": "verify_required",
+      "evidence": "confirmed",
       "requiredSignals": [
         "browser_metadata",
         "calendar_or_join_intent"
       ],
-      "comments": "Browser foundation target: classify only with safe metadata plus calendar/join intent; browser extension remains future work."
+      "comments": "Browser target matched by URL/window metadata + active audio or calendar/join intent.",
+      "hostDomains": [
+        "meet.google.com"
+      ],
+      "roomPathPatterns": [],
+      "excludePathPatterns": [
+        "/landing",
+        "/about",
+        "/calling",
+        "/settings",
+        "/pricing",
+        "/_meet",
+        "/home",
+        "/calls"
+      ],
+      "titleCleanupSuffixes": [
+        " - Google Meet",
+        " — Google Meet"
+      ]
     },
     {
       "id": "pruffme",
@@ -460,12 +702,31 @@
         }
       ],
       "mode": "manual_or_browser_only",
-      "evidence": "verify_required",
+      "evidence": "confirmed",
       "requiredSignals": [
         "browser_metadata",
         "calendar_or_join_intent"
       ],
-      "comments": "Appears web-first in this pass; use browser metadata path when implemented."
+      "comments": "Web-first Russian VKS/webinar service.",
+      "hostDomains": [
+        "pruffme.com"
+      ],
+      "roomPathPatterns": [
+        "/webinar/",
+        "/conference/",
+        "/video/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/login",
+        "/register",
+        "/blog"
+      ],
+      "titleCleanupSuffixes": [
+        " — Pruffme",
+        " - Pruffme",
+        " | Pruffme"
+      ]
     },
     {
       "id": "roschat_minicom_ping",
@@ -537,7 +798,13 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Shared current macOS identity for Telegram Desktop, TDX, Forkgram, and 64Gram; post-enable live QA is per build."
+      "comments": "Shared current macOS identity for Telegram Desktop, TDX, Forkgram, and 64Gram; post-enable live QA is per build.",
+      "windowsProcessNames": [
+        "Telegram.exe"
+      ],
+      "windowsPublishers": [
+        "Telegram FZ-LLC"
+      ]
     },
     {
       "id": "telegram_a",
@@ -601,7 +868,13 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "Zoom.exe"
+      ],
+      "windowsPublishers": [
+        "Zoom Video Communications, Inc."
+      ]
     },
     {
       "id": "aircall",
@@ -688,7 +961,17 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "Jitsi Meet.exe"
+      ],
+      "windowsPublishers": [
+        "8x8, Inc."
+      ],
+      "titleCleanupSuffixes": [
+        " | Jitsi Meet",
+        " - Jitsi Meet"
+      ]
     },
     {
       "id": "signal_calls",
@@ -960,7 +1243,17 @@
       "requiredSignals": [
         "macos_audio_hal_assertion"
       ],
-      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA."
+      "comments": "Identity evidence is recorded in feature 119; enabled for user-selected prompt/auto-record with post-enable live QA.",
+      "windowsProcessNames": [
+        "CiscoCollabHost.exe"
+      ],
+      "windowsPublishers": [
+        "Cisco Systems, Inc."
+      ],
+      "titleCleanupSuffixes": [
+        " - Webex",
+        " | Webex"
+      ]
     },
     {
       "id": "jami",
@@ -1377,6 +1670,1386 @@
         "macos_audio_hal_assertion"
       ],
       "comments": "Current TeamViewer meeting-join package identity; enabled for user-selected prompt/auto-record with post-enable live QA."
+    },
+    {
+      "id": "zoom_web",
+      "displayName": "Zoom web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "zoom",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "zoom.us",
+        "zoom.com",
+        "app.zoom.us"
+      ],
+      "roomPathPatterns": [
+        "/j/",
+        "/wc/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/download",
+        "/signin",
+        "/signup",
+        "/support",
+        "/profile"
+      ],
+      "titleCleanupSuffixes": [
+        " - Zoom",
+        " | Zoom",
+        " - Zoom Workplace"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "microsoft_teams_web",
+      "displayName": "Microsoft Teams web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "microsoft_teams",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "teams.microsoft.com",
+        "teams.live.com"
+      ],
+      "roomPathPatterns": [
+        "/l/meetup-join/",
+        "/meet/"
+      ],
+      "excludePathPatterns": [
+        "/download",
+        "/about",
+        "/pricing"
+      ],
+      "titleCleanupSuffixes": [
+        " | Microsoft Teams",
+        " - Microsoft Teams"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "webex_web",
+      "displayName": "Webex web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "webex",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "webex.com",
+        "meetings.webex.com"
+      ],
+      "roomPathPatterns": [
+        "/meet/",
+        "/wbxmjs/",
+        "/join/",
+        "/m/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/downloads",
+        "/login"
+      ],
+      "titleCleanupSuffixes": [
+        " - Webex",
+        " | Webex"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "kontur_talk_web",
+      "displayName": "Kontur Talk web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "kontur_talk",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "talk.kontur.ru",
+        "ktalk.ru"
+      ],
+      "roomPathPatterns": [
+        "/room/",
+        "/call/",
+        "/j/",
+        "/conference/",
+        "/join/"
+      ],
+      "excludePathPatterns": [
+        "/download",
+        "/pricing",
+        "/auth",
+        "/login",
+        "/articles",
+        "/docs",
+        "/blog",
+        "/support",
+        "/cabinet"
+      ],
+      "titleCleanupSuffixes": [
+        " — Контур.Толк",
+        " - Контур.Толк",
+        " - Kontur.Talk"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "mts_link_web",
+      "displayName": "MTS Link / Webinar web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "mts_link",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "mts-link.ru",
+        "my.mts-link.ru",
+        "webinar.ru",
+        "events.webinar.ru"
+      ],
+      "roomPathPatterns": [
+        "/j/",
+        "/session/",
+        "/meetings/",
+        "/call/"
+      ],
+      "excludePathPatterns": [
+        "/tariffs",
+        "/login",
+        "/register",
+        "/blog",
+        "/about",
+        "/pricing",
+        "/support"
+      ],
+      "titleCleanupSuffixes": [
+        " — МТС Линк",
+        " - МТС Линк",
+        " — Webinar",
+        " - MTS Link"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "trueconf_web",
+      "displayName": "TrueConf web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "trueconf",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "trueconf.ru",
+        "trueconf.com",
+        "trueconf.online"
+      ],
+      "roomPathPatterns": [
+        "/c/",
+        "/j/",
+        "/join/",
+        "/conference/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/downloads",
+        "/blog",
+        "/docs"
+      ],
+      "titleCleanupSuffixes": [
+        " — TrueConf",
+        " - TrueConf"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "salutejazz_web",
+      "displayName": "SaluteJazz web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "salutejazz",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "jazz.sber.ru",
+        "jazz.sberbank.ru",
+        "salutejazz.ru"
+      ],
+      "roomPathPatterns": [
+        "/room/",
+        "/call/",
+        "/j/",
+        "/join/",
+        "/calls/"
+      ],
+      "excludePathPatterns": [
+        "/tariffs",
+        "/download",
+        "/about",
+        "/docs"
+      ],
+      "titleCleanupSuffixes": [
+        " — SaluteJazz",
+        " - SaluteJazz",
+        " — Jazz",
+        " — СалютДжаз"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "vk_calls_web",
+      "displayName": "VK Calls web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "vk_calls",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "calls.vk.com",
+        "vk.com"
+      ],
+      "roomPathPatterns": [
+        "/join/",
+        "/call/"
+      ],
+      "excludePathPatterns": [
+        "/download",
+        "/about",
+        "/feed",
+        "/im",
+        "/music",
+        "/video",
+        "/clips",
+        "/friends"
+      ],
+      "titleCleanupSuffixes": [
+        " — VK Звонки",
+        " - VK Звонки",
+        " - VK Calls"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "dion_web",
+      "displayName": "Dion web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "dion",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "dion.vc",
+        "app.dion.vc"
+      ],
+      "roomPathPatterns": [
+        "/event/",
+        "/room/",
+        "/call/",
+        "/j/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/download",
+        "/about",
+        "/login",
+        "/articles",
+        "/docs",
+        "/support",
+        "/cabinet"
+      ],
+      "titleCleanupSuffixes": [
+        " — DION",
+        " - DION"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "iva_connect_web",
+      "displayName": "IVA Connect web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "iva_connect",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "iva.ru",
+        "ivcs.su"
+      ],
+      "roomPathPatterns": [
+        "/join/",
+        "/conf/",
+        "/call/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/about",
+        "/news",
+        "/download"
+      ],
+      "titleCleanupSuffixes": [
+        " — IVA Connect",
+        " - IVA Connect",
+        " — ВКурсе"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "vinteo_web",
+      "displayName": "VINTEO web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "vinteo",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "vinteo.com",
+        "vinteo.ru"
+      ],
+      "roomPathPatterns": [
+        "/call/",
+        "/conference/",
+        "/join/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/about",
+        "/docs"
+      ],
+      "titleCleanupSuffixes": [
+        " — VINTEO",
+        " - VINTEO"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "videomost_web",
+      "displayName": "VideoMost web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "videomost",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "videomost.com",
+        "videomost.ru"
+      ],
+      "roomPathPatterns": [
+        "/join/",
+        "/conference/",
+        "/room/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/about",
+        "/download"
+      ],
+      "titleCleanupSuffixes": [
+        " — VideoMost",
+        " - VideoMost"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "express_web",
+      "displayName": "eXpress web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "express",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "express.ms",
+        "app.express.ms"
+      ],
+      "roomPathPatterns": [
+        "/call/",
+        "/conf/",
+        "/meet/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/about",
+        "/download"
+      ],
+      "titleCleanupSuffixes": [
+        " — eXpress",
+        " - eXpress"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "pachca_web",
+      "displayName": "Pachca web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "pachca",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "app.pachca.com",
+        "pachca.com"
+      ],
+      "roomPathPatterns": [
+        "/calls/",
+        "/room/",
+        "/meet/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/blog",
+        "/login"
+      ],
+      "titleCleanupSuffixes": [
+        " — Пачка",
+        " - Pachca"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "jitsi_web",
+      "displayName": "Jitsi Meet web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "jitsi_meet",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "meet.jit.si",
+        "8x8.vc"
+      ],
+      "roomPathPatterns": [
+        "/room/",
+        "/meet/",
+        "/call/"
+      ],
+      "excludePathPatterns": [
+        "/static/",
+        "/about"
+      ],
+      "titleCleanupSuffixes": [
+        " | Jitsi Meet",
+        " - Jitsi Meet"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "bigbluebutton_web",
+      "displayName": "BigBlueButton web",
+      "market": "enterprise",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "bigbluebutton",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "bigbluebutton.org",
+        "bbb.ru"
+      ],
+      "roomPathPatterns": [
+        "/html5client/",
+        "/b/",
+        "/rooms/",
+        "/join"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/docs",
+        "/blog"
+      ],
+      "titleCleanupSuffixes": [
+        " - BigBlueButton",
+        " | BigBlueButton"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "nextcloud_talk_web",
+      "displayName": "Nextcloud Talk web",
+      "market": "enterprise",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "nextcloud_talk",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "nextcloud.com"
+      ],
+      "roomPathPatterns": [
+        "/call/",
+        "/index.php/call/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/about",
+        "/docs"
+      ],
+      "titleCleanupSuffixes": [
+        " - Nextcloud Talk",
+        " — Talk"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "element_call_web",
+      "displayName": "Element Call web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "element_call",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "call.element.io",
+        "app.element.io"
+      ],
+      "roomPathPatterns": [
+        "/room/",
+        "/call/",
+        "/#/room/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/about",
+        "/blog"
+      ],
+      "titleCleanupSuffixes": [
+        " - Element Call",
+        " | Element"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "whereby_web",
+      "displayName": "Whereby web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "whereby",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "whereby.com"
+      ],
+      "roomPathPatterns": [
+        "/room/",
+        "/meet/"
+      ],
+      "excludePathPatterns": [
+        "/information/",
+        "/pricing",
+        "/blog",
+        "/user/"
+      ],
+      "titleCleanupSuffixes": [
+        " - Whereby",
+        " | Whereby"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "daily_web",
+      "displayName": "Daily web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "daily",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "daily.co"
+      ],
+      "roomPathPatterns": [
+        "/room/",
+        "/call/",
+        "/meet/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/blog",
+        "/docs"
+      ],
+      "titleCleanupSuffixes": [
+        " - Daily",
+        " | Daily"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "livekit_web",
+      "displayName": "LiveKit Meet web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "livekit",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "meet.livekit.io"
+      ],
+      "roomPathPatterns": [
+        "/rooms/"
+      ],
+      "excludePathPatterns": [
+        "/docs",
+        "/pricing"
+      ],
+      "titleCleanupSuffixes": [
+        " | LiveKit Meet",
+        " - LiveKit"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "gather_web",
+      "displayName": "Gather web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "gather",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "app.gather.town",
+        "gather.town"
+      ],
+      "roomPathPatterns": [
+        "/app/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/about",
+        "/blog"
+      ],
+      "titleCleanupSuffixes": [
+        " | Gather",
+        " - Gather"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "slack_huddles_web",
+      "displayName": "Slack Huddles web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "slack_calls",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "app.slack.com"
+      ],
+      "roomPathPatterns": [
+        "/huddle/"
+      ],
+      "excludePathPatterns": [
+        "/pricing",
+        "/features",
+        "/signin"
+      ],
+      "titleCleanupSuffixes": [
+        " - Slack",
+        " | Slack"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "discord_web",
+      "displayName": "Discord web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "discord",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "discord.com",
+        "ptb.discord.com",
+        "canary.discord.com"
+      ],
+      "roomPathPatterns": [],
+      "excludePathPatterns": [
+        "/login",
+        "/register",
+        "/download",
+        "/nitro"
+      ],
+      "titleCleanupSuffixes": [
+        " - Discord",
+        " | Discord"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "telegram_web",
+      "displayName": "Telegram Web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "telegram_web",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "web.telegram.org"
+      ],
+      "roomPathPatterns": [],
+      "excludePathPatterns": [
+        "/login"
+      ],
+      "titleCleanupSuffixes": [
+        " - Telegram",
+        " | Telegram"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "whatsapp_web",
+      "displayName": "WhatsApp Web",
+      "market": "global",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "whatsapp",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "web.whatsapp.com"
+      ],
+      "roomPathPatterns": [],
+      "excludePathPatterns": [
+        "/download"
+      ],
+      "titleCleanupSuffixes": [
+        " - WhatsApp",
+        " | WhatsApp"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "vkurse_web",
+      "displayName": "VKurse web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "vkurse",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "vkurse.ru",
+        "vc.vkurse.ru"
+      ],
+      "roomPathPatterns": [
+        "/v2/join/",
+        "/join/",
+        "/conf/",
+        "/room/"
+      ],
+      "excludePathPatterns": [
+        "/download",
+        "/pricing",
+        "/about"
+      ],
+      "titleCleanupSuffixes": [
+        " — ВКурсе",
+        " - ВКурсе"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "sferum_web",
+      "displayName": "Sferum / VK Calls Edu web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "sferum",
+          "hostCategory": "first_party",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "sferum.ru",
+        "web.vk.me"
+      ],
+      "roomPathPatterns": [
+        "/call/",
+        "/convo/"
+      ],
+      "excludePathPatterns": [
+        "/about",
+        "/download"
+      ],
+      "titleCleanupSuffixes": [
+        " — Сферум",
+        " - Sferum"
+      ],
+      "supportsCustomDomains": false,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    },
+    {
+      "id": "bitrix24_calls_web",
+      "displayName": "Bitrix24 Video Calls web",
+      "market": "russia",
+      "platform": "browser",
+      "targetFamily": "browser_meeting",
+      "mode": "manual_or_browser_only",
+      "evidence": "confirmed",
+      "requiredSignals": [
+        "browser_metadata",
+        "calendar_or_join_intent"
+      ],
+      "browserServicePatterns": [
+        {
+          "serviceFamily": "bitrix24",
+          "hostCategory": "enterprise_domain",
+          "patternClass": "meeting_room"
+        }
+      ],
+      "hostDomains": [
+        "bitrix24.ru",
+        "bitrix24.com",
+        "bitrix24.net"
+      ],
+      "roomPathPatterns": [
+        "/video/",
+        "/call/"
+      ],
+      "excludePathPatterns": [
+        "/prices",
+        "/features",
+        "/login"
+      ],
+      "titleCleanupSuffixes": [
+        " — Битрикс24",
+        " - Bitrix24"
+      ],
+      "supportsCustomDomains": true,
+      "comments": "Browser meeting target detected via window/tab metadata + audio/calendar evidence."
+    }
+  ],
+  "nonTargetRules": [
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "ai.krisp.app",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.obsproject.obs-studio",
+      "reasonCode": "screen_recorder"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "pl.maketheweb.cleanshotx",
+      "reasonCode": "screen_recorder"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.techsmith.snagit2024",
+      "reasonCode": "screen_recorder"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.loom.desktop",
+      "reasonCode": "screen_recorder"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "org.audacityteam.audacity",
+      "reasonCode": "audio_editor"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.apple.logic10",
+      "reasonCode": "audio_editor"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.apple.garageband10",
+      "reasonCode": "audio_editor"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.cockos.reaper",
+      "reasonCode": "audio_editor"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.apple.VoiceMemos",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.apple.QuickTimePlayerX",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.spotify.client",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "org.videolan.vlc",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.colliderli.iina",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.apple.Music",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.electron.wispr-flow",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.superduper.superwhisper",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.goodsnooze.MacWhisper",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.rogueamoeba.AudioHijack",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "bundle_id",
+      "ruleValue": "com.rogueamoeba.Loopback",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "display_name_token",
+      "ruleValue": "krisp",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "macos",
+      "ruleKind": "display_name_token",
+      "ruleValue": "dictation",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "windows",
+      "ruleKind": "windows_process_name",
+      "ruleValue": "Krisp.exe",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "windows",
+      "ruleKind": "windows_process_name",
+      "ruleValue": "obs64.exe",
+      "reasonCode": "screen_recorder"
+    },
+    {
+      "platform": "windows",
+      "ruleKind": "windows_process_name",
+      "ruleValue": "Audacity.exe",
+      "reasonCode": "audio_editor"
+    },
+    {
+      "platform": "windows",
+      "ruleKind": "windows_process_name",
+      "ruleValue": "Spotify.exe",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "windows",
+      "ruleKind": "windows_process_name",
+      "ruleValue": "vlc.exe",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "windows",
+      "ruleKind": "windows_process_name",
+      "ruleValue": "VoiceRecorder.exe",
+      "reasonCode": "audio_utility"
+    },
+    {
+      "platform": "browser",
+      "ruleKind": "display_name_token",
+      "ruleValue": "youtube",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "browser",
+      "ruleKind": "display_name_token",
+      "ruleValue": "spotify",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "browser",
+      "ruleKind": "display_name_token",
+      "ruleValue": "netflix",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "browser",
+      "ruleKind": "display_name_token",
+      "ruleValue": "kinopoisk",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "browser",
+      "ruleKind": "display_name_token",
+      "ruleValue": "twitch",
+      "reasonCode": "media_player"
+    },
+    {
+      "platform": "browser",
+      "ruleKind": "display_name_token",
+      "ruleValue": "chatgpt",
+      "reasonCode": "audio_utility"
     }
   ]
 }

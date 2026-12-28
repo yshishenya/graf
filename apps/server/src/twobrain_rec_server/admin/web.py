@@ -81,6 +81,14 @@ from twobrain_rec_server.meeting_detection.admin_review import (
     mark_candidate_non_target,
     request_candidate_validation,
 )
+from twobrain_rec_server.meeting_detection.global_review import (
+    is_global_meeting_detection_operator,
+    load_global_meeting_detection_review,
+    mark_global_candidate_non_target,
+    merge_global_candidate,
+    promote_global_candidate,
+    toggle_global_non_target_rule,
+)
 
 router = APIRouter(tags=["admin-web"])
 
@@ -456,11 +464,17 @@ async def admin_meeting_detection_page(
     if isinstance(loaded, HTMLResponse):
         return loaded
     context, session = loaded
+    is_operator = is_global_meeting_detection_operator(
+        context, getattr(request.app.state, "settings", None)
+    )
     review = await load_meeting_detection_review(session, context=context)
+    global_review = await load_global_meeting_detection_review(
+        session, is_operator=is_operator
+    )
     view = build_meeting_detection_view(
         workspace_name=context.workspace_name,
         actor_role=context.actor_role,
-        meeting_detection=build_meeting_detection_admin_model(review),
+        meeting_detection=build_meeting_detection_admin_model(review, global_review=global_review),
     )
     return admin_template_response(
         request,
@@ -540,6 +554,158 @@ async def admin_meeting_detection_request_validation_form(
         await session.rollback()
         return _problem_redirect(MEETING_DETECTION_PATH, problem)
     return _redirect(MEETING_DETECTION_PATH, notice="candidate_validation")
+
+
+@router.post(
+    "/admin/meeting-detection/global/{candidate_id}/promote",
+    include_in_schema=False,
+    dependencies=[WebCSRFDependency],
+)
+async def admin_meeting_detection_global_promote_form(
+    request: Request,
+    candidate_id: UUID,
+    target_id: str | None = Form(None),
+    display_name: str | None = Form(None),
+    market: str = Form("global"),
+    enable_prompt: str | None = Form(None),
+    tenant_scope: TenantScope = WebTenantDependency,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
+    db: AsyncSession | None = WebDbDependency,
+) -> Response:
+    loaded = await _load_web_admin_context(
+        request, tenant_scope=tenant_scope, principal=principal, db=db
+    )
+    if isinstance(loaded, HTMLResponse):
+        return loaded
+    context, session = loaded
+    is_operator = is_global_meeting_detection_operator(
+        context, getattr(request.app.state, "settings", None)
+    )
+    try:
+        await promote_global_candidate(
+            session,
+            context=context,
+            is_operator=is_operator,
+            candidate_id=candidate_id,
+            target_id=_blank_to_none(target_id),
+            display_name=_blank_to_none(display_name),
+            market=market,
+            enable_prompt=enable_prompt == "true",
+        )
+        await session.commit()
+    except ProblemDetail as problem:
+        await session.rollback()
+        return _problem_redirect(MEETING_DETECTION_PATH, problem)
+    return _redirect(MEETING_DETECTION_PATH, notice="global_candidate_promoted")
+
+
+@router.post(
+    "/admin/meeting-detection/global/{candidate_id}/merge",
+    include_in_schema=False,
+    dependencies=[WebCSRFDependency],
+)
+async def admin_meeting_detection_global_merge_form(
+    request: Request,
+    candidate_id: UUID,
+    target_id: str = Form(...),
+    tenant_scope: TenantScope = WebTenantDependency,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
+    db: AsyncSession | None = WebDbDependency,
+) -> Response:
+    loaded = await _load_web_admin_context(
+        request, tenant_scope=tenant_scope, principal=principal, db=db
+    )
+    if isinstance(loaded, HTMLResponse):
+        return loaded
+    context, session = loaded
+    is_operator = is_global_meeting_detection_operator(
+        context, getattr(request.app.state, "settings", None)
+    )
+    try:
+        await merge_global_candidate(
+            session,
+            context=context,
+            is_operator=is_operator,
+            candidate_id=candidate_id,
+            target_id=target_id.strip(),
+        )
+        await session.commit()
+    except ProblemDetail as problem:
+        await session.rollback()
+        return _problem_redirect(MEETING_DETECTION_PATH, problem)
+    return _redirect(MEETING_DETECTION_PATH, notice="global_candidate_merged")
+
+
+@router.post(
+    "/admin/meeting-detection/global/{candidate_id}/non-target",
+    include_in_schema=False,
+    dependencies=[WebCSRFDependency],
+)
+async def admin_meeting_detection_global_non_target_form(
+    request: Request,
+    candidate_id: UUID,
+    reason_code: str | None = Form(None),
+    tenant_scope: TenantScope = WebTenantDependency,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
+    db: AsyncSession | None = WebDbDependency,
+) -> Response:
+    loaded = await _load_web_admin_context(
+        request, tenant_scope=tenant_scope, principal=principal, db=db
+    )
+    if isinstance(loaded, HTMLResponse):
+        return loaded
+    context, session = loaded
+    is_operator = is_global_meeting_detection_operator(
+        context, getattr(request.app.state, "settings", None)
+    )
+    try:
+        await mark_global_candidate_non_target(
+            session,
+            context=context,
+            is_operator=is_operator,
+            candidate_id=candidate_id,
+            reason_code=_blank_to_none(reason_code),
+        )
+        await session.commit()
+    except ProblemDetail as problem:
+        await session.rollback()
+        return _problem_redirect(MEETING_DETECTION_PATH, problem)
+    return _redirect(MEETING_DETECTION_PATH, notice="global_candidate_non_target")
+
+
+@router.post(
+    "/admin/meeting-detection/global-non-target/{rule_id}/toggle",
+    include_in_schema=False,
+    dependencies=[WebCSRFDependency],
+)
+async def admin_meeting_detection_global_rule_toggle_form(
+    request: Request,
+    rule_id: UUID,
+    tenant_scope: TenantScope = WebTenantDependency,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
+    db: AsyncSession | None = WebDbDependency,
+) -> Response:
+    loaded = await _load_web_admin_context(
+        request, tenant_scope=tenant_scope, principal=principal, db=db
+    )
+    if isinstance(loaded, HTMLResponse):
+        return loaded
+    context, session = loaded
+    is_operator = is_global_meeting_detection_operator(
+        context, getattr(request.app.state, "settings", None)
+    )
+    try:
+        await toggle_global_non_target_rule(
+            session,
+            context=context,
+            is_operator=is_operator,
+            rule_id=rule_id,
+        )
+        await session.commit()
+    except ProblemDetail as problem:
+        await session.rollback()
+        return _problem_redirect(MEETING_DETECTION_PATH, problem)
+    return _redirect(MEETING_DETECTION_PATH, notice="global_rule_toggled")
 
 
 @router.get("/admin/audit", response_class=HTMLResponse, include_in_schema=False)

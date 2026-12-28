@@ -32,6 +32,7 @@ template<class String> struct BasicCreateMeetingRequest {
     String endedAtIso;
     int displayTimezoneOffsetMinutes = 0;
     String calendarMatchAttemptId = {};
+    String fileStem = {};
     [[nodiscard]] bool hasTimeline() const noexcept {
         return !startedAtIso.empty() && !endedAtIso.empty();
     }
@@ -211,7 +212,8 @@ public:
         std::uint64_t startedAtMs = 0,
         std::uint64_t stoppedAtMs = 0,
         int displayTimezoneOffsetMinutes = 0,
-        std::string_view calendarMatchAttemptId = {});
+        std::string_view calendarMatchAttemptId = {},
+        std::string_view fileStem = {});
 
     template<class String = std::string>
     [[nodiscard]] static std::optional<BasicCalendarMatchResolveRequest<String>> calendarMatchResolveRequest(

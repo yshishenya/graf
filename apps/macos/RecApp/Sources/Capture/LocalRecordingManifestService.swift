@@ -32,6 +32,7 @@ public struct LocalRecordingManifestService: Sendable {
     public func activeV5Manifest(
         sessionId: String,
         directoryId: String,
+        fileStem: String? = nil,
         startedAt: Date,
         scopeApproval: CaptureScopeApproval? = nil,
         permissions: SystemAudioPermissionSnapshot? = nil,
@@ -40,6 +41,9 @@ public struct LocalRecordingManifestService: Sendable {
         meetingMuteTruthEvidence: [MeetingMuteTruthEvidence] = [],
         limitationCopyShownAt: Date? = nil
     ) -> LocalRecordingManifest {
+        let safeStem = RecordingFileNaming.sanitizeFileStem(fileStem)
+        let wavName = safeStem.map { "\($0).wav" } ?? RecordingFileNaming.legacyTranscriptionFileName
+        let m4aName = safeStem.map { "\($0).m4a" } ?? RecordingFileNaming.legacyReviewFileName
         let tracks = [
             LocalRecordingTrack(
                 trackId: "canonical-media",
@@ -47,7 +51,7 @@ public struct LocalRecordingManifestService: Sendable {
                 sourceKind: .canonicalMix,
                 mediaScribeField: .mediaFile,
                 status: .recording,
-                fileName: "meeting-transcription.wav",
+                fileName: wavName,
                 format: "wav-pcm-s16le",
                 sampleRate: CanonicalRecordingWriter.transcriptionSampleRate,
                 channelCount: 1,
@@ -62,7 +66,7 @@ public struct LocalRecordingManifestService: Sendable {
                 sourceKind: .canonicalMix,
                 mediaScribeField: .playbackFile,
                 status: .recording,
-                fileName: "meeting-review.m4a",
+                fileName: m4aName,
                 format: "m4a-aac-lc",
                 sampleRate: CanonicalRecordingWriter.canonicalSampleRate,
                 channelCount: 1,
@@ -79,6 +83,7 @@ public struct LocalRecordingManifestService: Sendable {
             stoppedAt: startedAt,
             status: .active,
             directoryId: directoryId,
+            fileStem: safeStem,
             transcriptionReadiness: .degraded,
             tracks: tracks,
             scopeApproval: scopeApproval,
@@ -103,6 +108,7 @@ public struct LocalRecordingManifestService: Sendable {
     public func v5Manifest(
         sessionId: String,
         directoryId: String,
+        fileStem: String? = nil,
         startedAt: Date,
         stoppedAt: Date,
         tracks: [LocalRecordingTrack],
@@ -166,6 +172,15 @@ public struct LocalRecordingManifestService: Sendable {
             decidedAt: createdAt
         )
 
+        let resolvedFileStem = RecordingFileNaming.sanitizeFileStem(fileStem) ?? {
+            guard let reviewName = tracks.first(where: { $0.role == .reviewPlayback })?.fileName,
+                  reviewName.hasSuffix(".m4a"),
+                  reviewName != RecordingFileNaming.legacyReviewFileName else {
+                return nil
+            }
+            return RecordingFileNaming.sanitizeFileStem(String(reviewName.dropLast(4)))
+        }()
+
         return LocalRecordingManifest(
             schemaVersion: LocalRecordingManifest.schemaVersion,
             sessionId: sessionId,
@@ -175,6 +190,7 @@ public struct LocalRecordingManifestService: Sendable {
             finalizedAt: stoppedAt,
             status: status,
             directoryId: directoryId,
+            fileStem: resolvedFileStem,
             transcriptionReadiness: readiness,
             mediaScribeSourceMode: "single_wav_v1",
             canonicalMixProfile: LocalRecordingManifest.canonicalMixProfileVersion,

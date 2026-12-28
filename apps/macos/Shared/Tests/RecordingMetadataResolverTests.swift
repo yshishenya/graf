@@ -27,7 +27,7 @@ final class RecordingMetadataResolverTests: XCTestCase {
         XCTAssertEqual(metadata.titleSource, .appContext)
         XCTAssertEqual(metadata.titleConfidence, .high)
         XCTAssertEqual(metadata.titleGeneratedAt, generatedAt)
-        XCTAssertTrue(metadata.safeFileBasename.hasPrefix("2026-06-26_11-30_zoom-2026-06-26-11-30_"))
+        XCTAssertTrue(metadata.safeFileBasename.hasPrefix("2026-06-26_11-30_Zoom_"))
         XCTAssertFalse(metadata.safeFileBasename.contains("/"))
         XCTAssertFalse(metadata.safeFileBasename.contains("\\"))
         XCTAssertFalse(metadata.safeFileBasename.contains(":"))
@@ -112,7 +112,7 @@ final class RecordingMetadataResolverTests: XCTestCase {
         XCTAssertEqual(userConfirmed.titleStatus, .userConfirmed)
         XCTAssertEqual(userConfirmed.titleSource, .userConfirmed)
         XCTAssertEqual(generated.stableSuffix, userConfirmed.stableSuffix)
-        XCTAssertTrue(userConfirmed.safeFileBasename.contains("weekly-product-sync"))
+        XCTAssertTrue(userConfirmed.safeFileBasename.contains("_Weekly_Product_Sync_"))
     }
 
     func testSafeBasenameUsesStableSuffixForDuplicateAndLongTitles() throws {
@@ -145,14 +145,24 @@ final class RecordingMetadataResolverTests: XCTestCase {
             userConfirmedTitle: "Продуктовый синк"
         )
 
+        let kyrgyz = resolver.resolve(
+            startedAt: startedAt,
+            stoppedAt: nil,
+            directoryId: "recording-directory-k",
+            sessionId: "session-id-k",
+            approvedAppName: nil,
+            userConfirmedTitle: "Кыргызча жолугушуу: ң, ө, ү"
+        )
+
         XCTAssertEqual(first.title, second.title)
         XCTAssertNotEqual(first.stableSuffix, second.stableSuffix)
         XCTAssertNotEqual(first.safeFileBasename, second.safeFileBasename)
         XCTAssertLessThanOrEqual(first.title.count, 500)
-        XCTAssertLessThanOrEqual(first.safeFileBasename.count, 110)
-        XCTAssertTrue(first.safeFileBasename.hasPrefix("2026-06-26_11-30_weekly-product-sync-roadmap"))
-        XCTAssertTrue(cyrillic.safeFileBasename.contains("_recording_"))
-        for basename in [first.safeFileBasename, second.safeFileBasename, cyrillic.safeFileBasename] {
+        XCTAssertLessThanOrEqual(first.safeFileBasename.utf8.count, RecordingFileNaming.maxFileStemUTF8Bytes)
+        XCTAssertTrue(first.safeFileBasename.hasPrefix("2026-06-26_11-30_Weekly_Product_Sync_Roadmap"))
+        XCTAssertTrue(cyrillic.safeFileBasename.contains("_Продуктовый_синк_"))
+        XCTAssertTrue(kyrgyz.safeFileBasename.contains("_Кыргызча_жолугушуу_ң_ө_ү_"))
+        for basename in [first.safeFileBasename, second.safeFileBasename, cyrillic.safeFileBasename, kyrgyz.safeFileBasename] {
             XCTAssertFalse(basename.contains("/"))
             XCTAssertFalse(basename.contains("\\"))
             XCTAssertFalse(basename.contains(":"))
