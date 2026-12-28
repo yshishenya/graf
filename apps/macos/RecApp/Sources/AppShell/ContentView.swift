@@ -282,7 +282,7 @@ struct ContentView: View {
                     microphoneAttempted: microphonePermissionAttempted,
                     systemAudioAttempted: systemAudioPermissionAttempted,
                     settingsError: permissionSettingsError,
-                    hasConnectedCalendar: false,
+                    hasConnectedCalendar: !DesktopNotificationPresenter.shared.calendarEvents.isEmpty,
                     microphoneInputs: recordingMicrophoneInputs,
                     selectedMicrophoneDeviceId: selectedRecordingMicrophoneDeviceId,
                     systemAudioAuthorizer: systemAudioPermissionAuthorizer,
@@ -290,11 +290,7 @@ struct ContentView: View {
                     launchAtLogin: launchAtLoginController,
                     soundTest: onboardingSoundTest,
                     onSelectMicrophone: { inputDeviceId in
-                        selectedRecordingMicrophoneDeviceId = inputDeviceId
-                        interfacePreferences.saveSelectedMicrophoneDeviceID(inputDeviceId)
-                        recordingMicrophoneSelection = microphoneCaptureService.resolveRecordingMicrophoneSelection(
-                            selectedInputDeviceId: inputDeviceId
-                        )
+                        selectRecordingMicrophone(inputDeviceId)
                     },
                     onRequestMicrophone: {
                         Task { await requestStartupMicrophonePermission() }

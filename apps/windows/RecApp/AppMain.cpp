@@ -562,6 +562,7 @@ private:
         }
         if (problemBannerDismissButton_) {
             setAccessible(problemBannerDismissButton_, tr(StringId::TitleBarHideWarningA11y));
+            ToolTipService::SetToolTip(problemBannerDismissButton_, box_value(trH(StringId::TitleBarHideWarningA11y)));
         }
         if (recordingOptionsButton_) {
             setAccessible(recordingOptionsButton_, tr(StringId::TitleBarRecordingOptionsA11y));
@@ -2633,7 +2634,7 @@ private:
             graf::windows::NativeSettingsBridge::LocalCacheSnapshot cache;
             cache.summary = winrt::to_string(winrt::hstring(capture_->custodySummary()));
             cache.warning = winrt::to_string(winrt::hstring(capture_->storageWarningText()));
-            cache.canOpenManager = true;
+            cache.canOpenManager = false;
             localCache = std::move(cache);
         }
         return graf::windows::NativeSettingsBridge::settingsReply(targets, microphone, localCache);
@@ -2667,7 +2668,6 @@ private:
         if (!action) return graf::windows::NativeSettingsBridge::failureReply(AppStrings::TextUtf8(StringId::SettingsUnknownAction));
         if (*action == Action::read) return recordingSettingsAnswer();
         if (*action == Action::openLocalCache) {
-            openNativeSettings();
             return recordingSettingsAnswer();
         }
         if (*action == Action::setMicrophone) {

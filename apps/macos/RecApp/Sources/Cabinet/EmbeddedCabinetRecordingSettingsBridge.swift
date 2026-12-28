@@ -191,6 +191,7 @@ final class EmbeddedCabinetRecordingSettingsBridge: NSObject, @preconcurrency WK
         guard let nonce, isMainFrame, !isLoading,
               isSettingsURL(sourceURL, policy: routePolicy), isSettingsURL(currentURL, policy: routePolicy),
               let object = body as? [String: Any],
+              JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object),
               let request = try? JSONDecoder().decode(Request.self, from: data),
               request.version == 1, request.nonce == nonce else { return nil }

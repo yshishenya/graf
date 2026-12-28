@@ -1523,50 +1523,63 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
 
 @MainActor
 private struct TitlebarNavigationCluster: View {
+    private static let buttonWidth: CGFloat = 26
+    private static let buttonHeight: CGFloat = 22
+    private static let symbolSize: CGFloat = 12.5
+
     @ObservedObject var controller: EmbeddedCabinetNavigationController
     @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     var body: some View {
         let _ = localeObserver.locale
-        HStack(spacing: 2) {
-            navButton(
-                title: GrafL10n.tr("cabinet.nav.back"),
-                hint: GrafL10n.tr("cabinet.nav.backHint"),
-                symbol: "chevron.left",
-                enabled: controller.canGoBack && !controller.isLoading,
-                shortcut: .back,
-                identifier: DesktopCabinetAccessibilityIdentifier.navigationBack,
-                action: controller.goBack
-            )
-            navButton(
-                title: GrafL10n.tr("cabinet.nav.forward"),
-                hint: GrafL10n.tr("cabinet.nav.forwardHint"),
-                symbol: "chevron.right",
-                enabled: controller.canGoForward && !controller.isLoading,
-                shortcut: .forward,
-                identifier: DesktopCabinetAccessibilityIdentifier.navigationForward,
-                action: controller.goForward
-            )
-            navButton(
-                title: GrafL10n.tr("cabinet.nav.reload"),
-                hint: GrafL10n.tr("cabinet.nav.reloadHint"),
-                symbol: "arrow.clockwise",
-                enabled: controller.canReload && !controller.isLoading,
-                shortcut: .reload,
-                identifier: DesktopCabinetAccessibilityIdentifier.navigationReload,
-                action: controller.reload
-            )
-
-            // Сохраняем горячую клавишу ⇧⌘H без дублирования кнопки «Домой» в заголовке.
-            Button(action: controller.goHome) {
-                EmptyView()
+        HStack(spacing: 0) {
+            HStack(spacing: 2) {
+                navButton(
+                    title: GrafL10n.tr("cabinet.nav.back"),
+                    hint: GrafL10n.tr("cabinet.nav.backHint"),
+                    symbol: "chevron.left",
+                    enabled: controller.canGoBack && !controller.isLoading,
+                    shortcut: .back,
+                    identifier: DesktopCabinetAccessibilityIdentifier.navigationBack,
+                    action: controller.goBack
+                )
+                navButton(
+                    title: GrafL10n.tr("cabinet.nav.forward"),
+                    hint: GrafL10n.tr("cabinet.nav.forwardHint"),
+                    symbol: "chevron.right",
+                    enabled: controller.canGoForward && !controller.isLoading,
+                    shortcut: .forward,
+                    identifier: DesktopCabinetAccessibilityIdentifier.navigationForward,
+                    action: controller.goForward
+                )
             }
-            .buttonStyle(.plain)
-            .frame(width: 0, height: 0)
-            .opacity(0)
-            .disabled(!controller.canGoHome || controller.isLoading)
-            .keyboardShortcut(DesktopCabinetNavigationShortcut.home.key, modifiers: DesktopCabinetNavigationShortcut.home.modifiers)
-            .accessibilityHidden(true)
+
+            Rectangle()
+                .fill(DesktopDesignTokens.lineSoft)
+                .frame(width: 1, height: 14)
+                .padding(.horizontal, 6)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 2) {
+                navButton(
+                    title: GrafL10n.tr("cabinet.nav.reload"),
+                    hint: GrafL10n.tr("cabinet.nav.reloadHint"),
+                    symbol: "arrow.clockwise",
+                    enabled: controller.canReload && !controller.isLoading,
+                    shortcut: .reload,
+                    identifier: DesktopCabinetAccessibilityIdentifier.navigationReload,
+                    action: controller.reload
+                )
+                navButton(
+                    title: GrafL10n.tr("cabinet.nav.home"),
+                    hint: GrafL10n.tr("cabinet.nav.homeHint"),
+                    symbol: "house",
+                    enabled: controller.canGoHome && !controller.isLoading,
+                    shortcut: .home,
+                    identifier: DesktopCabinetAccessibilityIdentifier.navigationHome,
+                    action: controller.goHome
+                )
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("desktop-cabinet-navigation-controls")
@@ -1583,12 +1596,11 @@ private struct TitlebarNavigationCluster: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
+                .font(.system(size: Self.symbolSize, weight: .medium))
+                .frame(width: Self.buttonWidth, height: Self.buttonHeight)
+                .contentShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(enabled ? DesktopDesignTokens.text : DesktopDesignTokens.muted.opacity(0.35))
+        .buttonStyle(TitlebarNavigationButtonStyle(enabled: enabled))
         .disabled(!enabled)
         .keyboardShortcut(shortcut.key, modifiers: shortcut.modifiers)
         .help(controller.isLoading ? GrafL10n.tr("common.loadingEllipsis") : "\(title) (\(shortcut.hint))")
@@ -1600,6 +1612,40 @@ private struct TitlebarNavigationCluster: View {
                 : enabled ? GrafL10n.tr("common.available") : GrafL10n.tr("common.unavailable")
         )
         .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct TitlebarNavigationButtonStyle: ButtonStyle {
+    let enabled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        TitlebarNavigationButtonContent(
+            label: configuration.label,
+            enabled: enabled,
+            isPressed: configuration.isPressed
+        )
+    }
+}
+
+private struct TitlebarNavigationButtonContent: View {
+    let label: ButtonStyleConfiguration.Label
+    let enabled: Bool
+    let isPressed: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous)
+        let fillOpacity: Double = !enabled ? 0 : (isPressed ? 0.14 : (isHovered ? 0.08 : 0))
+        let foreground: Color = !enabled
+            ? DesktopDesignTokens.muted.opacity(0.32)
+            : (isHovered || isPressed ? DesktopDesignTokens.text : DesktopDesignTokens.muted)
+
+        label
+            .foregroundStyle(foreground)
+            .background(shape.fill(DesktopDesignTokens.text.opacity(fillOpacity)))
+            .onHover { hovering in
+                isHovered = hovering
+            }
     }
 }
 

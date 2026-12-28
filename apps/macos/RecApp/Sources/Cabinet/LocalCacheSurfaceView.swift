@@ -129,7 +129,7 @@ struct LocalCacheStatusCardView: View {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Загружаем состояние локальных копий…")
+                    Text(GrafL10n.tr("localCache.surface.loadingStatus"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

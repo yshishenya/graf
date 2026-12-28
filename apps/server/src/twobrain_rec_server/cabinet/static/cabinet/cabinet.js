@@ -7749,9 +7749,9 @@
     };
     retry.addEventListener('click',()=>queue?.pending()?queue.retry(root.dataset.state==='conflict'):load());
     return {load,disconnect,edit:values=>queue?.edit(values),async action(action,fields={}){
-      if(queue?.pending()&&!await queue.flush())return;
-      try{const current=await post(action,fields);render(current);status.textContent=current.error||current.message||'';}
-      catch(error){if(snapshot)render(snapshot);status.textContent=error?.nativeMessage||tr('settings.native_action_failed','Не удалось выполнить действие. Повторите попытку.');}
+      if(queue?.pending()&&!await queue.flush()){if(snapshot)render(snapshot);return {ok:false,message:''};}
+      try{const current=await post(action,fields);render(current);const msg=current.error||current.message||'';status.textContent=msg;return {ok:!current.error,message:msg};}
+      catch(error){if(snapshot)render(snapshot);const msg=error?.nativeMessage||tr('settings.native_action_failed','Не удалось выполнить действие. Повторите попытку.');status.textContent=msg;return {ok:false,message:msg};}
     }};
   };
 
@@ -7830,7 +7830,7 @@
     const controller=nativeSettingsQueue(root,'grafRecordingSettings',()=>recordingSettingsNonce,values,render,status,retry);
     search.addEventListener('input',filter);
     root.addEventListener('change',event=>{if(event.target===all)controller.edit(Object.fromEntries(targets.map(t=>[t.id,all.value])));else if(event.target.dataset.recordingTarget)controller.edit({[event.target.dataset.recordingTarget]:event.target.value});});
-    micSelect?.addEventListener('change',()=>{void controller.action('setMicrophone',{microphoneID:micSelect.value});});
+    micSelect?.addEventListener('change',async()=>{const res=await controller.action('setMicrophone',{microphoneID:micSelect.value});if(!res.ok&&res.message&&micNote){micNote.textContent=res.message;micNote.hidden=false;}});
     cacheOpen?.addEventListener('click',()=>{void controller.action('openLocalCache');});
     root.addEventListener('graf:recording-settings-refresh',controller.load);controller.load();
   };

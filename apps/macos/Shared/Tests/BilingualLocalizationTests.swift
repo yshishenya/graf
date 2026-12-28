@@ -481,6 +481,12 @@ final class BilingualLocalizationTests: XCTestCase {
             GrafL10n.withLocale(locale) {
                 XCTAssertEqual(DesktopMeetingShellChrome.titlebarStartLabel, expectedStart)
                 XCTAssertEqual(DesktopMeetingShellChrome.titlebarStopLabel, expectedStop)
+                XCTAssertEqual(GrafL10n.tr("common.open"), locale == .ru ? "Открыть" : "Open")
+                let loadingStatus = GrafL10n.tr("localCache.surface.loadingStatus")
+                XCTAssertNotEqual(loadingStatus, "localCache.surface.loadingStatus")
+                if locale == .en {
+                    assertNoCyrillic(loadingStatus, "localCache.surface.loadingStatus")
+                }
                 if case let .permissionsMissing(message)? = DesktopMeetingShellProblemBanner.resolve(
                     session: nil,
                     blockedReason: nil,
