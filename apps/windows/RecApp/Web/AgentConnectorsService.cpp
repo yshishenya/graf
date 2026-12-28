@@ -359,6 +359,13 @@ std::filesystem::path windowsAntigravityConfigPath() {
     return {};
 }
 
+std::filesystem::path windowsGeminiSettingsPath() {
+    if (const auto profile = envDirectory(L"USERPROFILE")) {
+        return *profile / L".gemini" / L"settings.json";
+    }
+    return {};
+}
+
 bool openWindowsUrl(std::string_view url) {
     if (!isAllowedExternalScheme(url)) return false;
     const std::wstring wide = utf8ToWide(url);
@@ -528,6 +535,7 @@ AgentConnectorsService::AgentConnectorsService(
     if (!hooks_.isVsCodeInstalled) hooks_.isVsCodeInstalled = defaults.isVsCodeInstalled;
     if (!hooks_.antigravityConfigPath) hooks_.antigravityConfigPath = defaults.antigravityConfigPath;
     if (!hooks_.antigravityDirExists) hooks_.antigravityDirExists = defaults.antigravityDirExists;
+    if (!hooks_.geminiSettingsPath) hooks_.geminiSettingsPath = defaults.geminiSettingsPath;
     if (!hooks_.openUrl) hooks_.openUrl = defaults.openUrl;
     if (!hooks_.runProcess) hooks_.runProcess = defaults.runProcess;
     if (!hooks_.cancelActiveProcess) hooks_.cancelActiveProcess = defaults.cancelActiveProcess;
@@ -550,6 +558,7 @@ AgentConnectorsService::Hooks AgentConnectorsService::nativeHooks(
         std::error_code ec;
         return std::filesystem::is_directory(configPath.parent_path(), ec) && !ec;
     };
+    hooks.geminiSettingsPath = [] { return windowsGeminiSettingsPath(); };
     hooks.openUrl = [](std::string_view url) { return openWindowsUrl(url); };
     hooks.runProcess = [cancelGeneration, processMutex, activeHandles](
                            const std::filesystem::path& executable,
@@ -578,6 +587,7 @@ AgentConnectorsService::Hooks AgentConnectorsService::nativeHooks(
     hooks.isVsCodeInstalled = [] { return false; };
     hooks.antigravityConfigPath = [] { return std::filesystem::path{}; };
     hooks.antigravityDirExists = [](const std::filesystem::path&) { return false; };
+    hooks.geminiSettingsPath = [] { return std::filesystem::path{}; };
     hooks.openUrl = [](std::string_view) { return false; };
     hooks.runProcess = [](const std::filesystem::path&, const std::vector<std::string>&,
                           std::uint32_t, std::optional<std::uint64_t>) {
@@ -756,9 +766,9 @@ bool AgentConnectorsService::hasAntigravityServer(std::string_view existingJson)
     return serverFields && serverFields->find("graf") != serverFields->end();
 }
 
-std::optional<std::string> AgentConnectorsService::mergeAntigravityMcpConfig(
-    std::string_view existingJson, std::string_view mcpEndpointUrl) {
-    if (mcpEndpointUrl.empty()) return std::nullopt;
+std::optional<std::string> mergeServerIntoMcpConfig(
+    std::string_view existingJson, std::string_view serverEntryJson) {
+    if (serverEntryJson.empty()) return std::nullopt;
     std::map<std::string, std::string> root;
     std::map<std::string, std::string> servers;
     const std::string trimmed = trimWhitespace(existingJson);
@@ -779,9 +789,16 @@ std::optional<std::string> AgentConnectorsService::mergeAntigravityMcpConfig(
             }
         }
     }
-    servers["graf"] = "{\"url\":" + quoteJsonString(mcpEndpointUrl) + "}";
+    servers["graf"] = std::string(serverEntryJson);
     root["mcpServers"] = renderFormattedServersObject(servers);
     return renderRootJsonObject(root);
+}
+
+std::optional<std::string> AgentConnectorsService::mergeAntigravityMcpConfig(
+    std::string_view existingJson, std::string_view mcpEndpointUrl) {
+    if (mcpEndpointUrl.empty()) return std::nullopt;
+    return mergeServerIntoMcpConfig(
+        existingJson, "{\"url\":" + quoteJsonString(mcpEndpointUrl) + "}");
 }
 
 std::optional<std::string> AgentConnectorsService::removeAntigravityMcpConfig(
@@ -834,6 +851,26 @@ bool AgentConnectorsService::removeAntigravityConfigFile(const std::filesystem::
     const auto updated = removeAntigravityMcpConfig(*content);
     if (!updated) return false;
     return writeFileAtomicWithBackup(configPath, *updated);
+}
+
+bool AgentConnectorsService::upsertGeminiSettingsFile(
+    const std::filesystem::path& settingsPath, std::string_view mcpEndpointUrl) {
+    if (settingsPath.empty() || mcpEndpointUrl.empty()) return false;
+    std::string existing;
+    std::error_code ec;
+    if (std::filesystem::exists(settingsPath, ec) && !ec) {
+        const auto content = readWholeFile(settingsPath);
+        if (!content) return false;
+        existing = *content;
+    }
+    const auto merged = mergeServerIntoMcpConfig(
+        existing, "{\"type\":\"http\",\"url\":" + quoteJsonString(mcpEndpointUrl) + "}");
+    if (!merged) return false;
+    return writeFileAtomicWithBackup(settingsPath, *merged);
+}
+
+bool AgentConnectorsService::removeGeminiSettingsFile(const std::filesystem::path& settingsPath) {
+    return removeAntigravityConfigFile(settingsPath);
 }
 
 std::vector<NativeSettingsBridge::AgentProviderCapability> AgentConnectorsService::detectProviders() const {
@@ -951,7 +988,8 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
             return agentConnectorsActionReply(
                 "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
         }
-        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty()) {
+        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty() &&
+            !(descriptor.id == "gemini_cli" && addResult.exitCode == 41)) {
             (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
             if (cancelGeneration_->load() != opGen) {
                 return agentConnectorsActionReply(
@@ -963,7 +1001,14 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
                     "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
             }
         }
-        if (addResult.timedOut || addResult.exitCode != 0) {
+        bool addedViaFallback = false;
+        if ((addResult.timedOut || addResult.exitCode != 0) && descriptor.id == "gemini_cli") {
+            const auto settingsPath = hooks_.geminiSettingsPath();
+            if (!settingsPath.empty() && upsertGeminiSettingsFile(settingsPath, mcpEndpointUrl_)) {
+                addedViaFallback = true;
+            }
+        }
+        if (!addedViaFallback && (addResult.timedOut || addResult.exitCode != 0)) {
             return agentConnectorsActionReply(
                 "error",
                 AppStrings::FormatUtf8(StringId::AgentCliAddFailed, {descriptor.displayName}));
@@ -1002,7 +1047,8 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
             return agentConnectorsActionReply(
                 "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
         }
-        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty()) {
+        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty() &&
+            !(descriptor.id == "gemini_cli" && addResult.exitCode == 41)) {
             (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
             if (cancelGeneration_->load() != opGen) {
                 return agentConnectorsActionReply(
@@ -1014,7 +1060,14 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
                     "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
             }
         }
-        if (addResult.timedOut || addResult.exitCode != 0) {
+        bool addedViaFallback = false;
+        if ((addResult.timedOut || addResult.exitCode != 0) && descriptor.id == "gemini_cli") {
+            const auto settingsPath = hooks_.geminiSettingsPath();
+            if (!settingsPath.empty() && upsertGeminiSettingsFile(settingsPath, mcpEndpointUrl_)) {
+                addedViaFallback = true;
+            }
+        }
+        if (!addedViaFallback && (addResult.timedOut || addResult.exitCode != 0)) {
             return agentConnectorsActionReply(
                 "error",
                 AppStrings::FormatUtf8(StringId::AgentCliAddFailed, {descriptor.displayName}));
@@ -1055,9 +1108,16 @@ std::string AgentConnectorsService::disconnectLocalProvider(const AgentConnector
             (void)hooks_.runProcess(*binary, descriptor.logoutArguments, 15, std::nullopt);
         }
         const auto result = hooks_.runProcess(*binary, descriptor.removeArguments, 15, std::nullopt);
+        bool ok = !result.timedOut && result.exitCode == 0;
+        if (!ok && descriptor.id == "gemini_cli") {
+            const auto settingsPath = hooks_.geminiSettingsPath();
+            if (!settingsPath.empty() && removeGeminiSettingsFile(settingsPath)) {
+                ok = true;
+            }
+        }
         return agentConnectorsActionReply(
-            (!result.timedOut && result.exitCode == 0) ? "disconnected" : "error",
-            (!result.timedOut && result.exitCode == 0)
+            ok ? "disconnected" : "error",
+            ok
                 ? AppStrings::FormatUtf8(StringId::AgentLocalConfigRemoved, {descriptor.displayName})
                 : AppStrings::FormatUtf8(StringId::AgentLocalConfigRemoveFailed, {descriptor.displayName}));
     }

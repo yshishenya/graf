@@ -298,4 +298,109 @@ final class EmbeddedCabinetAgentConnectorsBridgeTests: XCTestCase {
         XCTAssertEqual(afterServers["existing"], ["url": "https://other.example/mcp"])
         XCTAssertNil(afterServers["graf"])
     }
+
+    func testAntigravityHandlesEmptyZeroByteConfigAndRejectsCorruptOrNonObjectServers() async throws {
+        let tmpHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("graf-antigravity-empty-\(UUID().uuidString)")
+        let configDir = tmpHome.appendingPathComponent(".gemini/config")
+        try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpHome) }
+
+        let configFile = configDir.appendingPathComponent("mcp_config.json")
+        // Свежая установка Antigravity создаёт пустой 0-байтовый mcp_config.json.
+        try Data().write(to: configFile)
+
+        let policy = DesktopCabinetRoutePolicy(baseURL: baseURL)
+        let env = AgentConnectorEnvironment(
+            homeDirectory: tmpHome,
+            isExecutable: { _ in false },
+            fileExists: { FileManager.default.fileExists(atPath: $0) },
+            directoryEntries: { _ in [] },
+            isAppInstalled: { _, _ in false },
+            openURL: { _ in false },
+            activateApp: {},
+            processRunner: FakeProcessRunner()
+        )
+        let bridge = EmbeddedCabinetAgentConnectorsBridge(routePolicy: policy, environment: env)
+
+        let reply = await bridge.handle(
+            .init(version: 1, nonce: "n", action: "connect", provider: "antigravity")
+        )
+        XCTAssertEqual(reply["status"] as? String, "configured")
+
+        let merged = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: configFile)) as? [String: Any]
+        )
+        let servers = try XCTUnwrap(merged["mcpServers"] as? [String: [String: String]])
+        XCTAssertEqual(servers["graf"], ["url": "https://rec.2brain.pro/mcp"])
+
+        // Повреждённый JSON или не-объект mcpServers не перезаписываются.
+        let malformed = #"{"mcpServers":["bad"]}"#
+        try Data(malformed.utf8).write(to: configFile)
+        let badReply = await bridge.handle(
+            .init(version: 1, nonce: "n", action: "connect", provider: "antigravity")
+        )
+        XCTAssertEqual(badReply["status"] as? String, "error")
+        XCTAssertEqual(try String(contentsOf: configFile, encoding: .utf8), malformed)
+    }
+
+    func testGeminiCliFallsBackToSettingsJsonOnAuthExit41AndPreservesHooks() async throws {
+        let tmpHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("graf-gemini-fallback-\(UUID().uuidString)")
+        let geminiDir = tmpHome.appendingPathComponent(".gemini")
+        try FileManager.default.createDirectory(at: geminiDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpHome) }
+
+        let settingsFile = geminiDir.appendingPathComponent("settings.json")
+        let initial = #"{"hooks":{"SessionStart":[{"command":"echo hi"}]}}"#
+        try Data(initial.utf8).write(to: settingsFile)
+
+        // Код 41 воспроизводит отказ Gemini CLI без настроенного LLM-входа до запуска `mcp add/remove`.
+        let runner = FakeProcessRunner(results: [
+            AgentConnectorProcessResult(exitCode: 41),
+            AgentConnectorProcessResult(exitCode: 41),
+        ])
+        let policy = DesktopCabinetRoutePolicy(baseURL: baseURL)
+        let env = AgentConnectorEnvironment(
+            homeDirectory: tmpHome,
+            isExecutable: { $0 == "/opt/homebrew/bin/gemini" },
+            fileExists: { FileManager.default.fileExists(atPath: $0) },
+            directoryEntries: { _ in [] },
+            isAppInstalled: { _, _ in false },
+            openURL: { _ in false },
+            activateApp: {},
+            processRunner: runner
+        )
+        let bridge = EmbeddedCabinetAgentConnectorsBridge(routePolicy: policy, environment: env)
+
+        let reply = await bridge.handle(
+            .init(version: 1, nonce: "n", action: "connect", provider: "gemini_cli")
+        )
+        XCTAssertEqual(reply["status"] as? String, "configured")
+        XCTAssertTrue((reply["message"] as? String)?.contains("/mcp auth graf") == true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: settingsFile.path + ".bak"))
+
+        let merged = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: settingsFile)) as? [String: Any]
+        )
+        XCTAssertNotNil(merged["hooks"])
+        let servers = try XCTUnwrap(merged["mcpServers"] as? [String: [String: String]])
+        XCTAssertEqual(servers["graf"], ["type": "http", "url": "https://rec.2brain.pro/mcp"])
+
+        // На коде 41 не делаем лишние повторы `remove` + `add`.
+        let callsAfterConnect = await runner.recordedCalls()
+        XCTAssertEqual(callsAfterConnect.count, 1)
+
+        // Отключение при коде 41 тоже чисто убирает `graf` из settings.json, сохраняя `hooks`.
+        let removed = await bridge.handle(
+            .init(version: 1, nonce: "n", action: "disconnect_local", provider: "gemini_cli")
+        )
+        XCTAssertEqual(removed["status"] as? String, "disconnected")
+        let afterRemove = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: settingsFile)) as? [String: Any]
+        )
+        XCTAssertNotNil(afterRemove["hooks"])
+        let afterServers = try XCTUnwrap(afterRemove["mcpServers"] as? [String: Any])
+        XCTAssertNil(afterServers["graf"])
+    }
 }

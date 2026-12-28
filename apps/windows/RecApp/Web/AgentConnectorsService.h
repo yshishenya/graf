@@ -55,6 +55,7 @@ public:
         std::function<bool()> isVsCodeInstalled;
         std::function<std::filesystem::path()> antigravityConfigPath;
         std::function<bool(const std::filesystem::path&)> antigravityDirExists;
+        std::function<std::filesystem::path()> geminiSettingsPath;
         std::function<bool(std::string_view url)> openUrl;
         std::function<AgentConnectorProcessResult(
             const std::filesystem::path& executable,
@@ -99,6 +100,10 @@ public:
         const std::filesystem::path& configPath, std::string_view mcpEndpointUrl);
     [[nodiscard]] static bool removeAntigravityConfigFile(
         const std::filesystem::path& configPath);
+    [[nodiscard]] static bool upsertGeminiSettingsFile(
+        const std::filesystem::path& settingsPath, std::string_view mcpEndpointUrl);
+    [[nodiscard]] static bool removeGeminiSettingsFile(
+        const std::filesystem::path& settingsPath);
 
     [[nodiscard]] std::string handle(const NativeSettingsBridge::AgentConnectorRequest& request);
     void cancelActive() noexcept;

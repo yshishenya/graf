@@ -238,7 +238,10 @@ public struct AgentConnectorDescriptor: Sendable {
             loginArgs: [String]?,
             logoutArgs: [String]?,
             removeArgs: [String],
-            followupMessage: String?
+            followupMessage: String?,
+            fallbackConfigRelativePath: String? = nil,
+            fallbackServerKey: String? = nil,
+            fallbackServerEntry: (@Sendable (String) -> [String: String])? = nil
         )
         case jsonConfigMerge(
             relativePath: String,
@@ -279,7 +282,7 @@ public struct AgentConnectorDescriptor: Sendable {
     }
 
     public static func defaultDescriptors(
-        claudeDirectoryURL: URL = URL(string: "https://claude.ai/directory")!,
+        claudeDirectoryURL: URL = URL(string: "https://claude.ai/directory/graf")!,
         chatgptDirectoryURL: URL = URL(string: "https://chatgpt.com/plugins")!
     ) -> [AgentConnectorDescriptor] {
         [
@@ -344,7 +347,10 @@ public struct AgentConnectorDescriptor: Sendable {
                     loginArgs: nil,
                     logoutArgs: nil,
                     removeArgs: ["mcp", "remove", "--scope", "user", "graf"],
-                    followupMessage: "agentBridge.followup.geminiCli"
+                    followupMessage: "agentBridge.followup.geminiCli",
+                    fallbackConfigRelativePath: ".gemini/settings.json",
+                    fallbackServerKey: "graf",
+                    fallbackServerEntry: { url in ["type": "http", "url": url] }
                 )
             ),
             AgentConnectorDescriptor(
@@ -528,7 +534,21 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
 
-    private func upsertJsonServer(relativePath: String, serverKey: String, serverURL: String) -> Bool {
+    private func isBlankJsonData(_ data: Data) -> Bool {
+        if data.isEmpty {
+            return true
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            return false
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func upsertJsonServer(
+        relativePath: String,
+        serverKey: String,
+        serverEntry: [String: Any]
+    ) -> Bool {
         let fileURL = jsonConfigURL(relativePath: relativePath)
         let parentDir = fileURL.deletingLastPathComponent()
         do {
@@ -540,27 +560,38 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
         }
         var root: [String: Any] = [:]
         if environment.fileExists(fileURL.path) {
-            guard let existingData = try? Data(contentsOf: fileURL),
-                  let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
+            guard let existingData = try? Data(contentsOf: fileURL) else {
                 return false
             }
-            root = parsed
-            let backupURL = URL(fileURLWithPath: fileURL.path + ".bak")
-            do {
-                try writePrivateFile(existingData, to: backupURL)
-            } catch {
-                return false
+            if !isBlankJsonData(existingData) {
+                guard let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
+                    return false
+                }
+                root = parsed
+                let backupURL = URL(fileURLWithPath: fileURL.path + ".bak")
+                do {
+                    try writePrivateFile(existingData, to: backupURL)
+                } catch {
+                    return false
+                }
             }
         }
-        var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
-        servers[serverKey] = ["url": serverURL]
+        var servers: [String: Any] = [:]
+        if let rawServers = root["mcpServers"] {
+            guard let typedServers = rawServers as? [String: Any] else {
+                return false
+            }
+            servers = typedServers
+        }
+        servers[serverKey] = serverEntry
         root["mcpServers"] = servers
-        guard let outData = try? JSONSerialization.data(
+        guard var outData = try? JSONSerialization.data(
             withJSONObject: root,
             options: [.prettyPrinted, .sortedKeys]
         ) else {
             return false
         }
+        outData.append(0x0A)
         do {
             try writePrivateFile(outData, to: fileURL)
             return true
@@ -571,10 +602,24 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
 
     private func removeJsonServer(relativePath: String, serverKey: String) -> Bool {
         let fileURL = jsonConfigURL(relativePath: relativePath)
-        guard environment.fileExists(fileURL.path),
-              let existingData = try? Data(contentsOf: fileURL),
-              var root = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
+        guard environment.fileExists(fileURL.path) else {
+            return true
+        }
+        guard let existingData = try? Data(contentsOf: fileURL) else {
             return false
+        }
+        if isBlankJsonData(existingData) {
+            return true
+        }
+        guard var root = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
+            return false
+        }
+        var servers: [String: Any] = [:]
+        if let rawServers = root["mcpServers"] {
+            guard let typedServers = rawServers as? [String: Any] else {
+                return false
+            }
+            servers = typedServers
         }
         let backupURL = URL(fileURLWithPath: fileURL.path + ".bak")
         do {
@@ -582,15 +627,15 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
         } catch {
             return false
         }
-        var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
         servers.removeValue(forKey: serverKey)
         root["mcpServers"] = servers
-        guard let outData = try? JSONSerialization.data(
+        guard var outData = try? JSONSerialization.data(
             withJSONObject: root,
             options: [.prettyPrinted, .sortedKeys]
         ) else {
             return false
         }
+        outData.append(0x0A)
         do {
             try writePrivateFile(outData, to: fileURL)
             return true
@@ -616,7 +661,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 configured = false
                 canAutoLogin = false
                 canDisconnectLocal = false
-            case .localCli(let binaryName, _, let loginArgs, _, _, _):
+            case .localCli(let binaryName, _, let loginArgs, _, _, _, _, _, _):
                 installed = resolveBinaryPath(named: binaryName) != nil
                 configured = installed
                 canAutoLogin = loginArgs != nil
@@ -702,7 +747,17 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                     : GrafL10n.format("agentBridge.deeplinkOpenFailed", ["app": descriptor.displayName]),
             ]
 
-        case .localCli(let binaryName, let addArgs, let loginArgs, _, let removeArgs, let followupMessage):
+        case .localCli(
+            let binaryName,
+            let addArgs,
+            let loginArgs,
+            _,
+            let removeArgs,
+            let followupMessage,
+            let fallbackConfigRelativePath,
+            let fallbackServerKey,
+            let fallbackServerEntry
+        ):
             guard let binaryPath = resolveBinaryPath(named: binaryName) else {
                 return [
                     "version": 1,
@@ -733,7 +788,9 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             if addResult.cancelled || operationGeneration != generation {
                 return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
             }
-            if !addResult.timedOut && addResult.exitCode != 0 {
+            // Код 41 у Gemini CLI означает отсутствие авторизации LLM в settings.json ещё до запуска `mcp add` —
+            // повторять `remove` + `add` бессмысленно, переходим сразу к безопасному резервному обновлению JSON.
+            if !addResult.timedOut && addResult.exitCode != 0 && !(fallbackConfigRelativePath != nil && addResult.exitCode == 41) {
                 // Повторное подключение при уже добавленной записи `graf` (например, после отмены входа):
                 // удаляем старую запись в том же scope и повторяем `add` один раз.
                 _ = await environment.processRunner.run(
@@ -757,7 +814,20 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                     return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
                 }
             }
+            var addedViaFallback = false
             if addResult.timedOut || addResult.exitCode != 0 {
+                if let fallbackPath = fallbackConfigRelativePath,
+                   let fallbackKey = fallbackServerKey,
+                   let buildEntry = fallbackServerEntry,
+                   upsertJsonServer(
+                       relativePath: fallbackPath,
+                       serverKey: fallbackKey,
+                       serverEntry: buildEntry(serverURL)
+                   ) {
+                    addedViaFallback = true
+                }
+            }
+            if !addedViaFallback && (addResult.timedOut || addResult.exitCode != 0) {
                 return [
                     "version": 1,
                     "status": "error",
@@ -809,7 +879,11 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             ]
 
         case .jsonConfigMerge(let relativePath, _, _, let serverKey, let followupMessage):
-            let ok = upsertJsonServer(relativePath: relativePath, serverKey: serverKey, serverURL: serverURL)
+            let ok = upsertJsonServer(
+                relativePath: relativePath,
+                serverKey: serverKey,
+                serverEntry: ["url": serverURL]
+            )
             return [
                 "version": 1,
                 "status": ok ? "configured" : "error",
@@ -826,7 +900,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
 
     private func disconnectLocal(_ descriptor: AgentConnectorDescriptor) async -> [String: Any] {
         switch descriptor.kind {
-        case .localCli(let binaryName, _, _, let logoutArgs, let removeArgs, _):
+        case .localCli(let binaryName, _, _, let logoutArgs, let removeArgs, _, let fallbackConfigRelativePath, let fallbackServerKey, _):
             guard let binaryPath = resolveBinaryPath(named: binaryName) else {
                 return ["version": 1, "status": "error", "message": GrafL10n.format("agentBridge.notFound", ["app": descriptor.displayName])]
             }
@@ -847,7 +921,12 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 timeoutSeconds: 15,
                 trackCancellation: false
             )
-            let ok = !removed.timedOut && removed.exitCode == 0
+            var ok = !removed.timedOut && removed.exitCode == 0
+            if !ok,
+               let fallbackPath = fallbackConfigRelativePath,
+               let fallbackKey = fallbackServerKey {
+                ok = removeJsonServer(relativePath: fallbackPath, serverKey: fallbackKey)
+            }
             return [
                 "version": 1,
                 "status": ok ? "disconnected" : "error",
