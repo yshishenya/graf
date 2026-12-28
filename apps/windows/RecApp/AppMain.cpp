@@ -139,7 +139,7 @@ using graf::windows::shellHighContrast;
 using graf::windows::applyWindowChrome;
 using graf::windows::AppLocale;
 using graf::windows::AppLocaleMode;
-using graf::windows::AppStrings;
+namespace AppStrings = graf::windows::AppStrings;
 using graf::windows::StringId;
 using namespace graf::windows::app;
 
