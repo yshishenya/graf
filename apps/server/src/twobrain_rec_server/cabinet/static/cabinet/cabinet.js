@@ -11207,6 +11207,99 @@
     const uninstalledGroup = root.querySelector("[data-agent-uninstalled-group]");
     const connectionsList = root.querySelector("[data-agent-connections-list]");
     const connectionsEmpty = root.querySelector("[data-agent-connections-empty]");
+    const connectionsCount = root.querySelector("[data-agent-connections-count]");
+    const SVG_NS = "http://www.w3.org/2000/svg";
+
+    const createSvgEl = (tag, attrs) => {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [key, val] of Object.entries(attrs)) el.setAttribute(key, String(val));
+      return el;
+    };
+
+    const createProviderIconTile = (providerId) => {
+      const tile = document.createElement("span");
+      tile.className = "agent-icon-tile";
+      tile.setAttribute("aria-hidden", "true");
+      const svg = createSvgEl("svg", {
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.8",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      });
+      const id = providerId || "default";
+      if (id === "claude_web") {
+        svg.append(createSvgEl("path", { d: "M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" }));
+      } else if (id === "chatgpt_web") {
+        svg.append(
+          createSvgEl("circle", { cx: "12", cy: "8.5", r: "3.6" }),
+          createSvgEl("circle", { cx: "8.8", cy: "14", r: "3.6" }),
+          createSvgEl("circle", { cx: "15.2", cy: "14", r: "3.6" })
+        );
+      } else if (id === "claude_code") {
+        svg.append(
+          createSvgEl("rect", { x: "3", y: "4", width: "18", height: "16", rx: "3" }),
+          createSvgEl("path", { d: "m8 9.5 3 2.5-3 2.5M13 14.5h3" })
+        );
+      } else if (id === "codex") {
+        svg.append(createSvgEl("path", { d: "m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12" }));
+      } else if (id === "cursor") {
+        svg.append(createSvgEl("path", { d: "M5.5 4.5 19 10.6l-6.2 2.2-2.2 6.2z" }));
+      } else if (id === "vscode") {
+        svg.append(
+          createSvgEl("path", { d: "m16.5 4 4 2v12l-4 2-12-9.5 12-6.5z" }),
+          createSvgEl("path", { d: "M16.5 4v16" }),
+          createSvgEl("path", { d: "M4.5 14.5 16.5 20" })
+        );
+      } else if (id === "gemini_cli") {
+        svg.append(
+          createSvgEl("path", {
+            d: "M12 3c1.2 4.8 4.2 7.8 9 9-4.8 1.2-7.8 4.2-9 9-1.2-4.8-4.2-7.8-9-9 4.8-1.2 7.8-4.2 9-9z",
+          })
+        );
+      } else if (id === "antigravity") {
+        svg.append(
+          createSvgEl("path", { d: "M5 18.5 12 4.5l7 14" }),
+          createSvgEl("path", { d: "M8.5 14.5c2.2-1.4 4.8-1.4 7 0" })
+        );
+      } else if (id === "raycast") {
+        svg.append(
+          createSvgEl("path", { d: "M12 4 20 12l-8 8-8-8z" }),
+          createSvgEl("path", { d: "m9.5 14.5 5-5" })
+        );
+      } else if (id === "windsurf") {
+        svg.append(
+          createSvgEl("path", { d: "M3 9.5c2.5-2 5-2 7.5 0s5 2 7.5 0c1-.8 2-1.2 3-1.2" }),
+          createSvgEl("path", { d: "M3 15c2.5-2 5-2 7.5 0s5 2 7.5 0c1-.8 2-1.2 3-1.2" })
+        );
+      } else {
+        svg.append(
+          createSvgEl("path", { d: "M10 13a5 5 0 0 0 7.54.54l2.5-2.5a5 5 0 0 0-7.07-7.07l-1.5 1.5" }),
+          createSvgEl("path", { d: "M14 11a5 5 0 0 0-7.54-.54l-2.5 2.5a5 5 0 0 0 7.07 7.07l1.5-1.5" })
+        );
+      }
+      tile.append(svg);
+      return tile;
+    };
+
+    const createVerifiedIcon = () => {
+      const svg = createSvgEl("svg", {
+        class: "agent-trust__icon",
+        viewBox: "0 0 16 16",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.8",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true",
+      });
+      svg.append(
+        createSvgEl("circle", { cx: "8", cy: "8", r: "6.25" }),
+        createSvgEl("path", { d: "m5.3 8.1 1.8 1.8 3.6-3.7" })
+      );
+      return svg;
+    };
     let knownIds = new Set(
       [...root.querySelectorAll("[data-agent-connection-id]")].map((el) => el.dataset.agentConnectionId)
     );
@@ -11258,36 +11351,46 @@
         row.dataset.agentConnected = isConn ? "true" : "false";
         const badge = row.querySelector("[data-agent-connected-badge]");
         if (badge) badge.hidden = !isConn;
+        const pendingNote = row.querySelector("[data-agent-pending-note]");
+        if (pendingNote) pendingNote.hidden = isConn;
       });
+      if (connectionsCount) connectionsCount.textContent = String(items.length);
 
       const changed = prevIds.size !== nextIds.size || [...nextIds].some((id) => !prevIds.has(id));
       if (changed) {
         connectionsList.replaceChildren();
         for (const item of items) {
           const li = document.createElement("li");
-          li.className = "settings-list-item";
+          li.className = "settings-list-item agent-connection-row";
           li.dataset.agentConnectionId = item.id;
           if (item.provider_id) li.dataset.agentConnectionProvider = item.provider_id;
+          const main = document.createElement("div");
+          main.className = "agent-provider-row__main";
+          main.append(createProviderIconTile(item.provider_id));
           const content = document.createElement("div");
-          content.className = "settings-list-item__content";
+          content.className = "settings-list-item__content agent-provider-row__body";
           const head = document.createElement("div");
           head.className = "agent-provider-row__head";
           const title = document.createElement("span");
           title.className = "settings-list-item__title";
           title.textContent = item.name;
           head.append(title);
-          const badge = document.createElement("span");
+          const trust = document.createElement("span");
           if (item.verified_host && item.verified_label) {
-            badge.className = "agent-badge agent-badge--verified";
-            badge.textContent = tr("agents.verified_badge", "Проверен · {label}", { label: item.verified_label });
+            trust.className = "agent-trust agent-trust--verified";
+            trust.title = item.verified_host;
+            const label = document.createElement("span");
+            label.textContent = tr("agents.verified_badge", "Проверен · {label}", { label: item.verified_label });
+            trust.append(createVerifiedIcon(), label);
           } else if (item.verified_host) {
-            badge.className = "agent-badge agent-badge--unverified";
-            badge.textContent = tr("agents.domain_badge", "Домен · {host}", { host: item.verified_host });
+            trust.className = "agent-trust agent-trust--caution";
+            trust.title = item.verified_host;
+            trust.textContent = tr("agents.domain_badge", "Домен · {host}", { host: item.verified_host });
           } else {
-            badge.className = "agent-badge agent-badge--unverified";
-            badge.textContent = tr("agents.unverified_name", "Название не проверено");
+            trust.className = "agent-trust agent-trust--caution";
+            trust.textContent = tr("agents.unverified_name", "Название не проверено");
           }
-          head.append(badge);
+          head.append(trust);
           const desc = document.createElement("span");
           desc.className = "settings-list-item__desc";
           const usedPart = item.last_used
@@ -11299,6 +11402,7 @@
             used: usedPart,
           });
           content.append(head, desc);
+          main.append(content);
 
           const actions = document.createElement("div");
           actions.className = "agent-provider-row__actions";
@@ -11332,7 +11436,7 @@
           btn.textContent = tr("agents.disconnect", "Отключить");
           form.append(btn);
           actions.append(form);
-          li.append(content, actions);
+          li.append(main, actions);
           connectionsList.append(li);
         }
         connectionsList.hidden = items.length === 0;

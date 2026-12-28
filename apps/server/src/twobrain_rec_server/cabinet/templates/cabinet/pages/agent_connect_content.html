@@ -1,29 +1,48 @@
 {% import "cabinet/components/sections.html" as sections %}
 {% import "cabinet/components/primitives.html" as ui %}
+{% import "cabinet/components/icons.html" as icons %}
+{% import "cabinet/components/agent_icons.html" as agent_icons %}
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
-  <div class="cabinet-workspace settings-page">
+  <div class="cabinet-workspace settings-page settings-page--agent-consent">
     <div class="settings-page__content">
     {{ ui.settings_header(_("Подключение агента", "Connect AI agent")) }}
     {% if pending %}
-    <section class="settings-section cabinet-card" aria-labelledby="agent-consent-title">
-      <h2 id="agent-consent-title">{{ _("Разрешить доступ к вашим встречам?", "Allow access to your meetings?") }}</h2>
-      {% if verified_host and verified_label %}
-      <p>{{ _("Программа", "App") }} <strong>«{{ client_name }}»</strong> <span class="agent-badge agent-badge--verified">{{ _("Проверен домен {label} ({host})", "Verified domain {label} ({host})", label=verified_label, host=verified_host) }}</span>. {{ _("Ответ получит:", "Redirect destination:") }} <strong>{{ destination }}</strong>.</p>
-      {% elif verified_host %}
-      <p>{{ _("Программа", "App") }} <strong>«{{ client_name }}»</strong> <span class="agent-badge agent-badge--unverified">{{ _("Домен {host} (сторонний клиент)", "Domain {host} (third-party client)", host=verified_host) }}</span>. {{ _("Ответ получит:", "Redirect destination:") }} <strong>{{ destination }}</strong>.</p>
-      {% else %}
-      <p>{{ _("Программа называет себя «{name}»", 'An app calling itself "{name}"', name=client_name) }} <span class="muted">({{ _("название не проверено", "name unverified") }})</span>. {{ _("Ответ получит:", "Redirect destination:") }} <strong>{{ destination }}</strong>.</p>
-      {% endif %}
-      <p>{{ _("Разрешайте, только если вы сами сейчас подключаете эту программу.", "Only approve if you are connecting this app yourself right now.") }}</p>
-      <ul class="settings-prose">
+    <section class="settings-section agent-consent-section" aria-labelledby="agent-consent-title">
+      <div class="agent-consent-intro">
+        <h2 id="agent-consent-title">{{ _("Разрешить доступ к вашим встречам?", "Allow access to your meetings?") }}</h2>
+        <p class="muted">{{ _("Разрешайте, только если вы сами сейчас подключаете эту программу.", "Only approve if you are connecting this app yourself right now.") }}</p>
+      </div>
+
+      <div class="agent-consent-summary">
+        <div class="agent-consent-summary__row">
+          <span class="agent-consent-summary__label">{{ _("Программа", "App") }}</span>
+          <div class="agent-consent-summary__value">
+            <strong>«{{ client_name }}»</strong>
+            {% if verified_host and verified_label %}
+            <span class="agent-trust agent-trust--verified">{{ agent_icons.verified_icon() }}<span>{{ _("Проверен домен {label} ({host})", "Verified domain {label} ({host})", label=verified_label, host=verified_host) }}</span></span>
+            {% elif verified_host %}
+            <span class="agent-trust agent-trust--caution">{{ _("Домен {host} (сторонний клиент)", "Domain {host} (third-party client)", host=verified_host) }}</span>
+            {% else %}
+            <span class="agent-trust agent-trust--caution">({{ _("название не проверено", "name unverified") }})</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="agent-consent-summary__row">
+          <span class="agent-consent-summary__label">{{ _("Ответ получит", "Redirect destination") }}</span>
+          <strong class="agent-consent-summary__value">{{ destination }}</strong>
+        </div>
+      </div>
+
+      <ul class="agent-consent-rules">
         <li>{{ _("Агент увидит все, что вы видите в кабинете: названия, даты, участников, итоги и расшифровки встреч, включая чужие встречи, которыми с вами поделились.", "The agent can read everything visible in your workspace: titles, dates, participants, AI Notes, and transcripts, including meetings shared with you.") }}</li>
         <li>{{ _("Кроме выбранного пространства он получит встречи, которыми с вами поделились лично, из любых пространств.", "In addition to the selected workspace, it can read meetings shared directly with you from any workspace.") }}</li>
         <li>{{ _("Тексты будут передаваться в тот ИИ-сервис, которым пользуется эта программа. GRAF не контролирует, где и как долго этот сервис хранит полученные тексты.", "Text will be sent to the AI service used by this app. GRAF does not control where or how long that service retains it.") }}</li>
         <li>{{ _("Аудио агент не получает и ничего изменить не может.", "The agent never receives audio and cannot modify or delete anything.") }}</li>
         <li>{{ _("Доступ действует, пока вы его не отключите: «Настройки» → «ИИ-агенты».", "Access remains active until you revoke it in Settings → AI Agents.") }}</li>
       </ul>
+
       {% if spaces %}
-      <form class="settings-confirmation-form" action="/connect-agent" method="post" data-agent-consent-form>
+      <form class="settings-confirmation-form agent-consent-form" action="/connect-agent" method="post" data-agent-consent-form>
         {{ sections.csrf_field(csrf_token) }}
         <input type="hidden" name="request" value="{{ pending.id }}">
         {% if spaces|length == 1 %}
@@ -40,7 +59,7 @@
           <button class="button quiet" type="submit" name="decision" value="deny" data-agent-consent-submit>{{ _("Отмена", "Cancel") }}</button>
         </div>
         {% if is_local_destination %}
-        <p class="muted agent-consent-local-note">{{ _("После нажатия браузер передаст код программе и откроет ее окно подтверждения — эту вкладку можно просто закрыть.", "After clicking, your browser will pass the code to the app and open its confirmation window — you can close this tab.") }}</p>
+        <p class="muted agent-consent-local-note">{{ icons.icon("info") }}<span>{{ _("После нажатия браузер передаст код программе и откроет ее окно подтверждения — эту вкладку можно просто закрыть.", "After clicking, your browser will pass the code to the app and open its confirmation window — you can close this tab.") }}</span></p>
         {% endif %}
       </form>
       {% else %}
@@ -48,7 +67,7 @@
       {% endif %}
     </section>
     {% else %}
-    <section class="settings-section cabinet-card" role="status">
+    <section class="settings-section" role="status">
       <h2>{{ _("Запрос на подключение устарел", "Connection request expired") }}</h2>
       <p class="muted">{{ _("Запустите подключение в программе еще раз.", "Start the connection again from your app.") }}</p>
     </section>

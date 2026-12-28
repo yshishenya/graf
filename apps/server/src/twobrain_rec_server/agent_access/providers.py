@@ -16,12 +16,13 @@ ProviderKind = Literal["web_catalog", "ide_deeplink", "local_cli", "local_config
 KNOWN_VERIFIED_HOSTS: dict[str, str] = {
     "claude.ai": "Claude",
     "anthropic.com": "Anthropic",
-    "chatgpt.com": "ChatGPT",
+    "chatgpt.com": "OpenAI",
     "openai.com": "OpenAI",
     "cursor.com": "Cursor",
     "cursor.sh": "Cursor",
     "code.visualstudio.com": "VS Code",
     "visualstudio.com": "VS Code",
+    "vscode.dev": "VS Code",
     "antigravity.google": "Antigravity",
     "raycast.com": "Raycast",
     "windsurf.com": "Windsurf",
@@ -57,6 +58,7 @@ class AgentProviderCard:
     config_snippet: str | None = None
     plugin_command: str | None = None
     manual_note: str | None = None
+    status_note: str | None = None
     verified_hosts: tuple[str, ...] = ()
     name_markers: tuple[str, ...] = ()
     secondary: bool = False
@@ -85,8 +87,8 @@ def build_agent_providers(
     plugin_repo_url: str = "https://github.com/yshishenya/graf-mcp-plugin",
 ) -> tuple[AgentProviderCard, ...]:
     """Build the ordered provider catalog. Adding a new agent only appends one descriptor here."""
-    claude_href = (claude_directory_url or "https://claude.ai/directory").strip()
-    chatgpt_href = (chatgpt_directory_url or "https://chatgpt.com/plugins").strip()
+    claude_href = (claude_directory_url or "https://claude.ai/directory/graf").strip()
+    chatgpt_href = chatgpt_directory_url.strip() if chatgpt_directory_url else None
     antigravity_snippet = json.dumps(
         {"mcpServers": {"graf": {"url": server_url}}},
         indent=2,
@@ -110,10 +112,8 @@ def build_agent_providers(
             desktop_action_label=t("Открыть в Claude", "Open in Claude"),
             href=claude_href,
             manual_note=t(
-                "Откройте каталог коннекторов Claude и нажмите Connect у GRAF. "
-                "Если подключаете вручную: Customize → Connectors → Add custom connector и вставьте адрес сервера.",
-                "Open the Claude Connectors directory and click Connect next to GRAF. "
-                "To connect manually: Customize → Connectors → Add custom connector and paste the server URL.",
+                "Если подключаете вручную: Customize → Connectors → Add custom connector и вставьте адрес сервера ниже.",
+                "To connect manually: Customize → Connectors → Add custom connector and paste the server URL below.",
             ),
             verified_hosts=("claude.ai", "anthropic.com"),
             name_markers=("claude",),
@@ -129,11 +129,23 @@ def build_agent_providers(
             action_label=t("Открыть в ChatGPT", "Open in ChatGPT"),
             desktop_action_label=t("Открыть в ChatGPT", "Open in ChatGPT"),
             href=chatgpt_href,
-            manual_note=t(
-                "Установите GRAF из каталога плагинов OpenAI и подтвердите вход. "
-                "В корпоративном пространстве ChatGPT установку может разрешать только администратор.",
-                "Install GRAF from the OpenAI plugin directory and confirm sign-in. "
-                "In enterprise ChatGPT workspaces, installation may require an administrator.",
+            status_note=None
+            if chatgpt_href
+            else t("Плагин на проверке OpenAI", "Plugin under OpenAI review"),
+            manual_note=(
+                t(
+                    "Откройте GRAF в каталоге плагинов OpenAI и подтвердите вход. "
+                    "В корпоративном пространстве установку может разрешать только администратор.",
+                    "Open GRAF in the OpenAI plugin directory and confirm sign-in. "
+                    "In enterprise ChatGPT workspaces, installation may require an administrator.",
+                )
+                if chatgpt_href
+                else t(
+                    "Пока плагин проходит проверку OpenAI, подключите GRAF вручную: "
+                    "в настройках ChatGPT откройте Connectors / Apps → Add custom connector и вставьте адрес сервера ниже.",
+                    "While the plugin is under OpenAI review, connect GRAF manually: "
+                    "open ChatGPT Settings → Connectors / Apps → Add custom connector and paste the server URL below.",
+                )
             ),
             verified_hosts=("chatgpt.com", "openai.com"),
             name_markers=("chatgpt", "openai"),
@@ -192,7 +204,7 @@ def build_agent_providers(
             action_label=t("Подключить в VS Code", "Connect in VS Code"),
             desktop_action_label=t("Подключить", "Connect"),
             href=build_vscode_deeplink(server_url),
-            verified_hosts=("code.visualstudio.com", "visualstudio.com"),
+            verified_hosts=("code.visualstudio.com", "visualstudio.com", "vscode.dev"),
             name_markers=("visual studio code", "vs code", "vscode"),
         ),
         AgentProviderCard(

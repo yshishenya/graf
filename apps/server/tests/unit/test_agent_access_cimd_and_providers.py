@@ -193,11 +193,14 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
 
     assert known_verified_host_label("claude.ai") == "Claude"
     assert known_verified_host_label("auth.openai.com") == "OpenAI"
+    assert known_verified_host_label("chatgpt.com") == "OpenAI"
+    assert known_verified_host_label("vscode.dev") == "VS Code"
     assert known_verified_host_label("raycast.com") == "Raycast"
     assert known_verified_host_label("windsurf.com") == "Windsurf"
     assert known_verified_host_label("unknown.example") is None
     assert match_connection_provider_id(client_name="Claude Code", verified_host="claude.ai", providers=providers) == "claude_code"
     assert match_connection_provider_id(client_name="Codex", verified_host="chatgpt.com", providers=providers) == "codex"
+    assert match_connection_provider_id(client_name="Visual Studio Code", verified_host="vscode.dev", providers=providers) == "vscode"
     assert match_connection_provider_id(client_name="Custom", verified_host="claude.ai", providers=providers) == "claude_web"
     assert match_connection_provider_id(client_name="Raycast", verified_host="raycast.com", providers=providers) == "raycast"
     assert match_connection_provider_id(client_name="Windsurf", verified_host="windsurf.com", providers=providers) == "windsurf"
@@ -205,6 +208,16 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
     assert match_connection_provider_id(client_name="Claude", verified_host="evil.example", providers=providers) is None
     # DCR client without verified_host falls back to best-effort name match.
     assert match_connection_provider_id(client_name="Claude Code", verified_host=None, providers=providers) == "claude_code"
+
+    claude_web = next(p for p in providers if p.id == "claude_web")
+    chatgpt_web = next(p for p in providers if p.id == "chatgpt_web")
+    assert claude_web.href == "https://claude.ai/directory/graf"
+    assert chatgpt_web.href is None
+    assert chatgpt_web.status_note == "Плагин на проверке OpenAI"
+    with_chatgpt = build_agent_providers(server_url, chatgpt_directory_url="https://chatgpt.com/g/graf")
+    chatgpt_live = next(p for p in with_chatgpt if p.id == "chatgpt_web")
+    assert chatgpt_live.href == "https://chatgpt.com/g/graf"
+    assert chatgpt_live.status_note is None
 
 
 def test_review_demo_settings_validation_and_expiry() -> None:
