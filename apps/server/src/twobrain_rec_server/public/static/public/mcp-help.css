@@ -1,0 +1,439 @@
+/* Выделенные стили страницы справки и настройки GRAF MCP (/help/mcp) без чипсов. */
+.mcp-help-page .quality-width {
+  width: min(980px, calc(100% - 48px));
+  max-width: none;
+}
+.mcp-help-page .guides-intro {
+  padding: 64px 0 68px;
+}
+.mcp-help-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-bottom: 20px;
+}
+.mcp-help-hero-meta .eyebrow {
+  margin: 0;
+}
+.mcp-lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #d4bdff;
+  font-size: 14px;
+  font-weight: 560;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.mcp-lang-switch:hover {
+  color: #ffffff;
+}
+.mcp-help-page .quality-body {
+  padding: 44px 0 80px;
+  font-size: 16px;
+  line-height: 1.65;
+}
+.mcp-help-page .quality-body h2 {
+  margin: 56px 0 12px;
+  font-size: clamp(24px, 2.8vw, 32px);
+  line-height: 1.2;
+  letter-spacing: -.028em;
+}
+.mcp-help-page .quality-body h3 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  line-height: 1.3;
+  letter-spacing: -.015em;
+}
+.mcp-section-lead {
+  margin: 0 0 24px;
+  max-width: 68ch;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+/* Карточка адреса MCP-сервера и ключевых параметров */
+.mcp-endpoint-card {
+  margin: 0;
+  padding: 28px 30px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--white);
+  box-shadow: 0 10px 30px rgba(11, 16, 26, .04);
+}
+.mcp-endpoint-card__label {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 680;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.mcp-code-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f5f6f8;
+  min-width: 0;
+}
+.mcp-code-bar__code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  padding: 5px 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  color: var(--ink);
+  scrollbar-width: thin;
+}
+.mcp-copy-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid rgba(13, 18, 29, .16);
+  border-radius: 9px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.mcp-copy-btn[hidden] {
+  display: none;
+}
+.mcp-copy-btn:hover {
+  background: #f3effb;
+  border-color: #8c5cff;
+}
+.mcp-copy-btn:focus-visible {
+  outline: 3px solid #6944b4;
+  outline-offset: 2px;
+}
+.mcp-copy-status {
+  font-size: 13px;
+  font-weight: 600;
+  color: #066e58;
+  padding-inline: 4px;
+}
+.mcp-facts-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px 24px;
+  margin: 22px 0 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.mcp-facts-strip dt {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.mcp-facts-strip dd {
+  margin: 5px 0 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* Сетка карточек подключения клиентов */
+.mcp-client-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-client-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--white);
+  min-width: 0;
+}
+.mcp-client-card--wide {
+  grid-column: 1 / -1;
+}
+.mcp-client-card__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mcp-client-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f5f6f8;
+  color: var(--ink);
+}
+.mcp-client-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.mcp-client-card__titles {
+  min-width: 0;
+}
+.mcp-client-card__titles h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.mcp-client-card__sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.mcp-client-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+.mcp-client-card__footer {
+  margin-top: auto;
+  padding-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.mcp-help-page .quality-body a.mcp-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: #6944b4;
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 620;
+  text-decoration: none;
+  transition: background-color .15s ease;
+}
+.mcp-help-page .quality-body a.mcp-btn-primary:hover {
+  background: #5835a3;
+  color: #ffffff;
+}
+.mcp-help-page .quality-body a.mcp-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 18px;
+  border: 1px solid rgba(105, 68, 180, .32);
+  border-radius: 11px;
+  background: var(--white);
+  color: #4b2d92;
+  font-size: 14.5px;
+  font-weight: 620;
+  text-decoration: none;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.mcp-help-page .quality-body a.mcp-btn-secondary:hover {
+  background: #f3effb;
+  border-color: #6944b4;
+  color: #3a1f78;
+}
+.mcp-client-card__meta {
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.mcp-client-card .mcp-code-bar {
+  margin-top: auto;
+}
+
+/* Сетка инструментов только на чтение */
+.mcp-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-tools-grid li {
+  margin: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--white);
+}
+.mcp-tools-grid code {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 14px;
+  font-weight: 650;
+  color: #4f3199;
+}
+.mcp-tools-grid p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+/* Блок приватности */
+.mcp-privacy-card {
+  margin: 0;
+  padding: 24px 28px;
+  border: 1px solid var(--line);
+  border-left: 4px solid #6944b4;
+  border-radius: 18px;
+  background: var(--white);
+  display: grid;
+  gap: 12px;
+}
+.mcp-privacy-card p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+/* Сбалансированный блок конверсии (контрастные primary + secondary кнопки) */
+.mcp-help-page .quality-body .mcp-offer-card {
+  margin: 44px 0 0;
+  padding: 30px 32px;
+  border: 1px solid rgba(105, 68, 180, .2);
+  border-radius: 22px;
+  background: #f3effb;
+}
+.mcp-offer-card h2 {
+  margin: 0 0 10px;
+  font-size: 24px;
+}
+.mcp-offer-card p {
+  margin: 0;
+  max-width: 68ch;
+  color: #2f2a42;
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+.mcp-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+/* Англоязычная секция (#en) и каталоги */
+.mcp-en-section {
+  margin: 56px 0 0;
+  padding: 34px 36px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--white);
+  scroll-margin-top: 24px;
+}
+.mcp-help-page .quality-body .mcp-en-section h2 {
+  margin: 8px 0 12px;
+}
+.mcp-help-page .quality-body .mcp-en-section h3 {
+  margin: 32px 0 12px;
+  font-size: 18px;
+}
+.mcp-help-page .quality-body .mcp-en-section .mcp-client-card h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.mcp-en-section .mcp-endpoint-card {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.mcp-en-section .mcp-client-card {
+  background: #f8f9fb;
+}
+.mcp-directories-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-directories-grid li {
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.mcp-directories-grid strong {
+  display: block;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.mcp-support-row {
+  margin: 40px 0 0;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 15px;
+}
+
+@media (max-width: 780px) {
+  .mcp-facts-strip,
+  .mcp-client-grid,
+  .mcp-tools-grid,
+  .mcp-directories-grid {
+    grid-template-columns: 1fr;
+  }
+  .mcp-en-section {
+    padding: 24px 20px;
+  }
+}
+@media (max-width: 540px) {
+  .mcp-help-page .quality-width {
+    width: calc(100% - 32px);
+  }
+  .mcp-endpoint-card,
+  .mcp-client-card,
+  .mcp-privacy-card,
+  .mcp-help-page .quality-body .mcp-offer-card {
+    padding: 20px;
+  }
+  .mcp-offer-actions {
+    display: grid;
+  }
+  .mcp-help-page .quality-body a.mcp-btn-primary,
+  .mcp-help-page .quality-body a.mcp-btn-secondary {
+    width: 100%;
+  }
+}
