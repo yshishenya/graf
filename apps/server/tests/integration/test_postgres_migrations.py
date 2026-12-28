@@ -18,7 +18,6 @@ from twobrain_rec_server.config import Settings, get_settings
 from twobrain_rec_server.db.models import (
     Organization,
     RegisteredDevice,
-    UserIdentity,
     Workspace,
     WorkspaceMembership,
 )
@@ -110,23 +109,34 @@ async def _seed_identity(sessionmaker) -> None:
     async with sessionmaker() as db:
         db.add(Organization(id=ORG_ID, slug="local-org", name="Local Org"))
         await db.flush()
-        db.add_all(
-            [
-                Workspace(
-                    id=WORKSPACE_ID,
-                    organization_id=ORG_ID,
-                    slug="local-workspace",
-                    name="Моё пространство",
-                    kind="personal",
-                    owner_user_id=USER_ID,
-                ),
-                UserIdentity(
-                    id=USER_ID,
-                    organization_id=ORG_ID,
-                    external_subject=str(USER_ID),
-                    display_name="Local User",
-                ),
-            ]
+        # Insert explicit baseline columns so historical migration tests (e.g. rev 0091)
+        # do not fail when newer ORM columns (such as 0126 locale_mode) are not yet added.
+        await db.execute(
+            text(
+                """
+                INSERT INTO user_identities (
+                    id, organization_id, external_subject, display_name, status
+                ) VALUES (
+                    :id, :organization_id, :external_subject, :display_name, 'active'
+                )
+                """
+            ),
+            {
+                "id": USER_ID,
+                "organization_id": ORG_ID,
+                "external_subject": str(USER_ID),
+                "display_name": "Local User",
+            },
+        )
+        db.add(
+            Workspace(
+                id=WORKSPACE_ID,
+                organization_id=ORG_ID,
+                slug="local-workspace",
+                name="Моё пространство",
+                kind="personal",
+                owner_user_id=USER_ID,
+            )
         )
         await db.flush()
         db.add_all(

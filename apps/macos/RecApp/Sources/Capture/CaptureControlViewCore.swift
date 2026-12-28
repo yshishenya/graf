@@ -204,7 +204,7 @@ public enum CaptureControlView {
 }
 
 /// Изолированный наблюдатель уровней для верхней капсулы записи:
-/// обновление каждые 200 мс перерисовывает только 4 полоски, а не окно и WebView.
+/// обновление каждые 200 мс перерисовывает только 4 полоски, а не все окно и кабинет.
 struct CompactLiveMetersObservedView: View {
     @ObservedObject var meters: RecordingMetersModel
     let microphoneMuted: Bool
