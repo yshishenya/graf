@@ -62,6 +62,12 @@ from twobrain_rec_server.db.models import (
     Workspace,
     WorkspaceMembership,
 )
+from twobrain_rec_server.domain.languages import (
+    current_ui_locale,
+    locale_to_lang,
+    normalize_summary_output_language,
+)
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.outcomes.ai_service import (
     _RETRYABLE_CANDIDATE_FAILURES,
     OutcomeGenerationTerminalError,
@@ -81,6 +87,8 @@ from twobrain_rec_server.outcomes.templates import (
     BUILT_IN_BY_KEY,
     BUILT_IN_TEMPLATES,
     built_in_template_for_version,
+    localized_template_name,
+    localized_template_purpose,
 )
 from twobrain_rec_server.processing.fences import (
     lock_meeting_fence,
@@ -138,7 +146,7 @@ async def list_meeting_summary_types_route(
     )
     return SummaryTypeCatalogResponse(
         catalog_version=SUMMARY_TYPE_CATALOG_VERSION,
-        resolved_locale=SUMMARY_TYPE_LOCALE,
+        resolved_locale=current_ui_locale(),
         entries=await _summary_type_catalog_entries(
             db,
             meeting=meeting,
@@ -337,6 +345,7 @@ async def ensure_meeting_summary_type_route(
             template_id=template_id,
             template_version=entry.template_version,
             expected_current_outcome_set_id=expected_current,
+            output_language_override=payload.output_language,
         )
     except OutcomeGenerationTerminalError as exc:
         _raise_summary_problem(exc)
@@ -533,6 +542,16 @@ async def refresh_meeting_summary_type_route(
             code="summary_dependency_unavailable",
             title="Summary generation is temporarily unavailable",
         )
+    raw_refresh_language = payload.output_language or (
+        payload.generation_options.get("output_language")
+        if isinstance(payload.generation_options.get("output_language"), str)
+        else None
+    )
+    refresh_output_language = (
+        normalize_summary_output_language(raw_refresh_language, allow_auto=True)
+        if raw_refresh_language
+        else None
+    )
     try:
         attempt = await create_summary_candidate(
             db,
@@ -550,6 +569,7 @@ async def refresh_meeting_summary_type_route(
                 NAMESPACE_URL,
                 f"graf:summary-refresh:{tenant_scope.workspace_id}:{meeting_id}:{template_key}:{payload.idempotency_key}",
             ),
+            output_language_override=refresh_output_language,
         )
     except OutcomeGenerationTerminalError as exc:
         _raise_summary_problem(exc)
@@ -880,7 +900,7 @@ async def duplicate_summary_template_route(
         owner_user_id=source.owner_user_id,
         template_key=f"personal-{uuid4()}",
         kind="personal",
-        name=f"{source.name} — копия"[:80],
+        name=(f"{source.name} — {t('копия', 'copy')}")[:80],
         purpose=source.purpose,
         sections_json=list(source.sections_json),
         output_language=source.output_language,
@@ -1011,6 +1031,7 @@ async def create_summary_candidate_route(
             expected_current_outcome_set_id=payload.expected_current_outcome_set_id,
             request_intent=payload.request_intent,
             request_intent_id=payload.request_intent_id,
+            output_language_override=payload.output_language,
         )
     except OutcomeGenerationTerminalError as exc:
         _raise_summary_problem(exc)
@@ -1216,10 +1237,18 @@ async def list_summary_candidates_route(
     attempts = attempts[:8]
     template_names = await _summary_candidate_template_names(db, attempts)
     source_revision_label = (
-        f"Расшифровка · ревизия {latest_revision.revision_number}, "
-        f"результат {latest_result.result_version}"
+        t(
+            "Расшифровка · ревизия {rev}, результат {ver}",
+            "Transcript · revision {rev}, result {ver}",
+            rev=latest_revision.revision_number,
+            ver=latest_result.result_version,
+        )
         if latest_revision is not None
-        else f"Расшифровка · результат {latest_result.result_version}"
+        else t(
+            "Расшифровка · результат {ver}",
+            "Transcript · result {ver}",
+            ver=latest_result.result_version,
+        )
     )
     return SummaryCandidateListResponse(
         candidates=[
@@ -1613,10 +1642,22 @@ async def _summary_type_entry(
         if definition is not None
         else 1
     )
+    active_locale = current_ui_locale()
+    is_en = locale_to_lang(active_locale) == "en"
     if is_personal:
-        name = personal.name if personal is not None else "Сохраненный формат"
+        name = (
+            personal.name
+            if personal is not None
+            else ("Saved format" if is_en else "Сохраненный формат")
+        )
         description = (
-            personal.purpose if personal is not None else "Сохраненный результат личного формата"
+            personal.purpose
+            if personal is not None
+            else (
+                "Saved result from a personal format"
+                if is_en
+                else "Сохраненный результат личного формата"
+            )
         )
         availability_state = (
             "available" if personal is not None and personal.status == "active" else "retired"
@@ -1641,8 +1682,8 @@ async def _summary_type_entry(
         provenance = SummaryTypeProvenanceV1(source="user_owned", rights_state="not_applicable")
         category = "personal"
     else:
-        name = definition.name
-        description = definition.purpose
+        name = localized_template_name(definition, active_locale)
+        description = localized_template_purpose(definition, active_locale)
         availability_state = (
             "available"
             if current_builtin is not None and current_builtin.version == version
@@ -1671,7 +1712,7 @@ async def _summary_type_entry(
         catalog_version=SUMMARY_TYPE_CATALOG_VERSION,
         template_key=template_key,
         template_version=version,
-        resolved_locale=SUMMARY_TYPE_LOCALE,
+        resolved_locale=active_locale,
         localized_name=name,
         localized_description=description,
         catalog_group=group,
@@ -1884,14 +1925,15 @@ async def _summary_type_read_response(
 
 
 def _built_in_template_view(definition) -> SummaryTemplateView:
+    active_locale = current_ui_locale()
     return SummaryTemplateView(
         template_id=None,
         template_key=definition.key,
         kind="builtin",
-        name=definition.name,
-        purpose=definition.purpose,
+        name=localized_template_name(definition, active_locale),
+        purpose=localized_template_purpose(definition, active_locale),
         sections=list(definition.sections),
-        output_language="ru",
+        output_language="auto",
         detail_level="standard",
         version=definition.version,
         status="active",
@@ -2010,9 +2052,13 @@ def _summary_candidate_response(
         outcome_set_id=attempt.outcome_set_id,
         template_key=attempt.template_key,
         template_name=(
-            template_definition.name
+            localized_template_name(template_definition)
             if template_definition is not None
-            else (template_name or "Личный формат" if attempt.template_id is not None else None)
+            else (
+                template_name or t("Личный формат", "Custom template")
+                if attempt.template_id is not None
+                else None
+            )
         ),
         template_id=attempt.template_id,
         template_version=attempt.template_version,
@@ -2204,12 +2250,18 @@ async def _summary_candidate_response_async(
             if source_result.media_revision_id is not None:
                 revision = await db.get(MediaRevision, source_result.media_revision_id)
                 if revision is not None:
-                    source_revision_label = (
-                        f"Расшифровка · ревизия {revision.revision_number}, "
-                        f"результат {source_result.result_version}"
+                    source_revision_label = t(
+                        "Расшифровка · ревизия {rev}, результат {ver}",
+                        "Transcript · revision {rev}, result {ver}",
+                        rev=revision.revision_number,
+                        ver=source_result.result_version,
                     )
             if source_revision_label is None:
-                source_revision_label = f"Расшифровка · результат {source_result.result_version}"
+                source_revision_label = t(
+                    "Расшифровка · результат {ver}",
+                    "Transcript · result {ver}",
+                    ver=source_result.result_version,
+                )
     return _summary_candidate_response(
         attempt,
         current_outcome_set_id,

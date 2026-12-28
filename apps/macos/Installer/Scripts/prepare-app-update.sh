@@ -11,6 +11,7 @@ APP_BUNDLE=${GRAF_UPDATE_APP_BUNDLE:-$MACOS_DIR/RecApp/.build/GRAF.app}
 PREVIOUS_APP_BUNDLE=${GRAF_PREVIOUS_APP_BUNDLE:-}
 PREVIOUS_APP_ARCHIVE=${GRAF_PREVIOUS_APP_ARCHIVE:-}
 RELEASE_NOTES=${GRAF_UPDATE_RELEASE_NOTES:-}
+RELEASE_NOTES_EN=${GRAF_UPDATE_RELEASE_NOTES_EN:-}
 DOWNLOAD_BASE_URL=${GRAF_UPDATE_DOWNLOAD_BASE_URL:-}
 REQUIRE_RELEASE_PROVENANCE=${GRAF_REQUIRE_RELEASE_PROVENANCE:-0}
 RELEASE_BRANCH=master
@@ -158,6 +159,23 @@ if [ "$REQUIRE_RELEASE_PROVENANCE" = "1" ]; then
 fi
 
 grep -Eq '[А-Яа-яЁё]' "$RELEASE_NOTES" || fail "release notes must contain Russian user-facing text"
+if [ -z "$RELEASE_NOTES_EN" ]; then
+  case "$RELEASE_NOTES" in
+    *.md)
+      SIBLING_RELEASE_NOTES_EN="${RELEASE_NOTES%.md}.en.md"
+      if [ -f "$SIBLING_RELEASE_NOTES_EN" ]; then
+        RELEASE_NOTES_EN="$SIBLING_RELEASE_NOTES_EN"
+      fi
+      ;;
+  esac
+fi
+if [ -n "$RELEASE_NOTES_EN" ]; then
+  [ -f "$RELEASE_NOTES_EN" ] || fail "GRAF_UPDATE_RELEASE_NOTES_EN must name an existing English release-notes file"
+  grep -Eq '[A-Za-z]' "$RELEASE_NOTES_EN" || fail "English release notes must contain user-facing English text"
+  if grep -Eq '[А-Яа-яЁё]' "$RELEASE_NOTES_EN"; then
+    fail "English release notes must not contain Cyrillic text"
+  fi
+fi
 
 APP_INFO_PLIST="$APP_BUNDLE/Contents/Info.plist"
 APP_VERSION=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$APP_INFO_PLIST")
@@ -305,6 +323,9 @@ APPCAST_PATH="$WORK_DIR/graf-appcast.xml"
 
 ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$ARCHIVE_PATH"
 cp "$RELEASE_NOTES" "$NOTES_PATH"
+if [ -n "$RELEASE_NOTES_EN" ]; then
+  cp "$RELEASE_NOTES_EN" "$WORK_DIR/GRAF-$VERSION.en.md"
+fi
 
 MAXIMUM_DELTAS=0
 COPIED_PREVIOUS_ARCHIVE=

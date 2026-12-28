@@ -30,6 +30,7 @@ from twobrain_rec_server.auth.dependencies import (
 from twobrain_rec_server.cabinet.access import decide_meeting_access
 from twobrain_rec_server.db.models import Meeting
 from twobrain_rec_server.domain.statuses import ProcessingStatus
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.normalization.pickup import dispatch_normalization_after_accepted_commit
 from twobrain_rec_server.normalization.service import request_normalization_retry_now
 from twobrain_rec_server.processing import store
@@ -105,8 +106,11 @@ async def _dispatch_created_processing_attempt(
         raise ProblemDetail(
             status=503,
             code="processing_temporal_unavailable",
-            title="Новая попытка временно недоступна",
-            detail="Запуск временно недоступен. Данные записи сохранены; повторите действие позже.",
+            title=t("Новая попытка временно недоступна", "Retry is temporarily unavailable"),
+            detail=t(
+                "Запуск временно недоступен. Данные записи сохранены; повторите действие позже.",
+                "Processing dispatch is temporarily unavailable. Your recording is safe; please try again later.",
+            ),
         )
     workflow = await store.set_workflow_status(
         db,
@@ -131,8 +135,11 @@ async def _dispatch_created_processing_attempt(
         raise ProblemDetail(
             status=503,
             code="processing_attempt_dispatch_unavailable",
-            title="Не удалось запустить новую попытку",
-            detail="Запуск временно недоступен. Данные записи сохранены; повторите действие позже.",
+            title=t("Не удалось запустить новую попытку", "Could not start a new attempt"),
+            detail=t(
+                "Запуск временно недоступен. Данные записи сохранены; повторите действие позже.",
+                "Processing dispatch is temporarily unavailable. Your recording is safe; please try again later.",
+            ),
         ) from exc
 
     dispatch = None
@@ -314,43 +321,68 @@ async def start_new_processing_attempt(
             "unknown_outcome": (
                 409,
                 "processing_unknown_outcome",
-                "Сначала нужно проверить уже отправленную обработку.",
+                t(
+                    "Сначала нужно проверить уже отправленную обработку.",
+                    "Please check the previous processing attempt first.",
+                ),
             ),
             "configuration_failure": (
                 409,
                 "processing_configuration_failure",
-                "Эту обработку нельзя безопасно перезапустить без исправления настройки.",
+                t(
+                    "Эту обработку нельзя безопасно перезапустить без исправления настройки.",
+                    "This job cannot be safely restarted until server settings are fixed.",
+                ),
             ),
             "deletion_closed": (
                 409,
                 "processing_deletion_closed",
-                "Встреча уже закрыта для дальнейшей обработки.",
+                t(
+                    "Встреча уже закрыта для дальнейшей обработки.",
+                    "This meeting is already closed for further processing.",
+                ),
             ),
             "source_unavailable": (
                 409,
                 "processing_source_unavailable",
-                "Не удалось подтвердить исходную запись для новой попытки.",
+                t(
+                    "Не удалось подтвердить исходную запись для новой попытки.",
+                    "Could not verify the source recording for a new attempt.",
+                ),
             ),
             "source_expired": (
                 409,
                 "processing_source_expired",
-                "Срок временного хранения записи истек. Загрузите файл заново.",
+                t(
+                    "Срок временного хранения записи истек. Загрузите файл заново.",
+                    "Temporary retention for this recording has expired. Please upload the file again.",
+                ),
             ),
             "quota_exceeded": (
                 409,
                 "processing_quota_exceeded",
-                "Недостаточно доступного лимита обработки для новой попытки.",
+                t(
+                    "Недостаточно доступного лимита обработки для новой попытки.",
+                    "Not enough processing minutes left for a new attempt.",
+                ),
             ),
             "not_terminal": (
                 409,
                 "processing_attempt_not_allowed",
-                "Новую попытку можно начать только после подтвержденного окончательного сбоя.",
+                t(
+                    "Новую попытку можно начать только после подтвержденного окончательного сбоя.",
+                    "A new attempt can only be started after a confirmed terminal failure.",
+                ),
             ),
             "meeting_not_found": (404, "meeting_not_found", "Meeting not found"),
         }
         status, code, detail = problems.get(
             creation.result,
-            (409, "processing_attempt_not_allowed", "Новая попытка сейчас недоступна."),
+            (
+                409,
+                "processing_attempt_not_allowed",
+                t("Новая попытка сейчас недоступна.", "A new attempt is currently unavailable."),
+            ),
         )
         raise ProblemDetail(status=status, code=code, title=detail, detail=detail)
 
@@ -426,6 +458,7 @@ async def reprocess_meeting(
         expected_media_revision_id=payload.expected_media_revision_id,
         expected_workflow_id=payload.expected_workflow_id,
         allow_processed=True,
+        requested_language=payload.language,
     )
     if creation.result in {"replayed", "already_in_flight"}:
         await db.rollback()
@@ -461,27 +494,42 @@ async def reprocess_meeting(
             "stale_meeting_view": (
                 409,
                 "stale_meeting_view",
-                "Встреча уже изменилась. Обновите страницу и повторите действие.",
+                t(
+                    "Встреча уже изменилась. Обновите страницу и повторите действие.",
+                    "This meeting has changed. Refresh the page and try again.",
+                ),
             ),
             "deletion_closed": (
                 409,
                 "processing_meeting_deleting",
-                "Встреча уже закрыта для дальнейшей обработки.",
+                t(
+                    "Встреча уже закрыта для дальнейшей обработки.",
+                    "This meeting is already closed for further processing.",
+                ),
             ),
             "source_unavailable": (
                 409,
                 "processing_source_unavailable",
-                "Исходная запись для повторной обработки недоступна.",
+                t(
+                    "Исходная запись для повторной обработки недоступна.",
+                    "The source recording is not available for re-transcribing.",
+                ),
             ),
             "source_expired": (
                 409,
                 "processing_source_expired",
-                "Срок хранения исходной записи истек. Загрузите файл заново.",
+                t(
+                    "Срок хранения исходной записи истек. Загрузите файл заново.",
+                    "Retention for the source recording has expired. Please upload the file again.",
+                ),
             ),
             "quota_exceeded": (
                 409,
                 "processing_quota_exceeded",
-                "Не удалось подтвердить доступный лимит обработки.",
+                t(
+                    "Не удалось подтвердить доступный лимит обработки.",
+                    "Could not verify available processing minutes.",
+                ),
             ),
         }
         status, code, detail = problems.get(
@@ -489,7 +537,10 @@ async def reprocess_meeting(
             (
                 409,
                 "processing_reprocess_not_eligible",
-                "Эту запись сейчас нельзя обработать повторно.",
+                t(
+                    "Эту запись сейчас нельзя обработать повторно.",
+                    "This recording cannot be re-transcribed right now.",
+                ),
             ),
         )
         raise ProblemDetail(status=status, code=code, title=detail, detail=detail)
@@ -647,8 +698,8 @@ async def check_processing(
             raise ProblemDetail(
                 status=503,
                 code="processing_manual_check_unavailable",
-                title="Не удалось запустить повторную подготовку",
-                detail="Попробуйте еще раз позже.",
+                title=t("Не удалось запустить повторную подготовку", "Could not restart preparation"),
+                detail=t("Попробуйте еще раз позже.", "Please try again later."),
             ) from exc
         if retry.result not in {"accepted", "already_in_flight"}:
             await db.rollback()
@@ -689,8 +740,8 @@ async def check_processing(
             raise ProblemDetail(
                 status=503,
                 code="processing_manual_check_unavailable",
-                title="Не удалось запустить повторную подготовку",
-                detail="Попробуйте еще раз позже.",
+                title=t("Не удалось запустить повторную подготовку", "Could not restart preparation"),
+                detail=t("Попробуйте еще раз позже.", "Please try again later."),
             ) from exc
         latest = (
             await get_content_safe_processing_status(
@@ -735,8 +786,8 @@ async def check_processing(
         raise ProblemDetail(
             status=503,
             code="processing_temporal_unavailable",
-            title="Проверка обработки временно недоступна",
-            detail="Попробуйте еще раз позже.",
+            title=t("Проверка обработки временно недоступна", "Processing check is temporarily unavailable"),
+            detail=t("Попробуйте еще раз позже.", "Please try again later."),
         )
     try:
         dispatched = await request_processing_manual_check(
@@ -752,8 +803,8 @@ async def check_processing(
         raise ProblemDetail(
             status=503,
             code="processing_manual_check_unavailable",
-            title="Не удалось запустить проверку обработки",
-            detail="Попробуйте еще раз позже.",
+            title=t("Не удалось запустить проверку обработки", "Could not start processing check"),
+            detail=t("Попробуйте еще раз позже.", "Please try again later."),
         ) from exc
     latest = (
         await get_content_safe_processing_status(

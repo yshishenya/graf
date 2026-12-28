@@ -54,6 +54,9 @@ struct Target {
 // the page, so the shape has exactly one definition.
 [[nodiscard]] std::string settingsReply(const std::vector<Target>& targets);
 
+// Truncate UTF-8 text to at most `maxBytes` without splitting a multi-byte codepoint.
+[[nodiscard]] std::string_view truncateUtf8(std::string_view value, std::size_t maxBytes) noexcept;
+
 // A refusal is answered, never dropped. The page waits fifteen seconds for a
 // reply and then says that settings could not be loaded; answering with the reason
 // is what lets it say something true instead.

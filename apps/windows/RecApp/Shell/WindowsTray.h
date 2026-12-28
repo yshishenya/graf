@@ -54,6 +54,7 @@ public:
     // Меню рисуется кистями оболочки: тема приходит тем же решением, что и у
     // окон, иначе меню остаётся системным на фоне окна GRAF.
     void setTheme(bool isDark);
+    void refreshLocalization();
     void setUpdateHandler(Handler handler);
     // Only neutral history labels/time from the current in-memory context.
     // These menu rows never replay actions or navigate to old events.

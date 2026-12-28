@@ -59,7 +59,7 @@ def test_type_scoped_summary_routes_have_one_click_ensure_and_no_private_control
     ensure_schema = client.get("/openapi.json").json()["components"]["schemas"][
         "EnsureSummaryTypeRequest"
     ]
-    assert set(ensure_schema["properties"]) == {"schema_version", "idempotency_key"}
+    assert set(ensure_schema["properties"]) == {"schema_version", "idempotency_key", "output_language"}
     assert not any(
         name in ensure_schema["properties"]
         for name in ("my_actions", "private_self", "subject", "participant")
@@ -74,6 +74,7 @@ def test_type_scoped_summary_routes_have_one_click_ensure_and_no_private_control
         "template_id",
         "template_version",
         "generation_options",
+        "output_language",
     }
     assert refresh_schema["additionalProperties"] is False
 
@@ -98,6 +99,7 @@ def test_candidate_request_has_optimistic_revision_and_no_observability_controls
         "expected_current_outcome_set_id",
         "request_intent",
         "request_intent_id",
+        "output_language",
     }
     assert not any("langfuse" in name or "temporal" in name for name in request["properties"])
 

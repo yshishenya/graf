@@ -38,10 +38,14 @@ def test_user_visible_windows_strings_do_not_use_yo() -> None:
 
 
 def test_recording_indicator_names_the_microphone_state_honestly() -> None:
-    source = (WINDOWS_APP / "Shell" / "RecordingIndicator.cpp").read_text(encoding="utf-8")
-    assert '"Идет запись"' in source
-    assert '"Идет запись · микрофон выключен"' in source
-    assert "Запись на паузе" not in source
+    indicator = (WINDOWS_APP / "Shell" / "RecordingIndicator.cpp").read_text(encoding="utf-8")
+    catalog = (WINDOWS_APP / "Support" / "AppStrings.cpp").read_text(encoding="utf-8")
+    assert "StringId::IndicatorRecording" in indicator
+    assert "StringId::IndicatorPaused" in indicator
+    assert '"Идет запись"' in catalog
+    assert '"Идет запись · микрофон выключен"' in catalog
+    assert "Запись на паузе" not in indicator
+    assert "Запись на паузе" not in catalog
 
 
 def test_update_window_texts_do_not_speak_the_language_of_release_approval() -> None:
@@ -52,6 +56,6 @@ def test_update_window_texts_do_not_speak_the_language_of_release_approval() -> 
 
 def test_claim_confirmation_does_not_show_raw_identifiers() -> None:
     source = (WINDOWS_APP / "AppMain.cpp").read_text(encoding="utf-8")
-    start = source.index('confirmLocalAction(L"Назначить и отправить запись?"')
+    start = source.index("confirmLocalAction(trH(StringId::LocalClaimDialogTitle)")
     dialog = source[start : source.index("std::move(send)", start)]
     assert "userId" not in dialog and "workspaceId" not in dialog

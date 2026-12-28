@@ -794,23 +794,23 @@ public enum UploadItemState: String, Codable, CaseIterable, Sendable {
     public var displayName: String {
         switch self {
         case .saving:
-            return "Сохраняется"
+            return GrafL10n.tr("upload.state.saving")
         case .queued:
-            return "Ожидает отправки"
+            return GrafL10n.tr("upload.state.queued")
         case .uploading:
-            return "Отправляется"
+            return GrafL10n.tr("upload.state.uploading")
         case .retrying:
-            return "Повторяем отправку"
+            return GrafL10n.tr("upload.state.retrying")
         case .uploaded:
-            return "Отправлено"
+            return GrafL10n.tr("upload.state.uploaded")
         case .degraded:
-            return "Отправка с ограничениями"
+            return GrafL10n.tr("upload.state.degraded")
         case .failed:
-            return "Отправка не удалась"
+            return GrafL10n.tr("upload.state.failed")
         case .blocked:
-            return "Нужна проверка"
+            return GrafL10n.tr("upload.state.blocked")
         case .terminalDeleted:
-            return "Удалено"
+            return GrafL10n.tr("upload.state.terminalDeleted")
         }
     }
 
@@ -865,11 +865,11 @@ public enum UploadRetryMode: String, Codable, CaseIterable, Sendable {
     public var displayName: String {
         switch self {
         case .automatic:
-            return "Автоповтор"
+            return GrafL10n.tr("upload.retryMode.automatic")
         case .manualOnly:
-            return "Ручная проверка"
+            return GrafL10n.tr("upload.retryMode.manualOnly")
         case .terminal:
-            return "Завершено"
+            return GrafL10n.tr("upload.retryMode.terminal")
         }
     }
 }
@@ -1236,23 +1236,23 @@ public enum DesktopSyncConflictState: String, Codable, CaseIterable, Sendable {
         case .none:
             return nil
         case .localFilesMissing, .localChecksumChanged:
-            return "локальные файлы изменились, нужна проверка"
+            return GrafL10n.tr("sync.conflict.localFilesChanged")
         case .queueDocumentMalformed:
-            return "очередь отправки требует проверки"
+            return GrafL10n.tr("sync.conflict.queueMalformed")
         case .serverMeetingDeleted:
-            return "запись удалена на сервере, нужна проверка"
+            return GrafL10n.tr("sync.conflict.serverDeleted")
         case .accessRevoked, .authRequired, .staleDeviceIdentity:
-            return "нужно заново войти или проверить доступ"
+            return GrafL10n.tr("sync.conflict.authOrAccess")
         case .serverExpectedMetadataMismatch, .serverRangesInconsistent:
-            return "данные на устройстве и сервере не совпадают"
+            return GrafL10n.tr("sync.conflict.metadataMismatch")
         case .uploadSessionExpired:
-            return "сеанс отправки устарел, создадим новый"
+            return GrafL10n.tr("sync.conflict.sessionExpired")
         case .processingFailed, .processingBlocked:
-            return "обработка на сервере остановлена"
+            return GrafL10n.tr("sync.conflict.processingStopped")
         case .retentionExpired:
-            return "истек срок автоматической отправки"
+            return GrafL10n.tr("sync.conflict.retentionExpired")
         case .dependencyUnavailable:
-            return "сервер временно недоступен, повторим позже"
+            return GrafL10n.tr("sync.conflict.serverUnavailable")
         }
     }
 }

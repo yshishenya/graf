@@ -22,6 +22,8 @@ from twobrain_rec_server.auth.dependencies import (
 from twobrain_rec_server.cabinet import summary_sharing as sharing
 from twobrain_rec_server.cabinet.access import hash_share_token
 from twobrain_rec_server.db.models.summary_sharing import SummaryEmailSuppression
+from twobrain_rec_server.domain.languages import current_ui_lang
+from twobrain_rec_server.i18n import t
 
 router = APIRouter(prefix="/api/v1/cabinet", tags=["summary-sharing"])
 Tenant = Depends(get_tenant_scope)
@@ -389,7 +391,10 @@ async def sharing_form_action(
                 csrf_token=_csrf_token_for_principal(request, principal, tenant_scope=scope),
                 template_key=template,
                 share_workspace_id=str(scope.workspace_id),
-                error="Проверьте адреса получателей и параметры ссылки.",
+                error=t(
+                    "Проверьте адреса получателей и параметры ссылки.",
+                    "Check recipient addresses and link settings.",
+                ),
                 idempotency_key=str(form.get("idempotency_key") or uuid4()),
             ),
             status_code=422,
@@ -407,11 +412,17 @@ async def sharing_form_action(
         from twobrain_rec_server.cabinet.web_routes.support import _csrf_token_for_principal
 
         error = (
-            "Проверьте адреса получателей."
+            t("Проверьте адреса получателей.", "Check recipient email addresses.")
             if exc.status == 422
-            else "Состояние изменилось. Обновите страницу и проверьте отправку."
+            else t(
+                "Состояние изменилось. Обновите страницу и проверьте отправку.",
+                "Status changed. Refresh the page and check delivery status.",
+            )
             if exc.status == 409
-            else "Отправка сейчас недоступна. Попробуйте позже."
+            else t(
+                "Отправка сейчас недоступна. Попробуйте позже.",
+                "Sending is currently unavailable. Please try again later.",
+            )
         )
         return HTMLResponse(
             render_summary_sharing_form(
@@ -477,11 +488,18 @@ async def opt_out(request: Request, token: str, workspace_id: UUID):
             # Explicit POST is intentional; bearer capability affects email preference only.
             row.opted_out_at = row.opted_out_at or datetime.now(UTC)
             await db.commit()
-            body = "<h1>Автоматические письма отключены</h1><p>Доступ к итогам сохранён.</p>"
+            body = (
+                f'<h1>{t("Автоматические письма отключены", "Automatic emails turned off")}</h1>'
+                f'<p>{t("Доступ к итогам сохранен.", "Your access to AI Notes remains intact.")}</p>'
+            )
         else:
-            body = '<h1>Отключить автоматические письма?</h1><p>Это касается итогов от этого отправителя. Доступ к документам сохранится.</p><form method="post"><button type="submit">Отключить</button></form>'
+            body = (
+                f'<h1>{t("Отключить автоматические письма?", "Turn off automatic emails?")}</h1>'
+                f'<p>{t("Это касается итогов от этого отправителя. Доступ к документам сохранится.", "This applies to AI Notes sent by this sender. You will keep access to shared documents.")}</p>'
+                f'<form method="post"><button type="submit">{t("Отключить", "Turn off")}</button></form>'
+            )
     return HTMLResponse(
-        '<!doctype html><html lang="ru"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GRAF</title><body>'
+        f'<!doctype html><html lang="{current_ui_lang()}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GRAF</title><body>'
         + body
         + "</body></html>",
         headers={
@@ -1158,7 +1176,7 @@ async def request_access_for_mismatched_account(
             await client.send_share_access_request_notification(
                 owner_email=owner_email,
                 requester_email=current_email,
-                meeting_title=meeting.title or "Встреча",
+                meeting_title=meeting.title or t("Встреча", "Meeting"),
                 meeting_url=f"{base_url}/meetings/{inv.meeting_id}",
             )
             notified = True

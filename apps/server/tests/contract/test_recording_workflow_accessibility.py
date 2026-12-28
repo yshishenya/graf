@@ -22,8 +22,8 @@ def test_meeting_detail_has_exactly_two_keyboard_operable_content_tabs() -> None
     script = _source(JAVASCRIPT)
 
     assert page.count('role="tab"') == 2
-    assert ">Итоги</button>" in page
-    assert ">Расшифровка</button>" in page
+    assert '{{ _("Итоги", "AI Notes") }}</button>' in page
+    assert '{{ _("Расшифровка", "Transcript") }}</button>' in page
     assert page.count('role="tabpanel"') == 2
     assert 'role="tablist"' in page
     assert "ArrowLeft" in script
@@ -67,7 +67,7 @@ def test_meeting_review_continuity_exposes_named_segments_resize_separator_and_s
     assert 'aria-orientation="horizontal"' in rendering
     assert 'class="timeline-segment" data-lane-segment' in rendering
     assert 'aria-label="{escape(segment_label)}"' in rendering
-    assert 'role="group" tabindex="0" aria-label="Дорожка' in rendering
+    assert 'role="group" tabindex="0" aria-label="{escape(t("Дорожка' in rendering
     assert "стрелки перемещают позицию" in rendering
     assert "data-speaker-timeline-resize" in script
     assert "aria-valuemin" in script
@@ -97,9 +97,9 @@ def test_sharing_panel_and_modal_dialogs_are_named_and_restore_focus() -> None:
     assert 'aria-labelledby="send-dialog-title-{{ meeting_id }}"' in send
     assert 'data-share-recipient-input' in send
     assert 'data-share-recipient-results' in send
-    assert 'aria-label="Получатели"' in send
+    assert "aria-label=\"{{ _('Получатели', 'Recipients') }}\"" in send
     assert 'data-summary-share-send' in send
-    assert 'aria-label="Найденные люди"' in send
+    assert "aria-label=\"{{ _('Найденные люди', 'Matching people') }}\"" in send
     assert 'role="combobox"' in send
     assert 'role="listbox"' in send
     summary_script = _source(CABINET_ROOT / "static/cabinet/summary-sharing.js")
@@ -300,7 +300,7 @@ def test_processing_recovery_projection_keeps_artifacts_independent_and_refresh_
     assert "refreshProcessingDetailContentOnce" in script
     assert 'manual_action === "contact_support"' in script
     assert 'projectionState === "canceled"' in script
-    assert 'title: "Обработка остановлена"' in script
+    assert 'title: tr("processing.stopped_title", "Обработка остановлена")' in script
     assert (
         "processingRecoveryActionRequest !== null || processingTerminalFailure(projection)"
         in script

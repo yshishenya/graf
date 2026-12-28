@@ -37,6 +37,7 @@ from twobrain_rec_server.cabinet.web_routes.support import (
 )
 from twobrain_rec_server.db.models import AgentConnection
 from twobrain_rec_server.db.tenant_context import apply_tenant_scope
+from twobrain_rec_server.i18n import t
 
 router = APIRouter(tags=["cabinet-web"])
 ConsentRequestQuery = Query(alias="request")
@@ -49,7 +50,9 @@ def _require_site_session(request: Request, principal: AuthenticatedPrincipal) -
     """Access is granted or withdrawn only by the person in their own browser session."""
     if not principal.auth_via_session or not is_web_cookie_session(request):
         raise ProblemDetail(
-            status=403, code="agent_consent_session_required", title="Войдите в GRAF в браузере"
+            status=403,
+            code="agent_consent_session_required",
+            title=t("Войдите в GRAF в браузере", "Sign in to GRAF in your browser"),
         )
 
 
@@ -57,7 +60,7 @@ def _destination_info(redirect_uri: str) -> tuple[str, bool]:
     """Where the program waits for the answer; returns (label, is_local_computer)."""
     host = urlsplit(redirect_uri).hostname or ""
     if host in LOOPBACK_HOSTS:
-        return "этот компьютер", True
+        return t("этот компьютер", "this computer"), True
     try:
         return host.encode("idna").decode("ascii"), False
     except UnicodeError:
@@ -151,7 +154,10 @@ async def _connection_views(
                 verified_host=row.verified_host,
                 providers=providers,
             ),
-            "workspace": names.get(row.workspace_id, "Пространство без доступа"),
+            "workspace": names.get(
+                row.workspace_id,
+                t("Пространство без доступа", "Workspace without access"),
+            ),
             "created": format_user_datetime(row.created_at, date_only=True),
             "last_used": format_user_datetime(row.last_used_at) if row.last_used_at else None,
         }
@@ -175,7 +181,7 @@ async def consent_page(
             db,
             tenant_scope,
             principal,
-            title="Подключение агента",
+            title=t("Подключение агента", "Connect agent"),
             template="agent_connect_content.html",
             status_code=410,
             pending=None,
@@ -187,7 +193,7 @@ async def consent_page(
         db,
         tenant_scope,
         principal,
-        title="Подключение агента",
+        title=t("Подключение агента", "Connect agent"),
         template="agent_connect_content.html",
         pending=pending.row,
         client_name=pending.client_name,
@@ -220,7 +226,9 @@ async def consent_decision(
         spaces = await _spaces(request, db, tenant_scope, principal)
         if workspace_id not in {space.id for space in spaces}:
             raise ProblemDetail(
-                status=403, code="workspace_scope_denied", title="Нет доступа к пространству"
+                status=403,
+                code="workspace_scope_denied",
+                title=t("Нет доступа к пространству", "No access to workspace"),
             )
         owner = Owner(principal.organization_id, workspace_id, principal.user_id)
     destination = await request.app.state.agent_oauth.decide(request_id, owner)
@@ -230,7 +238,7 @@ async def consent_decision(
             db,
             tenant_scope,
             principal,
-            title="Подключение агента",
+            title=t("Подключение агента", "Connect agent"),
             template="agent_connect_content.html",
             status_code=410,
             pending=None,
@@ -320,7 +328,7 @@ async def render_agents_page(
         db,
         tenant_scope,
         principal,
-        title="ИИ-агенты",
+        title=t("ИИ-агенты", "AI Agents"),
         template="settings_agents_content.html",
         settings_active="agents",
         embedded=embedded,
@@ -381,5 +389,9 @@ async def _revoke(
         .values(revoked_at=func.now(), revoke_reason="user")
     )
     if result.rowcount != 1:
-        raise ProblemDetail(status=404, code="agent_connection_not_found", title="Нет подключения")
+        raise ProblemDetail(
+            status=404,
+            code="agent_connection_not_found",
+            title=t("Нет подключения", "Connection not found"),
+        )
     await db.commit()

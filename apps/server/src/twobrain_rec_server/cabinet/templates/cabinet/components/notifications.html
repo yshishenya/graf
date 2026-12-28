@@ -1,5 +1,5 @@
-{% import "cabinet/components/sections.html" as sections %}
-{% import "cabinet/components/primitives.html" as ui %}
+{% import "cabinet/components/sections.html" as sections with context %}
+{% import "cabinet/components/primitives.html" as ui with context %}
 
 {% macro preferences_form(preferences, csrf_token, embedded=False) -%}
 <form class="settings-form" data-notification-settings data-settings-autosave method="post" action="{{ "/desktop/settings/notifications" if embedded else "/settings/notifications" }}"><fieldset data-settings-inputs disabled>
@@ -7,7 +7,9 @@
   <input type="hidden" name="version" value="{{ preferences.version }}">
   <input type="hidden" name="optional_email_enabled" value="false">
   <div class="settings-control-list">
-    {{ ui.switch("optional_email_enabled", "Письма о пробном периоде, хранилище и бонусах", checked=preferences.optional_email_enabled, description="Чеки, оплаты и важные уведомления аккаунта приходят всегда.") }}
+    {% set optional_email_label = _("Письма о пробном периоде, хранилище и бонусах", "Emails about free trial, storage, and bonuses") if _ is defined else "Письма о пробном периоде, хранилище и бонусах" %}
+    {% set optional_email_desc = _("Чеки, оплаты и важные уведомления аккаунта приходят всегда.", "Receipts, payments, and essential account notifications are always sent.") if _ is defined else "Чеки, оплаты и важные уведомления аккаунта приходят всегда." %}
+    {{ ui.switch("optional_email_enabled", optional_email_label, checked=preferences.optional_email_enabled, description=optional_email_desc) }}
   </div>
   <p class="settings-form-status" data-settings-form-status role="status" aria-live="polite" hidden></p>
 

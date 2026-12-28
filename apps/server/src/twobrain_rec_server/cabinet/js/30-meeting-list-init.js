@@ -140,7 +140,7 @@
         if (error) error.hidden = true;
         document.querySelector("#delete-feedback-region")?.replaceChildren();
         confirm.disabled = true;
-        confirm.textContent = "Удаляем…";
+        confirm.textContent = tr("common.deleting", "Удаляем…");
         const selection = [...pendingDeleteSelection];
         const localOnlyScopeChanged = selection.some((entry) => {
           if (entry.kind !== "local" || !entry.confirmedLocalOnly) return false;
@@ -149,8 +149,8 @@
         });
         if (localOnlyScopeChanged) {
           confirm.disabled = false;
-          confirm.textContent = "Удалить";
-          const scopeMessage = "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.";
+          confirm.textContent = tr("common.delete", "Удалить");
+          const scopeMessage = tr("list.delete_scope_changed", "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.");
           closeDeleteDialog();
           announceDeletionResult(scopeMessage);
           publishDeletionFeedback(scopeMessage, "warning");
@@ -163,31 +163,35 @@
           && Boolean(window.webkit?.messageHandlers?.grafLocalRecording);
         if (selection.some(entry => entry.kind === "local") && !hasBridge) {
           confirm.disabled = false;
-          confirm.textContent = "Удалить";
-          if (error) { error.textContent = "Для удаления локальных записей обновите приложение GRAF."; error.hidden = false; }
+          confirm.textContent = tr("common.delete", "Удалить");
+          if (error) { error.textContent = tr("list.delete_update_app", "Для удаления локальных записей обновите приложение GRAF."); error.hidden = false; }
           return;
         }
         if (selection.some(entry => entry.confirmedLocalOnly) && bridgeVersion !== 2) {
           confirm.disabled = false;
-          confirm.textContent = "Удалить";
-          if (error) { error.textContent = "Для удаления локальных записей с проверкой области обновите приложение GRAF."; error.hidden = false; }
+          confirm.textContent = tr("common.delete", "Удалить");
+          if (error) { error.textContent = tr("list.delete_update_app_scope", "Для удаления локальных записей с проверкой области обновите приложение GRAF."); error.hidden = false; }
           return;
         }
         if (hasBridge) {
           if (selection.length > 100) {
             confirm.disabled = false;
-            confirm.textContent = "Удалить";
-            if (error) { error.textContent = "Выберите не более 100 записей."; error.hidden = false; }
+            confirm.textContent = tr("common.delete", "Удалить");
+            if (error) { error.textContent = tr("list.delete_max_100", "Выберите не более 100 записей."); error.hidden = false; }
             return;
           }
           const result = await requestNativeDeletion(selection);
           confirm.disabled = false;
-          confirm.textContent = "Удалить";
+          confirm.textContent = tr("common.delete", "Удалить");
           closeDeleteDialog();
           if (result.saved) {
-            const message = `Удалено из списка: ${result.accepted}. Ожидают подтверждения: ${result.pending}. Отклонено: ${result.rejected}.`;
+            const message = tr("list.delete_native_summary", "Удалено из списка: {accepted}. Ожидают подтверждения: {pending}. Отклонено: {rejected}.", {
+              accepted: result.accepted,
+              pending: result.pending,
+              rejected: result.rejected,
+            });
             announceDeletionResult(message);
-            if (result.pending || result.rejected) publishDeletionFeedback(message + " Состояние очистки доступно в разделе «Удаления».", "warning");
+            if (result.pending || result.rejected) publishDeletionFeedback(message + " " + tr("list.delete_cleanup_hint", "Состояние очистки доступно в разделе «Удаления»."), "warning");
             if (result.accepted === selection.length) {
               selection.forEach(entry => { selectedMeetingIds.delete(recordingRowIdentity(entry.row)); entry.row.remove(); });
             }
@@ -197,14 +201,14 @@
             }
             requestMeetingListRefresh({ restoreFocus: true });
           } else if (result.scopeChanged) {
-            const scopeMessage = "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.";
+            const scopeMessage = tr("list.delete_scope_changed", "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.");
             announceDeletionResult(scopeMessage);
             publishDeletionFeedback(scopeMessage, "warning");
             requestMeetingListRefresh({ restoreFocus: true });
           } else {
             publishDeletionFeedback(result.unknown
-              ? "Ответ приложения пока не получен. Проверьте раздел «Удаления» перед повторной попыткой."
-              : "Не удалось сохранить запрос удаления. Повторите попытку.", "error");
+              ? tr("list.delete_app_timeout", "Ответ приложения пока не получен. Проверьте раздел «Удаления» перед повторной попыткой.")
+              : tr("list.delete_save_failed", "Не удалось сохранить запрос удаления. Повторите попытку."), "error");
           }
           updateSelection();
           return;
@@ -244,27 +248,34 @@
           }
         }
         confirm.disabled = false;
-        confirm.textContent = "Удалить";
+        confirm.textContent = tr("common.delete", "Удалить");
         updateSelection();
         if (failedRows.length && error) {
           const failures = failedRows.length;
-          const failureMessage = `Не удалось удалить ${failures} ${plural(failures, "запись", "записи", "записей")}. Попробуйте еще раз.`;
+          const failureMessage = tr("list.delete_partial_failed", "Не удалось удалить {count} {unit}. Попробуйте еще раз.", {
+            count: failures,
+            unit: trPlural(failures, ["запись", "записи", "записей"], ["recording", "recordings"]),
+          });
           error.textContent = failureMessage;
           error.hidden = false;
           pendingDeleteRows = failedRows;
           pendingDeleteSelection = pendingDeleteSelection.filter(entry => failedRows.includes(entry.row));
-          confirm.textContent = "Повторить";
+          confirm.textContent = tr("common.retry", "Повторить");
           publishDeletionFeedback(failureMessage, "error");
           if (deletedCount + missingCount > 0) requestMeetingListRefresh();
           return;
         }
         if (deletedCount > 0) {
           const message = deletedCount === 1
-            ? "Запись удалена из списка."
-            : `Удалено ${deletedCount} ${plural(deletedCount, "запись", "записи", "записей")} из списка.`;
+            ? tr("list.delete_one_done", "Запись удалена из списка.")
+            : tr("list.delete_many_done", "{deleted_verb} {count} {unit} из списка.", {
+                deleted_verb: trPlural(deletedCount, ["Удалена", "Удалено", "Удалено"], ["Removed", "Removed"]),
+                count: deletedCount,
+                unit: trPlural(deletedCount, ["запись", "записи", "записей"], ["recording", "recordings"]),
+              });
           announceDeletionResult(message);
         } else if (missingCount > 0) {
-          announceDeletionResult("Встреча больше недоступна. Список обновлен.");
+          announceDeletionResult(tr("list.delete_missing_done", "Встреча больше недоступна. Список обновлен."));
         }
         const refreshFocusMeetingIds = [...deleteFocusFallbackIds];
         closeDeleteDialog({ restoreFocus: false });

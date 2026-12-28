@@ -206,22 +206,29 @@
           const trust = document.createElement("span");
           if (item.verified_host && item.verified_label) {
             trust.className = "agent-trust agent-trust--verified";
-            trust.title = `Подтвержден домен ${item.verified_host}`;
+            trust.title = item.verified_host;
             const label = document.createElement("span");
-            label.textContent = `Проверен · ${item.verified_label}`;
+            label.textContent = tr("agents.verified_badge", "Проверен · {label}", { label: item.verified_label });
             trust.append(createVerifiedIcon(), label);
           } else if (item.verified_host) {
             trust.className = "agent-trust agent-trust--caution";
-            trust.title = `Сторонний домен ${item.verified_host}`;
-            trust.textContent = `Домен · ${item.verified_host}`;
+            trust.title = item.verified_host;
+            trust.textContent = tr("agents.domain_badge", "Домен · {host}", { host: item.verified_host });
           } else {
             trust.className = "agent-trust agent-trust--caution";
-            trust.textContent = "Название не проверено";
+            trust.textContent = tr("agents.unverified_name", "Название не проверено");
           }
           head.append(trust);
           const desc = document.createElement("span");
           desc.className = "settings-list-item__desc";
-          desc.textContent = `${item.workspace} · подключено ${item.created}${item.last_used ? ` · последний запрос ${item.last_used}` : " · запросов не было"}`;
+          const usedPart = item.last_used
+            ? tr("agents.last_used", "последний запрос {when}", { when: item.last_used })
+            : tr("agents.no_requests", "запросов не было");
+          desc.textContent = tr("agents.connection_desc", "{workspace} · подключено {created} · {used}", {
+            workspace: item.workspace,
+            created: item.created,
+            used: usedPart,
+          });
           content.append(head, desc);
           main.append(content);
 
@@ -234,7 +241,7 @@
             localBtn.className = "button quiet";
             localBtn.dataset.agentDisconnectLocal = item.provider_id;
             localBtn.hidden = !(cap && cap.canDisconnectLocal && cap.configured);
-            localBtn.textContent = "Убрать из программы";
+            localBtn.textContent = tr("agents.remove_from_app", "Убрать из программы");
             actions.append(localBtn);
           }
           const form = document.createElement("form");
@@ -250,11 +257,11 @@
           const btn = document.createElement("button");
           btn.type = "submit";
           btn.className = "button quiet";
-          btn.setAttribute("aria-label", `Отключить ${item.name}`);
-          btn.dataset.confirm = "Отключить этой программе доступ к встречам?";
-          btn.dataset.confirmLabel = "Отключить";
+          btn.setAttribute("aria-label", tr("agents.disconnect_aria", "Отключить {name}", { name: item.name }));
+          btn.dataset.confirm = tr("agents.disconnect_confirm", "Отключить этой программе доступ к встречам?");
+          btn.dataset.confirmLabel = tr("agents.disconnect", "Отключить");
           btn.dataset.confirmTone = "danger";
-          btn.textContent = "Отключить";
+          btn.textContent = tr("agents.disconnect", "Отключить");
           form.append(btn);
           actions.append(form);
           li.append(main, actions);
@@ -266,7 +273,7 @@
       }
       if (announceNew && added.length > 0) {
         const names = added.map((item) => item.name).join(", ");
-        showBanner(`Подключено: ${names}.`);
+        showBanner(tr("agents.connected_banner", "Подключено: {names}.", { names }));
       }
     };
 
@@ -318,9 +325,9 @@
           connectBtn.disabled = Boolean(busyProvider && busyProvider !== pid);
           if (cap.busy) {
             connectBtn.disabled = true;
-            connectBtn.textContent = "Ожидаем вход…";
+            connectBtn.textContent = tr("agents.waiting_signin", "Ожидаем вход…");
           } else {
-            connectBtn.textContent = connectBtn.dataset.defaultLabel || "Подключить";
+            connectBtn.textContent = connectBtn.dataset.defaultLabel || tr("agents.connect", "Подключить");
           }
         }
         if (cancelBtn) cancelBtn.hidden = !cap.busy;
@@ -375,35 +382,35 @@
         if (!pid || busyProvider) return;
         busyProvider = pid;
         connectBtn.disabled = true;
-        connectBtn.textContent = "Подключаем…";
+        connectBtn.textContent = tr("agents.connecting", "Подключаем…");
         if (cancelBtn && row?.dataset.agentKind === "local_cli") cancelBtn.hidden = false;
-        setRowMessage(row, "Запускаем подключение…");
+        setRowMessage(row, tr("agents.starting_connection", "Запускаем подключение…"));
         try {
           const result = await postNative("connect", { provider: pid });
           if (result?.status === "connected") {
-            setRowMessage(row, result.message || "Подключено.");
+            setRowMessage(row, result.message || tr("agents.status_connected", "Подключено."));
             if (followup) followup.hidden = true;
             await refreshConnections(true);
           } else if (result?.status === "configured") {
-            setRowMessage(row, result.message || "Добавлено в настройки программы.");
+            setRowMessage(row, result.message || tr("agents.status_configured", "Добавлено в настройки программы."));
             if (followup) followup.hidden = false;
           } else if (result?.status === "opened") {
-            setRowMessage(row, result.message || "Открыто в программе.");
+            setRowMessage(row, result.message || tr("agents.status_opened", "Открыто в программе."));
           } else if (result?.status === "cancelled") {
-            setRowMessage(row, "Подключение отменено.");
+            setRowMessage(row, tr("agents.status_cancelled", "Подключение отменено."));
           } else {
-            setRowMessage(row, result?.message || "Не удалось подключить автоматически.", true);
+            setRowMessage(row, result?.message || tr("agents.status_failed", "Не удалось подключить автоматически."), true);
             const fallback = row?.querySelector("[data-agent-fallback]");
             if (fallback) fallback.hidden = false;
           }
         } catch {
-          setRowMessage(row, "Не удалось связаться с приложением. Используйте команду ниже.", true);
+          setRowMessage(row, tr("agents.status_bridge_failed", "Не удалось связаться с приложением. Используйте команду ниже."), true);
           const fallback = row?.querySelector("[data-agent-fallback]");
           if (fallback) fallback.hidden = false;
         } finally {
           busyProvider = null;
           connectBtn.disabled = false;
-          connectBtn.textContent = connectBtn.dataset.defaultLabel || "Подключить";
+          connectBtn.textContent = connectBtn.dataset.defaultLabel || tr("agents.connect", "Подключить");
           if (cancelBtn) cancelBtn.hidden = true;
           await detectNative();
         }
@@ -427,10 +434,10 @@
         disconnectBtn.disabled = true;
         try {
           const result = await postNative("disconnect_local", { provider: pid });
-          showBanner(result?.message || "Запись удалена из локальной программы.");
+          showBanner(result?.message || tr("agents.local_removed", "Запись удалена из локальной программы."));
           await detectNative();
         } catch {
-          showBanner("Не удалось удалить запись из локальной программы.");
+          showBanner(tr("agents.local_remove_failed", "Не удалось удалить запись из локальной программы."));
         } finally {
           disconnectBtn.disabled = false;
         }

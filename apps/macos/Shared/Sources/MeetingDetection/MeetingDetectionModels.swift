@@ -38,25 +38,25 @@ public enum MeetingDetectionStatus: Equatable, Sendable {
     public var label: String {
         switch self {
         case .notStarted:
-            return "Ожидает запуск"
+            return GrafL10n.tr("meetingDetection.status.notStarted")
         case .configured:
-            return "Автозапись настроена"
+            return GrafL10n.tr("meetingDetection.status.configured")
         case .configuredForApp(let displayName):
-            return "Автозапись: \(displayName)"
+            return GrafL10n.format("meetingDetection.status.configuredForApp", ["app": displayName])
         case .blocked:
-            return "Автозапись заблокирована: проверьте разрешение и встречу"
+            return GrafL10n.tr("meetingDetection.status.blocked")
         case .detecting(let displayName):
-            return "Проверяется автозапись: \(displayName)"
+            return GrafL10n.format("meetingDetection.status.detecting", ["app": displayName])
         case .meetingFound(let displayName):
-            return "Найдена встреча: \(displayName)"
+            return GrafL10n.format("meetingDetection.status.meetingFound", ["app": displayName])
         case .candidate:
-            return "Найден кандидат для проверки"
+            return GrafL10n.tr("meetingDetection.status.candidate")
         case .unavailable:
-            return "Недоступно"
+            return GrafL10n.tr("meetingDetection.status.unavailable")
         case .notSaved:
-            return "Выбор не сохранен"
+            return GrafL10n.tr("meetingDetection.status.notSaved")
         case .failed:
-            return "Запись не началась: разрешение или встреча уже изменились"
+            return GrafL10n.tr("meetingDetection.status.failed")
         }
     }
 
@@ -65,21 +65,21 @@ public enum MeetingDetectionStatus: Equatable, Sendable {
         case .notStarted:
             return nil
         case .configured:
-            return "Автозапись настроена"
+            return GrafL10n.tr("meetingDetection.summary.configured")
         case .configuredForApp(let displayName):
-            return "Автозапись: \(displayName)"
+            return GrafL10n.format("meetingDetection.summary.configuredForApp", ["app": displayName])
         case .blocked:
-            return "Автозапись заблокирована"
+            return GrafL10n.tr("meetingDetection.summary.blocked")
         case .detecting:
-            return "Проверяем автозапись"
+            return GrafL10n.tr("meetingDetection.summary.detecting")
         case .meetingFound, .candidate:
-            return "Встреча обнаружена"
+            return GrafL10n.tr("meetingDetection.summary.meetingFound")
         case .unavailable:
-            return "Автозапись недоступна"
+            return GrafL10n.tr("meetingDetection.summary.unavailable")
         case .notSaved:
-            return "Выбор не сохранен"
+            return GrafL10n.tr("meetingDetection.summary.notSaved")
         case .failed:
-            return "Запись не началась"
+            return GrafL10n.tr("meetingDetection.summary.failed")
         }
     }
 }
@@ -492,9 +492,9 @@ public enum AutomaticRecordingRule: String, Codable, CaseIterable, Equatable, Se
 
     public var displayName: String {
         switch self {
-        case .always: return "Всегда"
-        case .ask: return "Спрашивать"
-        case .never: return "Никогда"
+        case .always: return GrafL10n.tr("meetingDetection.rule.always")
+        case .ask: return GrafL10n.tr("meetingDetection.rule.ask")
+        case .never: return GrafL10n.tr("meetingDetection.rule.never")
         }
     }
 }

@@ -1,6 +1,14 @@
 (() => {
   document.documentElement.dataset.cabinetJs = "ready";
 
+  const tr = (key, fallback, vars) => (globalThis.window?.grafT
+    ? globalThis.window.grafT(key, vars || null, fallback)
+    : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+  const isEnglishLocale = () => Boolean(globalThis.window?.GRAF_I18N?.isEnglish?.());
+  const trPlural = (count, ruForms, enForms) => (globalThis.window?.GRAF_I18N?.plural
+    ? globalThis.window.GRAF_I18N.plural(count, ruForms, enForms)
+    : plural(Math.abs(Math.trunc(Number(count) || 0)), ruForms[0], ruForms[1], ruForms[2]));
+
   // The native bootstrap supplies a presentation hint, never bridge authority.
   // No marker preserves the existing Mac copy, including older desktop clients.
   const platformText = (mac, windows) => window.GRAFDesktopPlatform === "windows" ? windows : mac;

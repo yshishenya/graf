@@ -638,8 +638,8 @@ struct ContentView: View {
                 firstRecordingHintSeen = true
                 DesktopNotificationPresenter.shared.card.present(
                     .preview(
-                        title: "Подсказка о микрофоне",
-                        message: "Отключение микрофона в Zoom или Meet не отключает его в GRAF — используйте кнопку микрофона в плашке GRAF."
+                        title: GrafL10n.tr("content.firstRecordingHint.title"),
+                        message: GrafL10n.tr("content.firstRecordingHint.message")
                     ),
                     onAction: { _ in
                         DesktopNotificationPresenter.shared.card.dismiss()
@@ -691,6 +691,11 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSSystemTimeZoneDidChange)) { _ in
             refreshLocalRecordingRows(for: uploadQueueItems)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: GrafL10n.didChangeNotification)) { _ in
+            storageWarning = CaptureControlView.storageWarningText(for: localFootprintRisk)
+            refreshLocalRecordingRows(for: uploadQueueItems)
+            syncControlPanel()
         }
         .onChange(of: controlPanelSnapshot) { _, _ in syncControlPanel() }
         .onChange(of: protectedUpdateWork) { _, work in
@@ -897,7 +902,7 @@ struct ContentView: View {
         value.transitioning = recordingStartInProgress || recordingStopInProgress || microphonePrivacyTransitionInProgress
         value.stopping = recordingStopInProgress
         let permissionBlocker = recordingBlocker == nil && !effectivePermissionOnboardingStatus.isReady
-        value.blocker = recordingBlocker?.message ?? (permissionBlocker ? "Разрешите доступ к микрофону и звуку Mac, чтобы начать запись." : nil)
+        value.blocker = recordingBlocker?.message ?? (permissionBlocker ? GrafL10n.tr("content.permissionBlocker") : nil)
         value.storageWarning = storageWarning
         value.uploadItems = uploadQueueItems
         value.microphoneMuteScope = microphoneMuteScope
@@ -915,8 +920,8 @@ struct ContentView: View {
         SystemMicrophoneMuteController.shared.onExternalUnmuteConflict = {
             microphoneMuteScope = .externalUnmuteConflict
             emitPillNotice(
-                title: "Микрофон включён вне GRAF",
-                subtitle: "В записи микрофона всё ещё пауза",
+                title: GrafL10n.tr("pill.notice.externalUnmuteConflict.title"),
+                subtitle: GrafL10n.tr("pill.notice.externalUnmuteConflict.subtitle"),
                 tone: .warning
             )
             syncControlPanel()
@@ -924,8 +929,8 @@ struct ContentView: View {
         SystemMicrophoneMuteController.shared.onDefaultInputChangedWhileMuted = { _ in
             microphoneMuteScope = .recordingOnly
             emitPillNotice(
-                title: "Микрофон переключился",
-                subtitle: "В записи пауза. Проверьте микрофон во встрече.",
+                title: GrafL10n.tr("pill.notice.micSwitched.title"),
+                subtitle: GrafL10n.tr("pill.notice.micSwitchedPaused.subtitle"),
                 tone: .warning
             )
             syncControlPanel()
@@ -1199,7 +1204,7 @@ struct ContentView: View {
     private func openPermissionSettings(_ url: URL, step: DesktopPermissionStep? = nil) {
         guard !permissionOperationInProgress else { return }
         permissionSettingsError = NSWorkspace.shared.open(url) ? nil :
-            "Не удалось открыть настройки. Откройте их через меню Apple → Системные настройки → Конфиденциальность и безопасность."
+            GrafL10n.tr("content.openSettingsFailed")
         guard permissionSettingsError == nil, let step else { return }
         presentPermissionCompanion(for: step)
         startPermissionLivePolling(for: step)
@@ -1334,7 +1339,7 @@ struct ContentView: View {
     private func restartGRAFAfterPermissionChange() {
         guard !protectedUpdateWork.isProtected, !permissionOperationInProgress else { return }
         guard let appDelegate = NSApp.delegate as? AppLifecycleDelegate else {
-            permissionSettingsError = "Не удалось подготовить перезапуск. Закройте приложение и откройте его снова из папки «Программы»."
+            permissionSettingsError = GrafL10n.tr("content.restartFailed")
             return
         }
         AppLog.writeRaw(
@@ -1436,7 +1441,7 @@ struct ContentView: View {
         Task {
             defer {
                 if !isCurrent(), desktopCalendarPrompt?.id == displayedPrompt?.id,
-                   desktopCalendarPrompt?.primaryActionTitle == "Открываем…" {
+                   desktopCalendarPrompt?.isJoinPending == true {
                     desktopCalendarPrompt = nil
                 }
                 desktopCalendarJoinInProgress = false
@@ -1458,9 +1463,10 @@ struct ContentView: View {
         }
         desktopCalendarJoinFailedID = prompt.id
         desktopCalendarJoinFailedGeneration = DesktopCabinetSessionBridge.generation
-        desktopCalendarPrompt?.message = "Не удалось открыть встречу. Проверьте подключение и повторите попытку. Если событие изменилось, обновите календарь."
-        desktopCalendarPrompt?.primaryActionTitle = "Повторить подключение"
-        desktopCalendarPrompt?.accessibilityLabel = "Не удалось открыть встречу. Повторить подключение."
+        desktopCalendarPrompt?.isJoinPending = false
+        desktopCalendarPrompt?.message = GrafL10n.tr("calendar.openFailed.promptMessage")
+        desktopCalendarPrompt?.primaryActionTitle = GrafL10n.tr("calendar.openFailed.retry")
+        desktopCalendarPrompt?.accessibilityLabel = GrafL10n.tr("calendar.openFailed.promptA11y")
     }
 
     @MainActor
@@ -2609,7 +2615,7 @@ struct ContentView: View {
         meetingDetectionTarget: MeetingDetectionRecordingTarget? = nil
     ) async -> MacOSMeetingActivityDetectorConsumerOutcome {
         if let meetingDetectionTarget, !isCurrentMeetingDetectionDecision(meetingDetectionTarget) {
-            recordingBlocker = .init(kind: .capture, message: "Запись не началась: настройка или состояние встречи изменились.")
+            recordingBlocker = .init(kind: .capture, message: GrafL10n.tr("content.startBlocked.staleDecision"))
             AppLog.writeRaw(
                 event: AuditEventName.recordingStartBlocked.rawValue,
                 detail: "reason=meeting_detection_decision_stale startReason=\(meetingDetectionTarget.reason.rawValue)"
@@ -2675,7 +2681,7 @@ struct ContentView: View {
                 )
             }
         } catch {
-            recordingBlocker = .init(kind: .capture, message: "Запись не началась: не удалось подтвердить область записи.")
+            recordingBlocker = .init(kind: .capture, message: GrafL10n.tr("content.startBlocked.scopeFailed"))
             return .terminal(reason: "scope_approval_failed")
         }
         do {
@@ -2698,7 +2704,7 @@ struct ContentView: View {
             }
             captureSession = preparing
         } catch {
-            recordingBlocker = .init(kind: .capture, message: "Запись не началась: \(recordingStartFailureMessage(for: error))")
+            recordingBlocker = .init(kind: .capture, message: GrafL10n.format("content.startBlocked.withReason", ["reason": recordingStartFailureMessage(for: error)]))
             return .terminal(reason: "capture_preparing_failed")
         }
         let resolvedMicrophoneSelection = microphoneCaptureService.resolveRecordingMicrophoneSelection(
@@ -2708,14 +2714,14 @@ struct ContentView: View {
         guard resolvedMicrophoneSelection.isAccepted else {
             let recoveryCopy = CaptureControlView.recordingMicrophoneRecoveryCopy(
                 for: resolvedMicrophoneSelection
-            ) ?? "Выберите другой микрофон записи."
+            ) ?? GrafL10n.tr("content.startBlocked.chooseOtherMic")
             if let blocked = try? captureController.blockStart(
                 reason: .captureFailed,
                 recoveryAction: recoveryCopy
             ) {
                 captureSession = blocked
             }
-            recordingBlocker = .init(kind: .source, message: "Запись не началась: \(recoveryCopy)")
+            recordingBlocker = .init(kind: .source, message: GrafL10n.format("content.startBlocked.withReason", ["reason": recoveryCopy]))
             return resolvedMicrophoneSelection.rejectionReason == .deviceUnavailable
                 ? .retryable(reason: RecordingStartBlocker.captureFailed.rawValue)
                 : .terminal(reason: RecordingStartBlocker.captureFailed.rawValue)
@@ -2745,7 +2751,7 @@ struct ContentView: View {
                     reason: permissionGate.allowsAcceptedRecording ? prerequisite.blockedReason : .permissionDenied,
                     recoveryAction: permissionGate.presentation?.message ??
                         prerequisite.recoveryAction ??
-                        "Проверьте настройки записи"
+                        GrafL10n.tr("content.startBlocked.checkSettings")
                 )
                 captureSession = blocked
                 recordingEvidenceEvents.append(
@@ -2824,7 +2830,7 @@ struct ContentView: View {
                 Task { @MainActor in
                     guard let microphoneSource, localRecordingActive, !recordingStopInProgress else { return }
                     let label = (deviceName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-                        ?? "Встроенный микрофон"
+                        ?? GrafL10n.tr("content.builtInMicrophone")
                     let muteController = SystemMicrophoneMuteController.shared
                     let followDefault = microphoneSource.effectiveDeviceUIDForMute == nil
                     if muteController.ownedSnapshot != nil {
@@ -2844,8 +2850,8 @@ struct ContentView: View {
                         detail: "fallback=system_default"
                     )
                     emitPillNotice(
-                        title: "Микрофон переключён",
-                        subtitle: "Запись продолжается: \(label)",
+                        title: GrafL10n.tr("pill.notice.micRebound.title"),
+                        subtitle: GrafL10n.format("pill.notice.micRebound.subtitle", ["device": label]),
                         tone: .warning
                     )
                     syncControlPanel()
@@ -2854,7 +2860,7 @@ struct ContentView: View {
             microphoneSource.onMicrophoneUnavailable = {
                 Task { @MainActor in
                     guard localRecordingActive, !recordingStopInProgress else { return }
-                    let recoveryMessage = "Нет доступного микрофона. Запись остановлена, записанная часть сохранена."
+                    let recoveryMessage = GrafL10n.tr("content.micUnavailableStopped")
                     if let degraded = try? captureController.markDegraded(
                         source: "microphone",
                         recoveryAction: recoveryMessage
@@ -2866,8 +2872,8 @@ struct ContentView: View {
                         detail: "reason=microphone_unavailable_after_rebind"
                     )
                     emitPillNotice(
-                        title: "Микрофон недоступен",
-                        subtitle: "Запись остановлена — проверьте подключение",
+                        title: GrafL10n.tr("pill.notice.micUnavailable.title"),
+                        subtitle: GrafL10n.tr("pill.notice.micUnavailable.subtitle"),
                         tone: .warning
                     )
                     let stopped = await stopManualRecording(
@@ -2992,9 +2998,9 @@ struct ContentView: View {
             Task { await refreshPermissionOnboardingWithFunctionalProbe(reason: "recording_start_failed") }
             let message: String = error is MeetingDetectionStartCancellation
                 ? (cancellationCleanupFailed
-                    ? "Запуск отменен. Не удалось завершить проверку локального фрагмента; он не отправлен."
-                    : "Запуск записи отменен: состояние встречи или сеанса изменилось.")
-                : "Запись не началась: \(recordingStartFailureMessage(for: error))"
+                    ? GrafL10n.tr("content.startCancelled.cleanupFailed")
+                    : GrafL10n.tr("content.startCancelled.stateChanged"))
+                : GrafL10n.format("content.startBlocked.withReason", ["reason": recordingStartFailureMessage(for: error)])
             recordingBlocker = .init(kind: error is MeetingDetectionStartCancellation ? .capture : .capture, message: message)
             AppLog.writeRaw(
                 event: AuditEventName.recordingFailed.rawValue,
@@ -3463,44 +3469,44 @@ struct ContentView: View {
         if let writerError = error as? LocalRecordingWriterError {
             switch writerError {
             case .alreadyRecording:
-                return "запись уже идет."
+                return GrafL10n.tr("content.startError.alreadyRecording")
             case .directoryUnavailable:
-                return "локальное хранилище недоступно."
+                return GrafL10n.tr("content.startError.storageUnavailable")
             case .echoProcessorUnavailable:
-                return "не удалось включить подавление эха; перезапустите GRAF."
+                return GrafL10n.tr("content.startError.echoUnavailable")
             case .notRecording:
-                return "активной записи нет."
+                return GrafL10n.tr("content.startError.notRecording")
             }
         }
         if let captureError = error as? SystemAudioCaptureServiceError {
             switch captureError {
             case .permissionDenied:
-                return "нужен доступ к записи системного звука."
+                return GrafL10n.tr("content.startError.systemAudioPermission")
             case .alreadyRunning:
-                return "запись системного звука уже идет."
+                return GrafL10n.tr("content.startError.systemAudioRunning")
             case .scopeNotApproved:
-                return "область записи не подтверждена."
+                return GrafL10n.tr("content.startError.scopeNotApproved")
             case .runtimeStartFailed:
-                return "macOS не запустила запись системного звука."
+                return GrafL10n.tr("content.startError.systemAudioStartFailed")
             case .screenCaptureKitUnavailable:
-                return "запись системного звука недоступна на этом Mac."
+                return GrafL10n.tr("content.startError.screenCaptureKitUnavailable")
             case .noShareableDisplay:
-                return "нет доступного экрана для записи системного звука."
+                return GrafL10n.tr("content.startError.noShareableDisplay")
             case .notRunning:
-                return "запись системного звука не была активна."
+                return GrafL10n.tr("content.startError.systemAudioNotRunning")
             }
         }
         if let microphoneError = error as? RecordingMicrophoneSampleSourceError {
             switch microphoneError {
             case .selectionNotAccepted:
-                return "выбранный микрофон записи не принят."
+                return GrafL10n.tr("content.startError.micNotAccepted")
             case .runtimeUnavailable:
-                return "macOS не дала доступ к звуку микрофона."
+                return GrafL10n.tr("content.startError.micUnavailable")
             case .runtimeStartFailed:
-                return "macOS не запустила запись с микрофона."
+                return GrafL10n.tr("content.startError.micStartFailed")
             }
         }
-        return "нужна повторная попытка."
+        return GrafL10n.tr("content.startError.retryNeeded")
     }
 
     private func emitPillNotice(title: String, subtitle: String, tone: FloatingPillNotice.Tone) {
@@ -3555,8 +3561,10 @@ struct ContentView: View {
                     if liveScope == .systemAndRecording {
                         microphoneMuteScope = .systemAndRecording
                         emitPillNotice(
-                            title: origin == .airPodsGesture ? "Выключено с гарнитуры" : "Микрофон выключен везде",
-                            subtitle: "Вас не слышат во встрече и не пишут",
+                            title: origin == .airPodsGesture
+                                ? GrafL10n.tr("pill.notice.mutedHeadset.title")
+                                : GrafL10n.tr("pill.notice.mutedEverywhere.title"),
+                            subtitle: GrafL10n.tr("pill.notice.mutedEverywhere.subtitle"),
                             tone: .mutedSystem
                         )
                     } else {
@@ -3565,15 +3573,17 @@ struct ContentView: View {
                 case .alreadyMutedExternally:
                     microphoneMuteScope = .externalSystem
                     emitPillNotice(
-                        title: origin == .externalSystemMute ? "Выключено на устройстве" : "Микрофон уже выключен",
-                        subtitle: "В записи микрофона пауза",
+                        title: origin == .externalSystemMute
+                            ? GrafL10n.tr("pill.notice.mutedOnDevice.title")
+                            : GrafL10n.tr("pill.notice.alreadyMuted.title"),
+                        subtitle: GrafL10n.tr("pill.notice.alreadyMuted.subtitle"),
                         tone: .mutedSystem
                     )
                 case .recordingOnly:
                     microphoneMuteScope = .recordingOnly
                     emitPillNotice(
-                        title: "Выключен только в записи",
-                        subtitle: "Выключите микрофон во встрече вручную",
+                        title: GrafL10n.tr("pill.notice.mutedRecordingOnly.title"),
+                        subtitle: GrafL10n.tr("pill.notice.mutedRecordingOnly.subtitle"),
                         tone: .mutedRecordingOnly
                     )
                 }
@@ -3586,7 +3596,7 @@ struct ContentView: View {
             guard !recordingStopInProgress else { return }
             SystemMicrophoneMuteController.shared.rollbackAfterFailedPause()
             microphoneMuteScope = .none
-            recordingBlocker = .init(kind: .capture, message: "Не удалось выключить микрофон в записи. Попробуйте еще раз.")
+            recordingBlocker = .init(kind: .capture, message: GrafL10n.tr("content.pauseFailed"))
             AppLog.writeRaw(
                 event: AuditEventName.recordingFailed.rawValue,
                 detail: "pause_failed error=\(error)"
@@ -3631,14 +3641,14 @@ struct ContentView: View {
             if !externalMuteArrived {
                 if osUnmuted {
                     emitPillNotice(
-                        title: "Микрофон включён",
-                        subtitle: "Во встрече и в записи",
+                        title: GrafL10n.tr("pill.notice.unmuted.title"),
+                        subtitle: GrafL10n.tr("pill.notice.unmuted.subtitle"),
                         tone: .unmuted
                     )
                 } else {
                     emitPillNotice(
-                        title: "В записи включён, в системе — нет",
-                        subtitle: "Проверьте переключатель на устройстве",
+                        title: GrafL10n.tr("pill.notice.unmutedPartial.title"),
+                        subtitle: GrafL10n.tr("pill.notice.unmutedPartial.subtitle"),
                         tone: .warning
                     )
                 }
@@ -3648,7 +3658,7 @@ struct ContentView: View {
                 detail: "sessionId=\(active.id) localMicTreatment=capturing origin=\(origin.rawValue) osUnmuted=\(osUnmuted) stopAvailable=\(active.stopActionAvailable)"
             )
         } catch {
-            recordingBlocker = .init(kind: .capture, message: "Не удалось включить микрофон в записи. Системный звук продолжает записываться; попробуйте еще раз или остановите запись.")
+            recordingBlocker = .init(kind: .capture, message: GrafL10n.tr("content.resumeFailed"))
             AppLog.writeRaw(
                 event: AuditEventName.recordingFailed.rawValue,
                 detail: "resume_failed error=\(error)"
@@ -3801,7 +3811,7 @@ struct ContentView: View {
             clearActiveCalendarMatchState()
             localRecordingActive = false
             liveRecordingLevels = .inactive
-            recordingBlocker = .init(kind: .storage, message: "Не удалось завершить запись. Проверьте локальную копию в списке записей.")
+            recordingBlocker = .init(kind: .storage, message: GrafL10n.tr("content.stopFailed"))
             AppLog.writeRaw(
                 event: AuditEventName.recordingFailed.rawValue,
                 detail: "category=\(failureCategory.rawValue) error=\(error)"
@@ -4190,9 +4200,9 @@ struct ContentView: View {
                     uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
                     recordingDeletionOperations = (try? desktopUploadQueueService.currentDeletionOperations()) ?? recordingDeletionOperations
                     let alert = NSAlert()
-                    alert.messageText = "Область удаления изменилась"
-                    alert.informativeText = "Эта запись уже начала отправляться на сервер, поэтому локальное удаление отменено. Проверьте обновленный список и выберите запись заново."
-                    alert.addButton(withTitle: "Понятно")
+                    alert.messageText = GrafL10n.tr("content.deletionScopeChanged.title")
+                    alert.informativeText = GrafL10n.tr("content.deletionScopeChanged.body")
+                    alert.addButton(withTitle: GrafL10n.tr("common.understood"))
                     alert.runModal()
                 }
             case EmbeddedCabinetLocalRecordingBridge.freeSpaceAction:
@@ -4253,9 +4263,9 @@ struct ContentView: View {
             panel.allowsOtherFileTypes = false
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
-            panel.title = "Сохранить аудиозапись"
-            panel.message = "Выберите папку и имя файла."
-            panel.prompt = "Сохранить"
+            panel.title = GrafL10n.tr("content.exportAudio.title")
+            panel.message = GrafL10n.tr("webview.savePanel.message")
+            panel.prompt = GrafL10n.tr("webview.savePanel.prompt")
             panel.nameFieldStringValue = EmbeddedCabinetWebView.safeDownloadFilename(
                 current.exportAudioFileName
             )
@@ -4275,7 +4285,7 @@ struct ContentView: View {
                                 self.uploadQueueItems = (try? service.loadItems()) ?? self.uploadQueueItems
                                 self.recordingBlocker = .init(
                                     kind: .capture,
-                                    message: "Не удалось сохранить аудиофайл в выбранную папку."
+                                    message: GrafL10n.tr("content.exportAudio.failed")
                                 )
                                 let nsError = error as NSError
                                 AppLog.writeRaw(
@@ -4311,59 +4321,59 @@ struct ContentView: View {
     private func recordingBlockerPresentation(
         for snapshot: RecordingPrerequisiteSnapshot
     ) -> RecordingBlockerPresentation? {
-        let action = snapshot.recoveryAction.map { recoveryActionText($0) } ?? "Проверьте состояние перед записью"
+        let action = snapshot.recoveryAction.map { recoveryActionText($0) } ?? GrafL10n.tr("content.prereq.defaultAction")
         switch snapshot.blockedReason {
         case .none:
             return nil
         case .captureUnavailable:
-            return .init(kind: .capture, message: "Запись не началась: источник записи занят или недоступен. \(action).")
+            return .init(kind: .capture, message: GrafL10n.format("content.prereq.captureUnavailable", ["action": action]))
         case .policyDisabled:
-            return .init(kind: .policy, message: "Запись отключена политикой. \(action).")
+            return .init(kind: .policy, message: GrafL10n.format("content.prereq.policyDisabled", ["action": action]))
         case .permissionDenied:
-            return .init(kind: .permission, message: "Запись не началась: нужен доступ к микрофону или системному звуку. \(action).")
+            return .init(kind: .permission, message: GrafL10n.format("content.prereq.permissionDenied", ["action": action]))
         case .storageUnsafe:
-            return .init(kind: .storage, message: "Запись не началась: недостаточно безопасного места для локальной копии. \(action).")
+            return .init(kind: .storage, message: GrafL10n.format("content.prereq.storageUnsafe", ["action": action]))
         case .indicatorUnavailable:
-            return .init(kind: .indicator, message: "Запись не началась: локальный индикатор недоступен. \(action).")
+            return .init(kind: .indicator, message: GrafL10n.format("content.prereq.indicatorUnavailable", ["action": action]))
         case .sourceAppIneligible:
-            return .init(kind: .source, message: "Запись не началась: источник не подтвержден. \(action).")
+            return .init(kind: .source, message: GrafL10n.format("content.prereq.sourceIneligible", ["action": action]))
         case .alreadyRecording:
-            return .init(kind: .alreadyRecording, message: "Запись уже идет.")
+            return .init(kind: .alreadyRecording, message: GrafL10n.tr("content.prereq.alreadyRecording"))
         case .captureFailed:
-            return .init(kind: .capture, message: "Запись не началась: системный звук не запустился. \(action).")
+            return .init(kind: .capture, message: GrafL10n.format("content.prereq.captureFailed", ["action": action]))
         case .unknown:
-            return .init(kind: .unknown, message: "Запись не началась: нужна повторная проверка. \(action).")
+            return .init(kind: .unknown, message: GrafL10n.format("content.prereq.unknown", ["action": action]))
         }
     }
 
     private func recoveryActionText(_ action: String) -> String {
         switch action {
         case "refresh_local_audio_status":
-            return "Обновите состояние звука"
+            return GrafL10n.tr("content.recovery.refreshAudio")
         case "select_physical_microphone":
-            return "Выберите микрофон Mac или подключенный микрофон"
+            return GrafL10n.tr("content.recovery.selectMic")
         case "select_physical_speaker":
-            return "Выберите динамики или наушники Mac"
+            return GrafL10n.tr("content.recovery.selectSpeaker")
         case "grant_microphone":
-            return "Разрешите доступ к микрофону"
+            return GrafL10n.tr("content.recovery.grantMic")
         case "grant_system_audio":
-            return "Разрешите запись системного звука"
+            return GrafL10n.tr("content.recovery.grantSystemAudio")
         case "Review workspace recording policy":
-            return "Проверьте политику записи рабочего пространства"
+            return GrafL10n.tr("content.recovery.reviewPolicy")
         case "Use an approved meeting target":
-            return "Откройте поддерживаемое приложение встречи"
+            return GrafL10n.tr("content.recovery.openMeetingApp")
         case "Enable recording policy before starting":
-            return "Разрешите запись в настройках рабочего пространства"
+            return GrafL10n.tr("content.recovery.enablePolicy")
         case "Grant microphone permission in System Settings":
-            return "Разрешите доступ к микрофону в Системных настройках"
+            return GrafL10n.tr("content.recovery.grantMicSettings")
         case "Grant Screen & System Audio permission in System Settings":
-            return "Разрешите запись экрана и системного звука в Системных настройках"
+            return GrafL10n.tr("content.recovery.grantScreenSettings")
         case "Free local storage or reduce retention before recording":
-            return "Освободите место на Mac"
+            return GrafL10n.tr("content.recovery.freeSpace")
         case "Restore visible capture indicator before recording":
-            return "Перезапустите GRAF и повторите попытку"
+            return GrafL10n.tr("content.recovery.restartGraf")
         default:
-            return "Проверьте настройки записи"
+            return GrafL10n.tr("content.startBlocked.checkSettings")
         }
     }
 
@@ -4425,7 +4435,7 @@ struct ContentView: View {
                         if stopped {
                             recordingBlocker = .init(
                                 kind: .capture,
-                                message: "Достигнута максимальная длительность записи (4 часа). Запись сохранена и отправляется."
+                                message: GrafL10n.tr("content.maxDurationReached")
                             )
                         }
                     }
@@ -4437,7 +4447,7 @@ struct ContentView: View {
                     if captureSession?.state != .degraded,
                        let degraded = try? captureController.markDegraded(
                            source: failureCode == "source_stopped" ? "microphone" : "capture_integrity",
-                           recoveryAction: "Остановите запись и начните новую после проверки аудиоустройств."
+                           recoveryAction: GrafL10n.tr("content.integrityDegradedRecovery")
                        ) {
                         captureSession = degraded
                     }
@@ -4477,7 +4487,7 @@ struct ContentView: View {
                         if stopped {
                             recordingBlocker = .init(
                                 kind: .storage,
-                                message: "Запись остановлена: недостаточно свободного места на диске. Записанная часть сохранена."
+                                message: GrafL10n.tr("content.lowDiskSpaceStopped")
                             )
                         }
                     }

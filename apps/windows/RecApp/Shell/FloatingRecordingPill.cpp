@@ -1,5 +1,7 @@
 #include "FloatingRecordingPill.h"
 
+#include "../Support/AppStrings.h"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -339,10 +341,11 @@ struct FloatingRecordingPill::Impl {
             const auto rect = saved.present
                 ? FloatingPillLayout::snappedFrame(saved.x, saved.y, work, dpi)
                 : FloatingPillLayout::defaultFrame(work, dpi);
+            const std::wstring pillTitle(AppStrings::Text(StringId::PillWindowTitle));
             window = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 kPillClassName,
-                L"GRAF — управление записью",
+                pillTitle.c_str(),
                 WS_POPUP,
                 rect.x, rect.y, rect.width, rect.height,
                 nullptr, nullptr, instance, this);
@@ -352,14 +355,16 @@ struct FloatingRecordingPill::Impl {
             applyRoundedRegion(window, rect.width, rect.height,
                                FloatingPillLayout::scale(24, currentDpi()));
             const auto micRect = micButtonRect();
+            const std::wstring muteLabel(AppStrings::Text(StringId::CommonMuteMicrophone));
             micButton = CreateWindowExW(
-                0, L"BUTTON", L"Выключить микрофон",
+                0, L"BUTTON", muteLabel.c_str(),
                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                 micRect.left, micRect.top, micRect.right - micRect.left, micRect.bottom - micRect.top,
                 window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlMicButton)), instance, nullptr);
             const auto stopRect = stopButtonRect();
+            const std::wstring stopLabel(AppStrings::Text(StringId::CommonStopRecording));
             stopButton = CreateWindowExW(
-                0, L"BUTTON", L"Остановить запись",
+                0, L"BUTTON", stopLabel.c_str(),
                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                 stopRect.left, stopRect.top, stopRect.right - stopRect.left, stopRect.bottom - stopRect.top,
                 window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlStopButton)), instance, nullptr);
@@ -431,16 +436,27 @@ struct FloatingRecordingPill::Impl {
     void syncChildButtons() noexcept {
         const bool paused = state.state == SessionState::paused;
         const bool degraded = state.state == SessionState::degraded;
+        if (window) {
+            try {
+                const std::wstring title(AppStrings::Text(StringId::PillWindowTitle));
+                SetWindowTextW(window, title.c_str());
+            } catch (...) {}
+        }
         if (micButton) {
-            const wchar_t* label = degraded
-                ? L"Микрофон недоступен"
-                : paused ? L"Включить микрофон" : L"Выключить микрофон";
-            SetWindowTextW(micButton, label);
+            try {
+                const std::wstring label(AppStrings::Text(degraded
+                    ? StringId::PillMicUnavailable
+                    : paused ? StringId::CommonUnmuteMicrophone : StringId::CommonMuteMicrophone));
+                SetWindowTextW(micButton, label.c_str());
+            } catch (...) {}
             EnableWindow(micButton, canToggleMic() ? TRUE : FALSE);
             InvalidateRect(micButton, nullptr, FALSE);
         }
         if (stopButton) {
-            SetWindowTextW(stopButton, L"Остановить запись");
+            try {
+                const std::wstring stopLabel(AppStrings::Text(StringId::CommonStopRecording));
+                SetWindowTextW(stopButton, stopLabel.c_str());
+            } catch (...) {}
             EnableWindow(stopButton, state.stopAvailable ? TRUE : FALSE);
             InvalidateRect(stopButton, nullptr, FALSE);
         }
@@ -452,19 +468,20 @@ struct FloatingRecordingPill::Impl {
         const std::wstring hotkey = state.hotkeyLabel.empty() ? L"" : (L" (" + state.hotkeyLabel + L")");
         std::wstring text;
         if (state.state == SessionState::paused) {
-            text = state.muteScope == MicrophoneMuteScope::recordingOnly
-                ? L"Микрофон выключен только в записи · " + elapsed + hotkey
+            const StringId id = state.muteScope == MicrophoneMuteScope::recordingOnly
+                ? StringId::PillTooltipPausedRecordingOnly
                 : state.muteScope == MicrophoneMuteScope::externalUnmuteConflict
-                    ? L"Микрофон включен вне GRAF · в записи пауза · " + elapsed + hotkey
+                    ? StringId::PillTooltipPausedExternalConflict
                     : state.muteScope == MicrophoneMuteScope::none
-                        ? L"Микрофон на паузе в записи · системный звук записывается · " + elapsed + hotkey
-                        : L"Микрофон выключен везде: встреча и запись · " + elapsed + hotkey;
+                        ? StringId::PillTooltipPausedSystemAudio
+                        : StringId::PillTooltipPausedEverywhere;
+            text = AppStrings::Format(id, {elapsed, hotkey});
         } else if (state.state == SessionState::degraded) {
-            text = L"Запись с ограничением · микрофон недоступен · " + elapsed;
+            text = AppStrings::Format(StringId::PillTooltipDegraded, {elapsed});
         } else if (state.state == SessionState::starting) {
-            text = L"Запуск записи…";
+            text = std::wstring(AppStrings::Text(StringId::IndicatorStartingEllipsis));
         } else {
-            text = L"Идет запись · " + elapsed + L" · выключить микрофон" + hotkey;
+            text = AppStrings::Format(StringId::PillTooltipRecording, {elapsed, hotkey});
         }
         if (text == lastTooltipText) return;
         lastTooltipText = text;
@@ -921,27 +938,28 @@ struct FloatingRecordingPill::Impl {
 
         const auto elapsed = FloatingPillLayout::formatElapsed(state.elapsedSeconds);
         const bool paused = state.state == SessionState::paused;
-        append(paused ? (L"Микрофон выключен · " + elapsed) : (L"Идет запись · " + elapsed), 0, false, true);
+        append(AppStrings::Format(paused ? StringId::PillMenuMicMutedElapsed : StringId::PillMenuRecordingElapsed, {elapsed}),
+               0, false, true);
         if (paused) {
-            const std::wstring scopeLine = state.muteScope == MicrophoneMuteScope::recordingOnly
-                ? L"Только в записи GRAF"
+            const StringId scopeId = state.muteScope == MicrophoneMuteScope::recordingOnly
+                ? StringId::PillMenuScopeRecordingOnly
                 : state.muteScope == MicrophoneMuteScope::externalUnmuteConflict
-                    ? L"Включен вне GRAF · в записи пауза"
+                    ? StringId::PillMenuScopeExternalConflict
                     : state.muteScope == MicrophoneMuteScope::none
-                        ? L"Системный звук записывается"
-                        : L"Не слышно во встрече и в записи";
-            append(scopeLine, 0, false, true);
+                        ? StringId::PillMenuScopeSystemAudio
+                        : StringId::PillMenuScopeEverywhere;
+            append(std::wstring(AppStrings::Text(scopeId)), 0, false, true);
         }
         append(L"", 0, true, true);
         const std::wstring suffix = state.hotkeyLabel.empty() ? L"" : (L" (" + state.hotkeyLabel + L")");
-        append((paused ? L"Включить микрофон" : L"Выключить микрофон") + suffix,
+        append(std::wstring(AppStrings::Text(paused ? StringId::CommonUnmuteMicrophone : StringId::CommonMuteMicrophone)) + suffix,
                kMenuToggleMic, false, !canToggleMic());
-        append(L"Остановить запись", kMenuStop, false, !state.stopAvailable);
+        append(std::wstring(AppStrings::Text(StringId::CommonStopRecording)), kMenuStop, false, !state.stopAvailable);
         append(L"", 0, true, true);
-        append(L"Открыть GRAF", kMenuOpen, false, false);
-        append(L"Сбросить положение", kMenuReset, false, false);
+        append(std::wstring(AppStrings::Text(StringId::CommonOpenGraf)), kMenuOpen, false, false);
+        append(std::wstring(AppStrings::Text(StringId::PillMenuResetPosition)), kMenuReset, false, false);
         if (state.canHideForSession) {
-            append(L"Скрыть до следующей записи", kMenuHide, false, false);
+            append(std::wstring(AppStrings::Text(StringId::PillMenuHideForSession)), kMenuHide, false, false);
         }
 
         MENUINFO info{};

@@ -309,7 +309,7 @@ def test_candidate_content_is_not_rendered_in_the_meeting_shell() -> None:
     assert "window.location.reload()" in script
     assert "JSON.stringify({" in script
     assert "template: activeTemplate" in script
-    assert 'text: "Обновить страницу"' in script
+    assert 'text: tr("common.refresh_page", "Обновить страницу")' in script
     assert "Создать новый вариант" in script
     assert "Итоги обновлены. Обновляем экран." in script
     assert "reloadAfterSummaryChange" in script
@@ -317,9 +317,9 @@ def test_candidate_content_is_not_rendered_in_the_meeting_shell() -> None:
     assert "currentSummaryFormatVersion" in script
     assert "candidateErrorAction" in script
     assert '"summary_revision_conflict"' in script
-    assert 'result_invalid: "Модель вернула неподтвержденный результат.' in script
-    assert 'summary_generation_in_progress: "Другой вариант уже готовится.' in script
-    assert 'summary_request_unavailable: "Не удалось связаться с сервисом итогов.' in script
+    assert 'result_invalid: tr("summary.err.result_invalid", "Модель вернула неподтвержденный результат.' in script
+    assert 'summary_generation_in_progress: tr("summary.err.in_progress", "Другой вариант уже готовится.' in script
+    assert 'summary_request_unavailable: tr("summary.err.request_unavailable", "Не удалось связаться с сервисом итогов.' in script
     assert "const latestFailure = candidates.find" in script
     assert "candidate.template_version" in script
     assert 'candidate.next_action === "new_candidate"' in script
@@ -387,7 +387,7 @@ def test_candidate_history_has_a_bounded_recovery_action() -> None:
     assert "isMeetingDetailRecoveredError(error)" in script
     assert "resumeCachedCandidate()" in history_recovery
     assert "Не удалось проверить сохраненные варианты" in history_recovery
-    assert 'text: "Повторить"' in history_recovery
+    assert 'text: tr("common.retry", "Повторить")' in history_recovery
     assert "action: () => window.location.reload()" in history_recovery
 
 
@@ -400,7 +400,7 @@ def test_source_navigation_preserves_return_tab_player_and_focus_contract() -> N
         )
     ]
 
-    assert "data-source-return hidden>Вернуться к итогам" in template
+    assert 'data-source-return hidden>{{ _("Вернуться к итогам", "Back to AI Notes") }}' in template
     assert 'activateDetailTab("recording")' in source_navigation
     assert 'activateDetailTab("outcomes")' in source_navigation
     assert "sourceReturnTarget = control" in source_navigation
@@ -410,7 +410,7 @@ def test_source_navigation_preserves_return_tab_player_and_focus_contract() -> N
     assert "player.currentTime = Math.max(0, seconds)" in source_navigation
     assert "void player.play()" in source_navigation
     assert "target.focus({ preventScroll: true })" in source_navigation
-    assert "Открыт источник ${formatTime(seconds)}" in source_navigation
+    assert 'tr("detail.source_opened", "Открыт источник {time} в расшифровке.", { time: formatTime(seconds) })' in source_navigation
 
 
 def test_mobile_summary_actions_are_one_column_and_full_width() -> None:
@@ -1227,7 +1227,7 @@ def test_candidate_ui_ignores_stale_loads_and_retries_existing_poll() -> None:
     poll_source = script[
         script.index("const pollCandidate") : script.index("const requestCandidate")
     ]
-    assert 'text: "Проверить снова"' in poll_source
+    assert 'text: tr("summary.action.check_again", "Проверить снова")' in poll_source
     assert "resumeCandidatePolling(candidate, generation)" in poll_source
     assert "summary_poll_unavailable" in poll_source
     assert "error?.status >= 500" in poll_source

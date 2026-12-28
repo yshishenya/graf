@@ -53,6 +53,7 @@ from twobrain_rec_server.db.models import RecordingCalendarContextLink
 from twobrain_rec_server.db.tenant_context import apply_tenant_scope
 from twobrain_rec_server.deletion.origin_cancellation import cancel_recording_origin
 from twobrain_rec_server.domain.statuses import ProcessingStatus, TrackRole
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.ingest.desktop_status import upload_session_desktop_status
 from twobrain_rec_server.ingest.desktop_sync import (
     get_desktop_recording_sync_state,
@@ -188,15 +189,15 @@ def _meeting_calendar_context_summary(
     if context is None:
         return None
     labels = {
-        "matched_auto": "Из календаря",
-        "matched_user": "Выбрано из календаря",
-        "ambiguous": "Нужно выбрать встречу",
-        "declined_by_user": "Без календаря",
-        "cleared_by_user": "Контекст календаря удален",
+        "matched_auto": t("Из календаря", "From calendar"),
+        "matched_user": t("Выбрано из календаря", "Selected from calendar"),
+        "ambiguous": t("Нужно выбрать встречу", "Choose a meeting"),
+        "declined_by_user": t("Без календаря", "No calendar"),
+        "cleared_by_user": t("Контекст календаря удален", "Calendar context removed"),
     }
     return MeetingCalendarContextSummary(
         state=context.context_state,
-        label=labels.get(context.context_state, "Без контекста календаря"),
+        label=labels.get(context.context_state, t("Без контекста календаря", "No calendar context")),
         title_source=context.title_source,
         needs_owner_action=context.context_state == "ambiguous",
     )
@@ -293,6 +294,7 @@ async def _create_meeting_response(
             calendar_match_attempt_id=payload.calendar_match_attempt_id,
             consume_calendar_context=True,
             require_explicit_calendar_match=require_explicit_calendar_match,
+            requested_language=payload.language,
         )
     except IngestLimitViolation as exc:
         raise ProblemDetail(
@@ -345,6 +347,7 @@ async def create_manual_media_upload(
         local_recording_id=upload.local_recording_id,
         temporal_client=getattr(request.app.state, "temporal_client", None),
         archive_audio=upload.archive_audio,
+        requested_language=upload.language,
     )
     await commit_if_available(db)
     return ManualMediaUploadResponse(

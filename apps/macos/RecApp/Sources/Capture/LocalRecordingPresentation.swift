@@ -41,7 +41,7 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
         case .active:
             return .init(
                 status: .active,
-                title: "Идет запись",
+                title: GrafL10n.tr("captureStatus.active"),
                 systemImage: "waveform.path.badge.plus",
                 tone: .muted,
                 requiresAttention: false
@@ -49,7 +49,7 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
         case .saved:
             return .init(
                 status: .saved,
-                title: "Сохранено на Mac",
+                title: GrafL10n.tr("localRecording.savedTitle"),
                 systemImage: "checkmark.circle",
                 tone: .success,
                 requiresAttention: false
@@ -57,10 +57,10 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
         case .degraded:
             return .init(
                 status: .degraded,
-                title: "Сохранено с ограничением",
+                title: GrafL10n.tr("localRecording.degradedTitle"),
                 detail: partialContinuity
-                    ? "Запись сохранена частично: был разрыв аудио или смена устройства. Ее можно сохранить или отправить."
-                    : "Запись сохранена с ограничением качества. Вы можете сохранить аудио или отправить его.",
+                    ? GrafL10n.tr("localRecording.degradedPartial")
+                    : GrafL10n.tr("localRecording.degradedChecks"),
                 systemImage: "exclamationmark.triangle.fill",
                 tone: .warning,
                 requiresAttention: true
@@ -68,8 +68,8 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
         case .blocked:
             return .init(
                 status: .blocked,
-                title: "Запись остановилась",
-                detail: "Сбой при обработке звука. Если аудио сохранилось, его можно сохранить на Mac или отправить.",
+                title: GrafL10n.tr("localRecording.blockedTitle"),
+                detail: GrafL10n.tr("localRecording.blockedDetail"),
                 systemImage: "lock.trianglebadge.exclamationmark",
                 tone: .warning,
                 requiresAttention: true
@@ -77,8 +77,8 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
         case .failed:
             return .init(
                 status: .failed,
-                title: "Запись завершилась с ошибкой",
-                detail: "Если фрагмент сохранился, используйте «Сохранить аудио» или повторите отправку. Если звука нет — удалите и запишите заново.",
+                title: GrafL10n.tr("localRecording.failedTitle"),
+                detail: GrafL10n.tr("localRecording.failedDetail"),
                 systemImage: "exclamationmark.triangle.fill",
                 tone: .danger,
                 requiresAttention: true
@@ -90,7 +90,7 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
         paused
             ? .init(
                 status: .active,
-                title: "Идет запись · микрофон выключен",
+                title: GrafL10n.tr("captureStatus.paused"),
                 detail: SystemAudioStatusLabels.localRecordingPausedStatus,
                 systemImage: "mic.slash",
                 tone: .warning,
@@ -98,7 +98,7 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
             )
             : .init(
                 status: .active,
-                title: "Идет запись",
+                title: GrafL10n.tr("captureStatus.active"),
                 systemImage: "waveform.path.badge.plus",
                 tone: .muted,
                 requiresAttention: false

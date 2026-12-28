@@ -96,7 +96,8 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("primaryProjection.requiresUserAttention"))
         XCTAssertTrue(shellSource.contains(".onChange(of: attentionCustodySignature)"))
         XCTAssertTrue(shellSource.contains("summary.stableIdentity"))
-        XCTAssertTrue(shellSource.contains("Требуется внимание"))
+        XCTAssertTrue(shellSource.contains("shell.status.needsAttention"))
+        XCTAssertEqual(GrafL10n.tr("shell.status.needsAttention"), "Требуется внимание")
         XCTAssertFalse(shellSource.contains("Требуется действие"))
         XCTAssertFalse(shellSource.contains("DesktopSupportIncidentActionStrip"))
     }
@@ -340,7 +341,7 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         )
 
         XCTAssertTrue(cabinetSource.contains("data-graf-local-recording-row"))
-        XCTAssertTrue(cabinetSource.contains("send.textContent = \"Отправить\""))
+        XCTAssertTrue(cabinetSource.contains("send.textContent = tr(\"common.send\", \"Отправить\")"))
         XCTAssertTrue(cabinetSource.contains("renderLocalRecordingRows"))
         XCTAssertFalse(cabinetSource.contains("item.uploadComplete !== true"))
         XCTAssertTrue(cabinetSource.contains("data-meeting-open"))

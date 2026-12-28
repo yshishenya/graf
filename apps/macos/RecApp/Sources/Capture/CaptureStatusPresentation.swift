@@ -49,23 +49,23 @@ public struct CaptureStatusPresentation: Equatable, Sendable {
     public static func title(for kind: CaptureStatusKind) -> String {
         switch kind {
         case .idle:
-            return "Готово к записи"
+            return GrafL10n.tr("captureStatus.idle")
         case .detecting:
-            return "Проверяем готовность"
+            return GrafL10n.tr("captureStatus.detecting")
         case .starting:
-            return "Начинаем запись…"
+            return GrafL10n.tr("captureStatus.starting")
         case .active:
-            return "Идет запись"
+            return GrafL10n.tr("captureStatus.active")
         case .paused:
-            return "Идет запись · микрофон выключен"
+            return GrafL10n.tr("captureStatus.paused")
         case .degraded:
-            return "Запись с ограничением"
+            return GrafL10n.tr("captureStatus.degraded")
         case .stopping:
-            return "Сохраняем запись…"
+            return GrafL10n.tr("captureStatus.stopping")
         case .stopped:
             return SystemAudioStatusLabels.recordingStopped
         case .failed:
-            return "Запись остановилась с ошибкой"
+            return GrafL10n.tr("captureStatus.failed")
         }
     }
 

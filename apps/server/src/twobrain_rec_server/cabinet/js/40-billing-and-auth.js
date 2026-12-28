@@ -135,9 +135,9 @@
     page.querySelectorAll("[data-billing-renewal-off]")
       .forEach(element => { element.hidden = enabled; });
     const label = page.querySelector("[data-billing-renewal-label]");
-    if (label) label.textContent = "Автопродление";
+    if (label) label.textContent = tr("billing.auto_renewal", "Автопродление");
     const nextLabel = page.querySelector("[data-billing-next-label]");
-    if (nextLabel) nextLabel.textContent = "Следующее списание";
+    if (nextLabel) nextLabel.textContent = tr("billing.next_charge", "Следующее списание");
   };
 
   const initBillingRenewalChoice = () => {
@@ -192,9 +192,9 @@
       status.hidden = false;
       status.setAttribute("role", "alert");
       status.textContent = [401, 403].includes(state.xhr.status) || state.invalidContext
-        ? "Сеанс или доступ изменился. Откройте оплату заново."
-        : state.xhr.status === 429 ? "Слишком много попыток. Повторите проверку позже."
-        : "Не удалось проверить сумму. Нажмите «Применить», чтобы повторить проверку.";
+        ? tr("billing.preview_session_changed", "Сеанс или доступ изменился. Откройте оплату заново.")
+        : state.xhr.status === 429 ? tr("billing.preview_rate_limited", "Слишком много попыток. Повторите проверку позже.")
+        : tr("billing.preview_failed", "Не удалось проверить сумму. Нажмите «Применить», чтобы повторить проверку.");
     }
     const recovery = state.page.querySelector("[data-billing-preview-recovery]");
     if (recovery) recovery.hidden = false;
@@ -228,7 +228,7 @@
     if (offer) offer.checked = false;
     state.controls.forEach(([control]) => { control.disabled = true; });
     const status = page.querySelector("[data-billing-preview-status]");
-    if (status) { status.hidden = false; status.setAttribute("role", "status"); status.textContent = "Проверяем сумму…"; }
+    if (status) { status.hidden = false; status.setAttribute("role", "status"); status.textContent = tr("billing.preview_checking", "Проверяем сумму…"); }
   });
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     const state = event.detail?.xhr?.grafBillingPreview;
@@ -262,7 +262,7 @@
     const amount = page.querySelector(".billing-order-summary__total dd")?.textContent.trim();
     if (status && amount && !page.querySelector("#billing-checkout-error")) {
       status.hidden = false;
-      status.textContent = `Расчет обновлен. К оплате ${amount}.`;
+      status.textContent = tr("billing.preview_updated", "Расчет обновлен. К оплате {amount}.", { amount });
     }
   });
   ["htmx:afterRequest", "htmx:sendError", "htmx:timeout", "htmx:swapError"].forEach(name => {
@@ -316,7 +316,7 @@
       message.hidden = false;
       delete message.dataset.billingCooldown;
       message.removeAttribute("aria-live");
-      const endingMessage = "Подтверждение пока не получено. Проверьте оплату позже. Повторно платить не нужно.";
+      const endingMessage = tr("billing.status_pending_end", "Подтверждение пока не получено. Проверьте оплату позже. Повторно платить не нужно.");
       if (message.textContent !== endingMessage) message.textContent = endingMessage;
     }
     if (waiting) {
@@ -328,7 +328,7 @@
         // The unchanged financial result is announced by the main status region.
         // Keep repetitive cooldown feedback readable through aria-describedby.
         message.setAttribute("aria-live", "off");
-        message.textContent = "Следующая проверка станет доступна через несколько секунд.";
+        message.textContent = tr("billing.status_cooldown", "Следующая проверка станет доступна через несколько секунд.");
       }
       if (!document.hidden) ledger.controlTimer = window.setTimeout(() => updateBillingStatusControl(ledger), remaining);
     } else {
@@ -357,9 +357,9 @@
       message.removeAttribute("aria-live");
       message.setAttribute("role", "alert");
       message.textContent = state.invalidContext || [401, 403].includes(state.xhr.status)
-        ? "Сеанс или доступ изменился. Откройте результат оплаты заново."
-        : state.xhr.status === 429 ? "Слишком много проверок. Откройте результат оплаты позже."
-        : "Не удалось проверить оплату. Обновите результат. Повторно платить не нужно.";
+        ? tr("billing.status_session_changed", "Сеанс или доступ изменился. Откройте результат оплаты заново.")
+        : state.xhr.status === 429 ? tr("billing.status_rate_limited", "Слишком много проверок. Откройте результат оплаты позже.")
+        : tr("billing.status_failed", "Не удалось проверить оплату. Обновите результат. Повторно платить не нужно.");
     }
     page.querySelectorAll("form button").forEach(button => { button.disabled = true; });
     const recovery = page.querySelector("[data-billing-status-recovery]");
@@ -386,7 +386,7 @@
           message.hidden = false;
           message.removeAttribute("aria-live");
           message.setAttribute("role", "alert");
-          message.textContent = "Сеанс или доступ изменился. Откройте результат оплаты заново.";
+          message.textContent = tr("billing.status_session_changed", "Сеанс или доступ изменился. Откройте результат оплаты заново.");
         }
         const recovery = page.querySelector("[data-billing-status-recovery]");
         if (recovery) recovery.hidden = false;
@@ -431,7 +431,7 @@
           message.hidden = false;
           message.removeAttribute("aria-live");
           message.setAttribute("role", "alert");
-          message.textContent = "Сеанс или доступ изменился. Откройте результат оплаты заново.";
+          message.textContent = tr("billing.status_session_changed", "Сеанс или доступ изменился. Откройте результат оплаты заново.");
         }
       }
       const recovery = page.querySelector("[data-billing-status-recovery]");

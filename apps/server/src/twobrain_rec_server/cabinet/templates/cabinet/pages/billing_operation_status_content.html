@@ -1,5 +1,5 @@
-{% import "cabinet/components/primitives.html" as ui %}
-{% import "cabinet/components/sections.html" as sections %}
+{% import "cabinet/components/primitives.html" as ui with context %}
+{% import "cabinet/components/sections.html" as sections with context %}
 {% set needs_service_review = service_gap|default(False) or operation_state == "succeeded_refused" %}
 {% set check_error = status_result|default(None) in ["provider_unavailable", "unavailable"] %}
 {% set read_only_recovery = read_only_recovery|default(False) %}
@@ -13,76 +13,76 @@
   data-billing-status-error="{{ 'true' if check_error else 'false' }}">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content billing-page__content">
-      {{ ui.settings_header("Статус платежа") }}
+      {{ ui.settings_header(_("Статус платежа", "Payment status")) }}
       <section class="settings-section cabinet-card" aria-labelledby="billing-operation-title">
         <div role="status" aria-atomic="true">
-        <h2 id="billing-operation-title">{% if needs_service_review %}Оплата получена. Проверяем доступ{% elif creation_rejected|default(False) %}Не удалось начать оплату{% elif payment_applied|default(False) %}Оплачено{% elif awaiting_payment_result %}Проверяем оплату{% else %}{{ operation_state_label }}{% endif %}</h2>
-        <p>{{ purchase_purpose_label|default("Оплата тарифа") }} · <strong>{{ amount_label }}</strong></p>
-        {% if creation_rejected|default(False) %}<p class="notice notice--error">Оплата не началась.{% if recurring_not_available|default(False) %} Автопродление недоступно. Вернитесь к оплате и снимите галочку автоматических списаний, чтобы оплатить один период.{% else %} Попробуйте еще раз или напишите в поддержку.{% endif %}</p>
-        {% elif status_result|default(None) == "provider_unavailable" %}<p class="notice notice--error">Не удалось проверить оплату. Обновите результат позже. Повторно платить не нужно.</p>
-        {% elif status_result|default(None) == "continuation_expired" %}<p class="notice notice--warning">Продолжить эту оплату уже нельзя. Проверьте ее результат перед новой попыткой.</p>
-        {% elif status_result|default(None) == "unavailable" %}<p class="notice notice--warning">Действие сейчас недоступно. Попробуйте позже или напишите в поддержку.</p>{% endif %}
+        <h2 id="billing-operation-title">{% if needs_service_review %}{{ _("Оплата получена. Проверяем доступ", "Payment received. Verifying access") }}{% elif creation_rejected|default(False) %}{{ _("Не удалось начать оплату", "Could not start payment") }}{% elif payment_applied|default(False) %}{{ _("Оплачено", "Paid") }}{% elif awaiting_payment_result %}{{ _("Проверяем оплату", "Checking payment") }}{% else %}{{ operation_state_label }}{% endif %}</h2>
+        <p>{{ purchase_purpose_label|default(_("Оплата тарифа", "Plan payment")) }} · <strong>{{ amount_label }}</strong></p>
+        {% if creation_rejected|default(False) %}<p class="notice notice--error">{{ _("Оплата не началась.", "Payment did not start.") }}{% if recurring_not_available|default(False) %} {{ _("Автопродление недоступно. Вернитесь к оплате и снимите галочку автоматических списаний, чтобы оплатить один период.", "Auto-renewal is not available. Return to checkout and uncheck automatic renewals to pay for a single period.") }}{% else %} {{ _("Попробуйте еще раз или напишите в поддержку.", "Please try again or contact support.") }}{% endif %}</p>
+        {% elif status_result|default(None) == "provider_unavailable" %}<p class="notice notice--error">{{ _("Не удалось проверить оплату. Обновите результат позже. Повторно платить не нужно.", "Could not verify the payment right now. Refresh later — you do not need to pay again.") }}</p>
+        {% elif status_result|default(None) == "continuation_expired" %}<p class="notice notice--warning">{{ _("Продолжить эту оплату уже нельзя. Проверьте ее результат перед новой попыткой.", "This payment session can no longer be continued. Check its status before starting a new payment.") }}</p>
+        {% elif status_result|default(None) == "unavailable" %}<p class="notice notice--warning">{{ _("Действие сейчас недоступно. Попробуйте позже или напишите в поддержку.", "This action is currently unavailable. Please try again later or contact support.") }}</p>{% endif %}
 
         {% if needs_service_review %}
-        <p>Платеж подтвержден, но предоставление оплаченной услуги требует проверки. Напишите в поддержку и укажите номер {{ invoice.safe_number }}.</p>
+        <p>{{ _("Платеж подтвержден, но предоставление оплаченной услуги требует проверки. Напишите в поддержку и укажите номер {number}.", "Payment is confirmed, but activating your paid service needs review. Contact support with reference {number}.", number=invoice.safe_number) }}</p>
         {% elif can_refresh_payment|default(False) %}
-        <p>{% if read_only_recovery %}Подтверждение пока не получено. Проверьте результат позже. Повторно платить не нужно.{% else %}Повторно платить не нужно. Результат появится здесь.{% endif %}</p>
+        <p>{% if read_only_recovery %}{{ _("Подтверждение пока не получено. Проверьте результат позже. Повторно платить не нужно.", "Confirmation has not arrived yet. Check again later — you do not need to pay again.") }}{% else %}{{ _("Повторно платить не нужно. Результат появится здесь.", "You do not need to pay again. The result will appear here.") }}{% endif %}</p>
         {% elif awaiting_payment_result %}
-        <p>Результат оплаты пока неизвестен. Повторно платить не нужно.</p>
+        <p>{{ _("Результат оплаты пока неизвестен. Повторно платить не нужно.", "Payment outcome is not yet confirmed. You do not need to pay again.") }}</p>
         {% elif payment_applied|default(False) %}
-        <p>Оплата прошла, оплаченный доступ предоставлен.</p>
-        {% if service_period_label|default(None) %}<p>Оплаченный срок: {{ service_period_label }}.</p>{% endif %}
+        <p>{{ _("Оплата прошла, оплаченный доступ предоставлен.", "Payment succeeded and your paid access is active.") }}</p>
+        {% if service_period_label|default(None) %}<p>{{ _("Оплаченный срок: {period}.", "Paid period: {period}.", period=service_period_label) }}</p>{% endif %}
         {% elif operation_state in ["canceled", "failed"] %}
         {% if not creation_rejected|default(False) %}
-        <p>Оплата не прошла.{% if not billing_enabled|default(False) %} Новая оплата временно недоступна.{% endif %}</p>
+        <p>{{ _("Оплата не прошла.", "Payment did not go through.") }}{% if not billing_enabled|default(False) %} {{ _("Новая оплата временно недоступна.", "New payments are temporarily unavailable.") }}{% endif %}</p>
         {% endif %}
         {% elif operation_state == "method_required" %}
-        <p>Проверьте способ оплаты, чтобы продолжить.</p>
+        <p>{{ _("Проверьте способ оплаты, чтобы продолжить.", "Check your payment method to continue.") }}</p>
         {% elif operation_state in ["observation_expired", "provider_key_expired"] %}
-        <p>Проверка оплаты занимает больше времени. Не начинайте новый платеж, пока не выяснен результат.</p>
+        <p>{{ _("Проверка оплаты занимает больше времени. Не начинайте новый платеж, пока не выяснен результат.", "Payment verification is taking longer than expected. Do not start a new payment until this one is resolved.") }}</p>
         {% else %}
-        <p>Проверяем результат оплаты. Новую оплату не создаем, пока не выяснен результат этой.</p>
+        <p>{{ _("Проверяем результат оплаты. Новую оплату не создаем, пока не выяснен результат этой.", "Checking payment result. We will not start a new payment until this one is resolved.") }}</p>
         {% endif %}
         </div>
 
         {% if needs_service_review %}
-        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ help_url }}">Написать в поддержку</a>
+        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ help_url }}">{{ _("Написать в поддержку", "Contact support") }}</a>
         {% elif awaiting_payment_result and read_only_recovery %}
-        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ local_status_url }}">Обновить результат</a>
+        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ local_status_url }}">{{ _("Обновить результат", "Refresh status") }}</a>
         {% elif can_refresh_payment|default(False) %}
         <form id="billing-status-refresh" action="/billing/checkout/status/{{ invoice.safe_number }}/refresh" method="post"
           hx-post="/billing/checkout/status/{{ invoice.safe_number }}/refresh"
           hx-target="#cabinet-main" hx-select="#cabinet-main" hx-swap="outerHTML" hx-push-url="false"
           hx-sync="this:drop" hx-request='{"timeout":15000}' hx-trigger="submit, billing-status-check">
           {{ sections.csrf_field(csrf_token|default(None)) }}
-          <button id="billing-status-check" class="button primary" data-billing-primary type="submit">Проверить оплату</button>
+          <button id="billing-status-check" class="button primary" data-billing-primary type="submit">{{ _("Проверить оплату", "Check payment") }}</button>
         </form>
         {% if can_continue_payment|default(False) and status_result|default(None) in ["unchanged", "refreshed"] %}
-        <form action="/billing/checkout/status/{{ invoice.safe_number }}/continue" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button id="billing-status-continue" class="button quiet" type="submit">Вернуться к оплате</button></form>
+        <form action="/billing/checkout/status/{{ invoice.safe_number }}/continue" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button id="billing-status-continue" class="button quiet" type="submit">{{ _("Вернуться к оплате", "Return to payment") }}</button></form>
         {% endif %}
         {% elif can_continue_payment|default(False) %}
-        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ local_status_url }}">Обновить результат</a>
-        <form action="/billing/checkout/status/{{ invoice.safe_number }}/continue" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button id="billing-status-continue" class="button quiet" type="submit">Продолжить оплату</button></form>
+        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ local_status_url }}">{{ _("Обновить результат", "Refresh status") }}</a>
+        <form action="/billing/checkout/status/{{ invoice.safe_number }}/continue" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button id="billing-status-continue" class="button quiet" type="submit">{{ _("Продолжить оплату", "Continue payment") }}</button></form>
         {% elif payment_applied|default(False) %}
-        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ return_to_work_url|default('/desktop/meetings' if embedded|default(False) else '/meetings') }}">К встречам</a>
+        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ return_to_work_url|default('/desktop/meetings' if embedded|default(False) else '/meetings') }}">{{ _("К встречам", "Go to meetings") }}</a>
         {% elif operation_state in ["canceled", "failed"] %}
-        {% if billing_enabled|default(False) %}<a id="billing-status-primary" class="button primary" data-billing-primary href="{{ retry_payment_url|default('/billing/checkout') }}">{% if recurring_not_available|default(False) %}Вернуться к оплате{% else %}Попробовать снова{% endif %}</a>{% endif %}
+        {% if billing_enabled|default(False) %}<a id="billing-status-primary" class="button primary" data-billing-primary href="{{ retry_payment_url|default('/billing/checkout') }}">{% if recurring_not_available|default(False) %}{{ _("Вернуться к оплате", "Return to checkout") }}{% else %}{{ _("Попробовать снова", "Try again") }}{% endif %}</a>{% endif %}
         {% elif operation_state == "method_required" %}
-        <a id="billing-status-primary" class="button primary" data-billing-primary href="/billing/payment-method">Проверить способ оплаты</a>
+        <a id="billing-status-primary" class="button primary" data-billing-primary href="/billing/payment-method">{{ _("Проверить способ оплаты", "Check payment method") }}</a>
         {% else %}
-        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ help_url }}">Уточнить результат</a>
+        <a id="billing-status-primary" class="button primary" data-billing-primary href="{{ help_url }}">{{ _("Уточнить результат", "Check status with support") }}</a>
         {% endif %}
 
         <p id="billing-status-message" data-billing-status-message role="status" aria-atomic="true" hidden></p>
-        <p id="billing-status-cooldown" data-billing-status-cooldown aria-live="off" hidden>Следующая проверка станет доступна через несколько секунд.</p>
-        <a id="billing-status-recovery" class="button quiet" data-billing-status-recovery href="{{ local_status_url }}" hidden>Обновить результат</a>
+        <p id="billing-status-cooldown" data-billing-status-cooldown aria-live="off" hidden>{{ _("Следующая проверка станет доступна через несколько секунд.", "You can check again in a few seconds.") }}</p>
+        <a id="billing-status-recovery" class="button quiet" data-billing-status-recovery href="{{ local_status_url }}" hidden>{{ _("Обновить результат", "Refresh status") }}</a>
 
-        <details id="billing-status-details" class="billing-coupon"><summary id="billing-status-details-summary">Сведения о платеже</summary>
-          <dl class="billing-order-summary"><div><dt>Номер</dt><dd>{{ invoice.safe_number }}</dd></div><div><dt>Создан</dt><dd>{{ invoice.created_at_label|default("время уточняется") }}</dd></div><div><dt>Последняя проверка</dt><dd>{{ updated_at_label or "еще не выполнялась" }}</dd></div></dl>
+        <details id="billing-status-details" class="billing-coupon"><summary id="billing-status-details-summary">{{ _("Сведения о платеже", "Payment details") }}</summary>
+          <dl class="billing-order-summary"><div><dt>{{ _("Номер", "Reference") }}</dt><dd>{{ invoice.safe_number }}</dd></div><div><dt>{{ _("Создан", "Created") }}</dt><dd>{{ invoice.created_at_label|default(_("время уточняется", "time pending")) }}</dd></div><div><dt>{{ _("Последняя проверка", "Last checked") }}</dt><dd>{{ updated_at_label or _("еще не выполнялась", "not checked yet") }}</dd></div></dl>
         </details>
-        <p><a id="billing-status-invoice" href="/billing/invoices/{{ invoice.safe_number }}">Платеж и чек</a></p>
+        <p><a id="billing-status-invoice" href="/billing/invoices/{{ invoice.safe_number }}">{{ _("Платеж и чек", "Payment & receipt") }}</a></p>
       </section>
-      <div class="billing-page__footer"><a id="billing-status-billing" class="button quiet" href="/billing">К тарифу и оплате</a>{% if not needs_service_review %}<a id="billing-status-help" href="{{ help_url }}">Помощь с оплатой</a>{% endif %}</div>
+      <div class="billing-page__footer"><a id="billing-status-billing" class="button quiet" href="/billing">{{ _("К тарифу и оплате", "Back to plan & billing") }}</a>{% if not needs_service_review %}<a id="billing-status-help" href="{{ help_url }}">{{ _("Помощь с оплатой", "Billing help") }}</a>{% endif %}</div>
     </div>
   </div>
 </main>

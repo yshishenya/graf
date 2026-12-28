@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 #if canImport(Carbon)
 import Carbon.HIToolbox
 #endif
@@ -348,13 +349,13 @@ public enum GlobalHotkeyValidationError: Error, Equatable, Sendable {
     public var userMessage: String {
         switch self {
         case .unsupportedKey:
-            return "Эта клавиша не поддерживается. Выберите букву, цифру или клавишу F1–F20."
+            return GrafL10n.tr("hotkey.error.unsupportedKey")
         case .missingModifier:
-            return "Добавьте ⌃, ⌥ или ⌘ (или выберите функциональную клавишу F1–F20)."
+            return GrafL10n.tr("hotkey.error.missingModifier")
         case .optionOnlyBreaksTyping:
-            return "Сочетание только с ⌥ мешает вводу символов. Добавьте ⌃ или ⌘."
+            return GrafL10n.tr("hotkey.error.optionOnly")
         case .reservedSystemShortcut:
-            return "Это системное сочетание macOS. Выберите другое, например ⌃⌥M или ⌃⌥D."
+            return GrafL10n.tr("hotkey.error.reserved")
         }
     }
 }
@@ -609,7 +610,7 @@ public final class GlobalMicrophoneHotkeyController {
                 configuredBinding: nil,
                 activeBinding: nil,
                 tone: .muted,
-                message: "Глобальная клавиша выключена. Используйте плавающую кнопку на экране."
+                message: GrafL10n.tr("hotkey.status.disabled")
             )
             publish(status)
             return status
@@ -646,13 +647,19 @@ public final class GlobalMicrophoneHotkeyController {
                             conflict: true,
                             conflictLabel: binding.displayLabel,
                             tone: .error,
-                            message: "Сочетание \(binding.displayLabel) занято, и не удалось вернуть \(previousBinding.displayLabel)."
+                            message: GrafL10n.format(
+                                "hotkey.status.occupiedRestoreFailed",
+                                ["shortcut": binding.displayLabel, "previous": previousBinding.displayLabel]
+                            )
                         ))
                         return currentStatus
                     }
                 }
-                let activeHint = restoredBinding.map { " Продолжает работать \($0.displayLabel)." }
-                    ?? (preference.effectiveDisplayBinding.map { " Оставлено \($0.displayLabel)." } ?? "")
+                let activeHint = restoredBinding.map {
+                    GrafL10n.format("hotkey.status.occupiedHintRestored", ["shortcut": $0.displayLabel])
+                } ?? (preference.effectiveDisplayBinding.map {
+                    GrafL10n.format("hotkey.status.occupiedHintKept", ["shortcut": $0.displayLabel])
+                } ?? "")
                 return GlobalHotkeyStatus(
                     mode: preference.mode,
                     configuredBinding: preference.effectiveDisplayBinding,
@@ -660,7 +667,10 @@ public final class GlobalMicrophoneHotkeyController {
                     conflict: true,
                     conflictLabel: binding.displayLabel,
                     tone: .error,
-                    message: "Сочетание \(binding.displayLabel) уже занято другим приложением.\(activeHint)"
+                    message: GrafL10n.format(
+                        "hotkey.status.occupiedWithHint",
+                        ["shortcut": binding.displayLabel, "hint": activeHint]
+                    )
                 )
             }
             preference = newPreference
@@ -672,7 +682,7 @@ public final class GlobalMicrophoneHotkeyController {
                         configuredBinding: binding,
                         activeBinding: binding,
                         tone: .ok,
-                        message: "Работает поверх всех окон во время записи."
+                        message: GrafL10n.tr("hotkey.status.activeDuringRecording")
                     )
                     : GlobalHotkeyStatus(
                         mode: .custom,
@@ -681,7 +691,7 @@ public final class GlobalMicrophoneHotkeyController {
                         conflict: true,
                         conflictLabel: binding.displayLabel,
                         tone: .error,
-                        message: "Сочетание \(binding.displayLabel) занято другим приложением."
+                        message: GrafL10n.format("hotkey.status.occupied", ["shortcut": binding.displayLabel])
                     )
                 publish(status)
                 return status
@@ -691,7 +701,7 @@ public final class GlobalMicrophoneHotkeyController {
                     configuredBinding: binding,
                     activeBinding: binding,
                     tone: .ok,
-                    message: "Будет активно во всех приложениях во время записи."
+                    message: GrafL10n.tr("hotkey.status.readyForRecording")
                 )
                 publish(status)
                 return status
@@ -717,7 +727,7 @@ public final class GlobalMicrophoneHotkeyController {
                 configuredBinding: nil,
                 activeBinding: nil,
                 tone: .muted,
-                message: "Глобальная клавиша выключена. Используйте плавающую кнопку на экране."
+                message: GrafL10n.tr("hotkey.status.disabled")
             )
         }
         if recordingActive && !suspended {
@@ -737,7 +747,7 @@ public final class GlobalMicrophoneHotkeyController {
                     configuredBinding: binding,
                     activeBinding: binding,
                     tone: .ok,
-                    message: "Будет активно во всех приложениях во время записи."
+                    message: GrafL10n.tr("hotkey.status.readyForRecording")
                 )
             }
             return GlobalHotkeyStatus(
@@ -747,7 +757,7 @@ public final class GlobalMicrophoneHotkeyController {
                 conflict: true,
                 conflictLabel: binding.displayLabel,
                 tone: .error,
-                message: "Сочетание \(binding.displayLabel) сейчас занято другим приложением. Выберите другое."
+                message: GrafL10n.format("hotkey.status.occupiedChooseOther", ["shortcut": binding.displayLabel])
             )
         case .disabled:
             return currentStatus
@@ -765,7 +775,7 @@ public final class GlobalMicrophoneHotkeyController {
                 configuredBinding: nil,
                 activeBinding: nil,
                 tone: .muted,
-                message: "Глобальная клавиша выключена. Используйте плавающую кнопку на экране."
+                message: GrafL10n.tr("hotkey.status.disabled")
             ))
             return nil
 
@@ -777,7 +787,7 @@ public final class GlobalMicrophoneHotkeyController {
                     configuredBinding: binding,
                     activeBinding: binding,
                     tone: .ok,
-                    message: "Работает поверх всех окон во время записи."
+                    message: GrafL10n.tr("hotkey.status.activeDuringRecording")
                 ))
                 return binding
             }
@@ -788,7 +798,7 @@ public final class GlobalMicrophoneHotkeyController {
                 conflict: true,
                 conflictLabel: binding.displayLabel,
                 tone: .error,
-                message: "Сочетание \(binding.displayLabel) занято другим приложением. Выберите другое в настройках."
+                message: GrafL10n.format("hotkey.status.occupiedChooseInSettings", ["shortcut": binding.displayLabel])
             ))
             return nil
 
@@ -806,8 +816,8 @@ public final class GlobalMicrophoneHotkeyController {
                         conflictLabel: usedFallback ? primaryLabel : nil,
                         tone: usedFallback ? .warning : .ok,
                         message: usedFallback
-                            ? "\(primaryLabel) занято другим приложением — сейчас используется \(binding.displayLabel)."
-                            : "Работает поверх всех окон во время записи."
+                            ? GrafL10n.format("hotkey.status.fallbackActive", ["primary": primaryLabel, "fallback": binding.displayLabel])
+                            : GrafL10n.tr("hotkey.status.activeDuringRecording")
                     ))
                     return binding
                 }
@@ -820,7 +830,7 @@ public final class GlobalMicrophoneHotkeyController {
                 conflict: true,
                 conflictLabel: primaryLabel,
                 tone: .error,
-                message: "Сочетания по умолчанию заняты другими приложениями. Назначьте своё в настройках."
+                message: GrafL10n.tr("hotkey.status.defaultsOccupiedSettings")
             ))
             return nil
         }
@@ -874,8 +884,8 @@ public final class GlobalMicrophoneHotkeyController {
                     conflictLabel: usedFallback ? primaryLabel : nil,
                     tone: usedFallback ? .warning : .ok,
                     message: usedFallback
-                        ? "\(primaryLabel) сейчас занято другим приложением — будет использоваться \(binding.displayLabel)."
-                        : "Будет активно во всех приложениях во время записи."
+                        ? GrafL10n.format("hotkey.status.fallbackReady", ["primary": primaryLabel, "fallback": binding.displayLabel])
+                        : GrafL10n.tr("hotkey.status.readyForRecording")
                 )
             }
         }
@@ -887,7 +897,7 @@ public final class GlobalMicrophoneHotkeyController {
             conflict: true,
             conflictLabel: primaryLabel,
             tone: .error,
-            message: "Сочетания по умолчанию заняты другими приложениями. Назначьте своё."
+            message: GrafL10n.tr("hotkey.status.defaultsOccupied")
         )
     }
 
@@ -908,7 +918,7 @@ public final class GlobalMicrophoneHotkeyController {
                 configuredBinding: defaultPrimary,
                 activeBinding: defaultPrimary,
                 tone: .ok,
-                message: "Будет активно во всех приложениях во время записи."
+                message: GrafL10n.tr("hotkey.status.readyForRecording")
             )
         case .custom:
             return GlobalHotkeyStatus(
@@ -916,7 +926,7 @@ public final class GlobalMicrophoneHotkeyController {
                 configuredBinding: preference.customBinding,
                 activeBinding: preference.customBinding,
                 tone: .ok,
-                message: "Будет активно во всех приложениях во время записи."
+                message: GrafL10n.tr("hotkey.status.readyForRecording")
             )
         case .disabled:
             return GlobalHotkeyStatus(
@@ -924,7 +934,7 @@ public final class GlobalMicrophoneHotkeyController {
                 configuredBinding: nil,
                 activeBinding: nil,
                 tone: .muted,
-                message: "Глобальная клавиша выключена. Используйте плавающую кнопку на экране."
+                message: GrafL10n.tr("hotkey.status.disabled")
             )
         }
     }

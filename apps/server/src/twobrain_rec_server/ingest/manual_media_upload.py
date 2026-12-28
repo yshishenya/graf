@@ -16,6 +16,7 @@ from twobrain_rec_server.config import Settings
 from twobrain_rec_server.db.models import RecordingCalendarContextLink
 from twobrain_rec_server.domain.media_filenames import media_filename_leaf
 from twobrain_rec_server.domain.statuses import MediaRevisionSourceKind, TrackRole
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.ingest.finalize import finalize_upload
 from twobrain_rec_server.ingest.meetings import create_or_get_meeting
 from twobrain_rec_server.ingest.parts import accept_part
@@ -103,6 +104,7 @@ async def accept_manual_media_upload(
     local_recording_id: str | None,
     temporal_client: object | None,
     archive_audio: bool = True,
+    requested_language: str | None = None,
 ) -> ManualMediaUploadResult:
     try:
         if file.byte_length == 0:
@@ -126,8 +128,8 @@ async def accept_manual_media_upload(
             raise ProblemDetail(
                 status=503,
                 code="manual_media_preparation_unavailable",
-                title="Подготовка записи временно недоступна",
-                detail="Попробуйте загрузить запись позже.",
+                title=t("Подготовка записи временно недоступна", "Recording preparation is temporarily unavailable"),
+                detail=t("Попробуйте загрузить запись позже.", "Please try uploading again later."),
             )
 
         media_sha256 = file.sha256
@@ -181,6 +183,7 @@ async def accept_manual_media_upload(
                     unique_seed=recording_id,
                 ),
                 media_revision_source_kind=MediaRevisionSourceKind.MANUAL_UPLOAD,
+                requested_language=requested_language,
             )
             calendar_context = (
                 await ensure_manual_upload_calendar_skip(

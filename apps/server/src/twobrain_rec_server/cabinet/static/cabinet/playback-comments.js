@@ -1,5 +1,7 @@
 (() => {
   "use strict";
+  const tr = (key, fallback, vars) => (window.grafT ? window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+  const isEn = () => Boolean(window.GRAF_I18N?.isEnglish?.());
   const instances = new WeakMap();
   let outsideEditor = null;
   document.addEventListener("pointerdown", event => outsideEditor?.(event));
@@ -21,14 +23,25 @@
       .map(value => String(value).padStart(2, "0")).join(":");
   };
   const count = value => Array.from(value).length;
-  const emojiNames = { "👍": "Согласен палец вверх", "👎": "Не согласен палец вниз", "❤️": "Сердце любовь", "🎉": "Праздник поздравление", "😄": "Радость улыбка", "😕": "Сомнение", "👀": "Глаза внимание", "✅": "Готово галочка", "🙏": "Спасибо", "🚀": "Ракета" };
-  const errors = {
-    401: "Сессия завершилась. Войдите снова.",
-    403: "Недостаточно прав для этого действия.",
-    404: "Обсуждение или эта версия записи больше недоступны.",
-    409: "Обсуждение изменилось. Обновите его перед повторным сохранением. Ваш текст сохранен в форме.",
-    422: "Проверьте текст, упоминания и временную отметку."
-  };
+  const emojiNameFor = (emoji) => ({
+    "👍": tr("comments.emoji.thumbs_up", "Согласен палец вверх"),
+    "👎": tr("comments.emoji.thumbs_down", "Не согласен палец вниз"),
+    "❤️": tr("comments.emoji.heart", "Сердце любовь"),
+    "🎉": tr("comments.emoji.party", "Праздник поздравление"),
+    "😄": tr("comments.emoji.smile", "Радость улыбка"),
+    "😕": tr("comments.emoji.confused", "Сомнение"),
+    "👀": tr("comments.emoji.eyes", "Глаза внимание"),
+    "✅": tr("comments.emoji.check", "Готово галочка"),
+    "🙏": tr("comments.emoji.thanks", "Спасибо"),
+    "🚀": tr("comments.emoji.rocket", "Ракета"),
+  }[emoji] || emoji);
+  const errorFor = (status) => ({
+    401: tr("comments.err.401", "Сессия завершилась. Войдите снова."),
+    403: tr("comments.err.403", "Недостаточно прав для этого действия."),
+    404: tr("comments.err.404", "Обсуждение или эта версия записи больше недоступны."),
+    409: tr("comments.err.409", "Обсуждение изменилось. Обновите его перед повторным сохранением. Ваш текст сохранен в форме."),
+    422: tr("comments.err.422", "Проверьте текст, упоминания и временную отметку."),
+  }[status]);
 
   function init(shell) {
     if (instances.has(shell)) { instances.get(shell)(); return; }
@@ -44,29 +57,33 @@
     let composer = null, picker = null, returnFocus = trigger, loading = false, mutationPending = false, requestSequence = 0;
     const aside = el("aside", "playback-comments");
     aside.hidden = true;
-    aside.setAttribute("aria-label", "Обсуждения записи");
+    aside.setAttribute("aria-label", tr("comments.panel_aria", "Обсуждения записи"));
     const head = el("header", "playback-comments-header");
-    const heading = el("h2", "", "Обсуждения");
-    const close = button("Закрыть", () => hide(), "playback-comments-close");
+    const heading = el("h2", "", tr("comments.heading", "Обсуждения"));
+    const close = button(tr("common.close", "Закрыть"), () => hide(), "playback-comments-close");
     head.append(heading, close);
     const status = el("p", "playback-comments-status");
     status.setAttribute("role", "status");
     const filters = el("div", "playback-comments-filters");
     const stateSelect = el("select");
-    stateSelect.setAttribute("aria-label", "Состояние обсуждения");
-    for (const [value, label] of [["open", "Открытые"], ["resolved", "Завершенные"], ["all", "Все обсуждения"]]) {
+    stateSelect.setAttribute("aria-label", tr("comments.filter_state_aria", "Состояние обсуждения"));
+    for (const [value, label] of [
+      ["open", tr("comments.filter_open", "Открытые")],
+      ["resolved", tr("comments.filter_resolved", "Завершенные")],
+      ["all", tr("comments.filter_all", "Все обсуждения")],
+    ]) {
       const option = el("option", "", label); option.value = value; stateSelect.append(option);
     }
     const authorSelect = el("select");
-    authorSelect.setAttribute("aria-label", "Автор обсуждения");
-    const allAuthors = el("option", "", "Все авторы"); allAuthors.value = ""; authorSelect.append(allAuthors);
-    const source = button("Расшифровка", () => { sourceFilter = []; load(); }, "playback-comments-source");
+    authorSelect.setAttribute("aria-label", tr("comments.filter_author_aria", "Автор обсуждения"));
+    const allAuthors = el("option", "", tr("comments.filter_all_authors", "Все авторы")); allAuthors.value = ""; authorSelect.append(allAuthors);
+    const source = button(tr("comments.source_transcript", "Расшифровка"), () => { sourceFilter = []; load(); }, "playback-comments-source");
     source.disabled = true;
-    source.title = "Источник комментариев";
+    source.title = tr("comments.source_title", "Источник комментариев");
     filters.append(stateSelect, authorSelect, source);
     const list = el("div", "playback-comments-list");
-    const more = button("Загрузить еще", () => load(true)); more.hidden = true;
-    const add = button("Добавить комментарий", () => edit()); add.hidden = true;
+    const more = button(tr("comments.load_more", "Загрузить еще"), () => load(true)); more.hidden = true;
+    const add = button(tr("comments.add", "Добавить комментарий"), () => edit()); add.hidden = true;
     aside.append(head, filters, status, list, more, add);
     shell.append(aside);
 
@@ -83,7 +100,7 @@
         ...(body ? { body: JSON.stringify(body) } : {})
       });
       if (!response.ok) {
-        const error = new Error(errors[response.status] || "Не удалось загрузить или сохранить обсуждение. Попробуйте еще раз.");
+        const error = new Error(errorFor(response.status) || tr("comments.err.generic", "Не удалось загрузить или сохранить обсуждение. Попробуйте еще раз."));
         error.status = response.status; throw error;
       }
       return response.status === 204 ? {} : response.json();
@@ -100,12 +117,12 @@
     }
     function seek(comment) {
       if (String(comment.media_revision_id) !== shell.dataset.mediaRevisionId) {
-        announce("Этот комментарий относится к другой версии записи."); return;
+        announce(tr("comments.other_version", "Этот комментарий относится к другой версии записи.")); return;
       }
       const sourceId = comment.source_segment_id;
       const turn = sourceId && [...document.querySelectorAll("[data-transcript-turn]")].find(node => (node.dataset.sourceSegments || "").split(/[\s,]+/).includes(sourceId));
       if (sourceId && !turn) {
-        announce("Источник комментария отсутствует в текущей расшифровке."); return;
+        announce(tr("comments.source_missing", "Источник комментария отсутствует в текущей расшифровке.")); return;
       }
       shell.dataset.playbackSourceSegments = sourceId || "";
       audio.currentTime = Math.max(0, Number(comment.start_ms) / 1000);
@@ -142,7 +159,7 @@
           badge.dataset.commentCount = ""; turn.append(badge);
         }
         badge.lastChild.textContent = String(total);
-        badge.setAttribute("aria-label", `Обсуждения реплики: ${total}`);
+        badge.setAttribute("aria-label", tr("comments.turn_threads_aria", "Обсуждения реплики: {count}", { count: total }));
       }
     }
     function render() {
@@ -152,13 +169,13 @@
       if (draftRoot) draft.remove();
       list.replaceChildren();
       if (!roots.length) {
-        list.append(el("p", "playback-comments-empty", "Нет обсуждений с выбранными фильтрами."));
-        list.append(button("Показать все открытые", () => { stateSelect.value = "open"; authorSelect.value = ""; sourceFilter = []; load(); }));
+        list.append(el("p", "playback-comments-empty", tr("comments.empty_filtered", "Нет обсуждений с выбранными фильтрами.")));
+        list.append(button(tr("comments.show_all_open", "Показать все открытые"), () => { stateSelect.value = "open"; authorSelect.value = ""; sourceFilter = []; load(); }));
       }
       for (const root of roots) list.append(thread(root));
       more.hidden = !nextCursor;
       add.hidden = !capabilities.can_comment;
-      source.textContent = sourceFilter.length ? "Эта реплика ×" : "Расшифровка";
+      source.textContent = sourceFilter.length ? tr("comments.source_this_turn", "Эта реплика ×") : tr("comments.source_transcript", "Расшифровка");
       source.disabled = !sourceFilter.length;
       renderBadges();
       if (draftRoot) {
@@ -174,13 +191,13 @@
     }
     async function load(append = false) {
       const sequence = ++requestSequence;
-      loading = true; busy(); announce("Загружаем обсуждения…");
+      loading = true; busy(); announce(tr("comments.loading_list", "Загружаем обсуждения…"));
       try {
         const data = await request("", "GET", null, { status: stateSelect.value, author_id: authorSelect.value, source_segment_ids: sourceFilter, limit: 50, cursor: append ? nextCursor : null });
         if (sequence !== requestSequence || !shell.isConnected) return;
         if (data.media_revision_id !== shell.dataset.mediaRevisionId) {
           capabilities = { can_comment: false }; roots = []; nextCursor = null; sourceCounts.clear(); render();
-          announce("Версия записи изменилась. Обновите страницу, чтобы открыть обсуждения."); return;
+          announce(tr("comments.version_changed", "Версия записи изменилась. Обновите страницу, чтобы открыть обсуждения.")); return;
         }
         capabilities = data.capabilities; emojiOptions = capabilities.emoji_options || [];
         sourceCounts = new Map((data.source_counts || []).map(item => [item.source_segment_id, item.count]));
@@ -198,11 +215,11 @@
     }
     async function openThread(id) {
       const sequence = ++requestSequence; loading = true; busy();
-      show(); announce("Загружаем обсуждение…");
+      show(); announce(tr("comments.loading_thread", "Загружаем обсуждение…"));
       try {
         const data = await request(`/${encodeURIComponent(id)}`);
         if (sequence !== requestSequence || !shell.isConnected) return;
-        if (data.media_revision_id !== shell.dataset.mediaRevisionId) throw new Error("Обсуждение относится к другой версии записи. Обновите страницу.");
+        if (data.media_revision_id !== shell.dataset.mediaRevisionId) throw new Error(tr("comments.thread_other_version", "Обсуждение относится к другой версии записи. Обновите страницу."));
         roots = [data]; nextCursor = null; render(); announce("");
         loading = false; busy();
         const target = list.querySelector(`[data-comment-card-id="${CSS.escape(id)}"]`);
@@ -236,7 +253,7 @@
       for (const reply of root.replies || []) replies.append(commentCard(reply, root));
       container.append(replies);
       if (root.next_reply_cursor) {
-        const next = button("Еще ответы", async () => {
+        const next = button(tr("comments.more_replies", "Еще ответы"), async () => {
           next.disabled = true;
           try {
             const data = await request(`/${encodeURIComponent(root.id)}/replies`, "GET", null, { limit: 50, cursor: root.next_reply_cursor });
@@ -254,36 +271,36 @@
       card.dataset.commentCardId = comment.id;
       card.tabIndex = -1;
       const meta = el("div", "playback-comment-meta");
-      meta.append(el("strong", "", comment.author_label || "Участник"));
+      meta.append(el("strong", "", comment.author_label || tr("common.member", "Участник")));
       const stamp = el("time"); stamp.dateTime = comment.created_at;
-      stamp.textContent = new Date(comment.created_at).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      stamp.textContent = new Date(comment.created_at).toLocaleString(isEn() ? "en-US" : "ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
       meta.append(stamp);
-      if (comment.edited_at) meta.append(el("span", "", "изменен"));
+      if (comment.edited_at) meta.append(el("span", "", tr("comments.edited", "изменен")));
       card.append(meta);
       if (!comment.parent_id) card.append(button(time(root.start_ms), () => seek(root), "playback-comment-anchor"));
       card.append(el("p", "playback-comment-body", comment.body));
       const actions = el("div", "playback-comment-actions");
       const rights = { can_edit: comment.can_edit, can_delete: comment.can_delete, can_resolve: comment.can_resolve, can_react: capabilities.can_comment, can_reply: capabilities.can_comment };
-      if (rights.can_reply) actions.append(button("Ответить", event => edit({ root }, event.currentTarget)));
+      if (rights.can_reply) actions.append(button(tr("comments.reply", "Ответить"), event => edit({ root }, event.currentTarget)));
       const reactions = el("div", "playback-comment-reactions");
       for (const reaction of comment.reactions || []) {
         const control = button(`${reaction.emoji} ${reaction.count}`, () => change(control, `/${comment.id}/reaction`, "PUT", { emoji: reaction.emoji, selected: !reaction.selected }));
         control.disabled = !rights.can_react;
         control.setAttribute("aria-pressed", String(reaction.selected));
-        control.setAttribute("aria-label", `Реакция ${reaction.emoji}: ${reaction.count}`);
+        control.setAttribute("aria-label", tr("comments.reaction_aria", "Реакция {emoji}: {count}", { emoji: reaction.emoji, count: reaction.count }));
         reactions.append(control);
       }
-      if (rights.can_react) reactions.append(button("＋ Реакция", event => {
+      if (rights.can_react) reactions.append(button(tr("comments.add_reaction", "＋ Реакция"), event => {
         const opener = event.currentTarget;
         emojiPicker(opener, emoji => change(opener, `/${comment.id}/reaction`, "PUT", { emoji, selected: true }));
       }));
-      if (rights.can_edit) actions.append(button("Изменить", event => edit({ comment, root }, event.currentTarget)));
+      if (rights.can_edit) actions.append(button(tr("common.edit", "Изменить"), event => edit({ comment, root }, event.currentTarget)));
       if (rights.can_resolve && !comment.parent_id) {
-        const resolve = button(root.resolved ? "Возобновить" : "Завершить", async () => {
+        const resolve = button(root.resolved ? tr("comments.reopen", "Возобновить") : tr("comments.resolve", "Завершить"), async () => {
           if (await change(resolve, `/${root.id}/resolution`, "PUT", { expected_version: root.version, resolved: !root.resolved })) await load();
         }); actions.append(resolve);
       }
-      actions.append(button("Ссылка", async () => {
+      actions.append(button(tr("comments.copy_link", "Ссылка"), async () => {
         const url = new URL(location.href); url.searchParams.set("comment_id", comment.id);
         let copied = false;
         if (navigator.clipboard?.writeText) {
@@ -304,21 +321,25 @@
           fallback.remove();
           if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true });
         }
-        announce(copied ? "Ссылка скопирована. Доступ к записи не изменился." : "Не удалось скопировать ссылку.");
+        announce(copied
+          ? tr("comments.link_copied", "Ссылка скопирована. Доступ к записи не изменился.")
+          : tr("detail.link_copy_failed", "Не удалось скопировать ссылку."));
       }));
-      if (rights.can_delete) actions.append(button("Удалить", event => confirmDelete(comment, event.currentTarget)));
+      if (rights.can_delete) actions.append(button(tr("common.delete", "Удалить"), event => confirmDelete(comment, event.currentTarget)));
       card.append(reactions, actions);
       return card;
     }
     function confirmDelete(comment, opener) {
       const dialog = el("dialog", "playback-comment-delete");
-      dialog.setAttribute("aria-label", "Удалить комментарий");
-      const title = el("h2", "", "Удалить комментарий?");
-      const description = el("p", "", comment.parent_id ? "Комментарий и его реакции будут удалены." : "Обсуждение, все ответы и реакции будут удалены.");
+      dialog.setAttribute("aria-label", tr("comments.delete_aria", "Удалить комментарий"));
+      const title = el("h2", "", tr("comments.delete_title", "Удалить комментарий?"));
+      const description = el("p", "", comment.parent_id
+        ? tr("comments.delete_reply_desc", "Комментарий и его реакции будут удалены.")
+        : tr("comments.delete_thread_desc", "Обсуждение, все ответы и реакции будут удалены."));
       const error = el("p"); error.setAttribute("role", "alert");
-      const cancel = button("Отмена", () => dialog.close());
-      const refresh = button("Обновить список", () => { dialog.close(); load(); }); refresh.hidden = true;
-      const confirm = button("Удалить", async () => {
+      const cancel = button(tr("common.cancel", "Отмена"), () => dialog.close());
+      const refresh = button(tr("comments.refresh_list", "Обновить список"), () => { dialog.close(); load(); }); refresh.hidden = true;
+      const confirm = button(tr("common.delete", "Удалить"), async () => {
         if (mutationPending) return;
         beginMutation();
         confirm.disabled = true; cancel.disabled = true; refresh.disabled = true;
@@ -326,7 +347,9 @@
           await request(`/${comment.id}`, "DELETE", { expected_version: comment.version });
           dialog.close(); await load();
         } catch (failure) {
-          error.textContent = failure.status === 409 ? "Обсуждение изменилось. Обновите список и снова выберите комментарий для удаления." : failure.message;
+          error.textContent = failure.status === 409
+            ? tr("comments.delete_conflict", "Обсуждение изменилось. Обновите список и снова выберите комментарий для удаления.")
+            : failure.message;
           refresh.hidden = failure.status !== 409;
         }
         finally { mutationPending = false; busy(); confirm.disabled = !refresh.hidden; cancel.disabled = false; refresh.disabled = false; }
@@ -338,18 +361,18 @@
     function emojiPicker(opener, select) {
       dismissPicker();
       const popup = el("div", "playback-comment-picker"); picker = popup;
-      popup.setAttribute("role", "dialog"); popup.setAttribute("aria-label", "Выбрать эмодзи");
-      const search = el("input"); search.type = "search"; search.placeholder = "Поиск эмодзи"; search.setAttribute("aria-label", "Поиск эмодзи");
+      popup.setAttribute("role", "dialog"); popup.setAttribute("aria-label", tr("comments.pick_emoji_aria", "Выбрать эмодзи"));
+      const search = el("input"); search.type = "search"; search.placeholder = tr("comments.search_emoji", "Поиск эмодзи"); search.setAttribute("aria-label", tr("comments.search_emoji", "Поиск эмодзи"));
       const options = el("div", "playback-comment-emoji-options");
       const draw = () => {
         options.replaceChildren();
         for (const emoji of emojiOptions) {
-          const label = emojiNames[emoji] || emoji;
+          const label = emojiNameFor(emoji);
           if (search.value && !`${emoji} ${label}`.toLocaleLowerCase().includes(search.value.toLocaleLowerCase())) continue;
           const choice = button(emoji, () => { dismissPicker(); select(emoji); opener.focus(); });
           choice.title = label; options.append(choice);
         }
-        if (!options.childElementCount) options.append(el("p", "", "Нет подходящих эмодзи"));
+        if (!options.childElementCount) options.append(el("p", "", tr("comments.no_matching_emoji", "Нет подходящих эмодзи")));
       };
       search.addEventListener("input", draw); popup.append(search, options);
       opener.parentElement.append(popup); draw(); search.focus();
@@ -366,7 +389,9 @@
         if (!form.contains(event.target) && !trigger.contains(event.target) && form.dataset.pending !== "true") dismissEditor();
       };
       if (root) form.dataset.rootId = root.id;
-      form.setAttribute("aria-label", comment ? "Изменить комментарий" : root ? "Ответить на комментарий" : "Новый комментарий");
+      form.setAttribute("aria-label", comment
+        ? tr("comments.edit_aria", "Изменить комментарий")
+        : root ? tr("comments.reply_aria", "Ответить на комментарий") : tr("comments.new_aria", "Новый комментарий"));
       const anchor = {
         media_revision_id: shell.dataset.mediaRevisionId,
         start_ms: Math.max(0, Math.round((audio.currentTime || 0) * 1000))
@@ -374,7 +399,9 @@
       const requestId = crypto.randomUUID();
       let mentions = (comment?.mentions || []).map(item => ({ user_id: item.user_id, start: item.start, end: item.end }));
       let previous = comment?.body || "", pending = false, mentionSequence = 0, expectedVersion = comment?.version;
-      const label = el("div", "playback-comment-editor-title", comment ? "Изменить комментарий" : root ? "Ответ" : "Комментарий");
+      const label = el("div", "playback-comment-editor-title", comment
+        ? tr("comments.edit_aria", "Изменить комментарий")
+        : root ? tr("comments.reply_title", "Ответ") : tr("comments.comment_title", "Комментарий"));
       if (!comment && !root) {
         const stamp = button(time(anchor.start_ms), () => seek(anchor), "playback-comment-anchor"); label.append(stamp);
         const activeTurns = [...document.querySelectorAll("[data-transcript-turn]")].filter(node => Number(node.dataset.startSeconds) <= anchor.start_ms / 1000 && Number(node.dataset.endSeconds) > anchor.start_ms / 1000);
@@ -384,28 +411,28 @@
           const moment = anchor.start_ms;
           let wholeTurn = false;
           Object.assign(anchor, { source_segment_id: segmentId, processing_result_id: shell.dataset.processingResultId });
-          const bind = button("К реплике", () => {
+          const bind = button(tr("comments.bind_to_turn", "К реплике"), () => {
             wholeTurn = !wholeTurn;
             if (!wholeTurn) {
               delete anchor.end_ms;
-              anchor.start_ms = moment; bind.textContent = "К реплике";
+              anchor.start_ms = moment; bind.textContent = tr("comments.bind_to_turn", "К реплике");
             } else {
               Object.assign(anchor, { start_ms: Math.round(Number(turn.dataset.startSeconds) * 1000), end_ms: Math.round(Number(turn.dataset.endSeconds) * 1000) });
-              bind.textContent = "К моменту";
+              bind.textContent = tr("comments.bind_to_moment", "К моменту");
             }
             stamp.textContent = time(anchor.start_ms);
           }); label.append(bind);
         }
       }
-      const input = el("textarea"); input.rows = 1; input.value = previous; input.placeholder = "Добавить комментарий…"; input.setAttribute("aria-label", "Текст комментария");
+      const input = el("textarea"); input.rows = 1; input.value = previous; input.placeholder = tr("comments.placeholder", "Добавить комментарий…"); input.setAttribute("aria-label", tr("comments.text_aria", "Текст комментария"));
       const error = el("p", "playback-comment-editor-error"); error.setAttribute("role", "alert");
       const tools = el("div", "playback-comment-editor-tools");
-      const submit = el("button", "playback-comment-send", comment ? "Сохранить" : "Отправить"); submit.type = "submit";
-      const cancel = button("Отмена", () => { dismissEditor(); (opener.isConnected ? opener : trigger).focus(); });
-      const emoji = button("☺", () => emojiPicker(emoji, value => insert(value))); emoji.setAttribute("aria-label", "Добавить эмодзи");
-      const mention = button("@", () => { insert("@"); suggest(); }); mention.setAttribute("aria-label", "Упомянуть участника");
-      const browse = button("Все комментарии", () => { dismissEditor(); show(); load(); });
-      const refresh = button("Обновить обсуждение", async () => {
+      const submit = el("button", "playback-comment-send", comment ? tr("common.save", "Сохранить") : tr("common.send", "Отправить")); submit.type = "submit";
+      const cancel = button(tr("common.cancel", "Отмена"), () => { dismissEditor(); (opener.isConnected ? opener : trigger).focus(); });
+      const emoji = button("☺", () => emojiPicker(emoji, value => insert(value))); emoji.setAttribute("aria-label", tr("comments.add_emoji_aria", "Добавить эмодзи"));
+      const mention = button("@", () => { insert("@"); suggest(); }); mention.setAttribute("aria-label", tr("comments.mention_aria", "Упомянуть участника"));
+      const browse = button(tr("comments.all_comments", "Все комментарии"), () => { dismissEditor(); show(); load(); });
+      const refresh = button(tr("comments.refresh_thread", "Обновить обсуждение"), async () => {
         refresh.disabled = true;
         try {
           const data = await request(`/${comment.id}`);
@@ -415,9 +442,9 @@
             const page = await request(`/${data.id}/replies`, "GET", null, { cursor, limit: 100 });
             current = page.items.find(item => item.id === comment.id); cursor = page.next_cursor;
           }
-          if (!current) throw new Error("Комментарий больше недоступен. Ваш текст остается в форме.");
+          if (!current) throw new Error(tr("comments.unavailable_draft_kept", "Комментарий больше недоступен. Ваш текст остается в форме."));
           expectedVersion = current.version;
-          error.textContent = "Версия обновлена. Проверьте свой текст перед сохранением.";
+          error.textContent = tr("comments.version_refreshed", "Версия обновлена. Проверьте свой текст перед сохранением.");
         } catch (failure) { error.textContent = failure.message; }
         finally { refresh.disabled = false; }
       });
@@ -451,11 +478,11 @@
         try {
           const url = new URL(base); url.pathname = url.pathname.replace(/\/comments$/, "/comment-mention-candidates"); url.searchParams.set("q", match[1]);
           const response = await fetch(url, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
-          if (!response.ok) throw new Error(errors[response.status] || "Не удалось найти участников.");
+          if (!response.ok) throw new Error(errorFor(response.status) || tr("comments.mention_search_failed", "Не удалось найти участников."));
           const data = await response.json();
           if (sequence !== mentionSequence || composer !== form || !form.isConnected) return;
           dismissPicker(); const popup = el("div", "playback-comment-picker playback-comment-mentions"); picker = popup;
-          popup.setAttribute("role", "group"); popup.setAttribute("aria-label", "Участники с доступом к записи");
+          popup.setAttribute("role", "group"); popup.setAttribute("aria-label", tr("comments.mention_group_aria", "Участники с доступом к записи"));
           for (const candidate of data.items) popup.append(button(candidate.display_label, () => {
             const end = input.selectionStart, start = prefix.lastIndexOf("@");
             const display = `@${candidate.display_label}`;
@@ -464,7 +491,7 @@
             mentions.push({ user_id: candidate.user_id, start: count(input.value.slice(0, start)), end: count(input.value.slice(0, start)) + count(display) });
             dismissPicker(); validate(); input.focus();
           }));
-          if (!data.items.length) popup.append(el("p", "", "Нет участников с доступом"));
+          if (!data.items.length) popup.append(el("p", "", tr("comments.mention_empty", "Нет участников с доступом")));
           form.append(popup);
         } catch (failure) { if (sequence === mentionSequence) error.textContent = failure.message; }
       }
@@ -486,7 +513,7 @@
           if (composer !== form) return;
           const updated = data.parent_id ? await request(`/${data.parent_id}`) : data;
           dismissEditor(); show();
-          if (await load()) { roots = [updated]; nextCursor = null; render(); announce("Комментарий сохранен."); }
+          if (await load()) { roots = [updated]; nextCursor = null; render(); announce(tr("comments.saved", "Комментарий сохранен.")); }
           close.focus();
         } catch (failure) { error.textContent = failure.message; }
         finally { mutationPending = false; busy(); pending = false; input.readOnly = false; validate(); }

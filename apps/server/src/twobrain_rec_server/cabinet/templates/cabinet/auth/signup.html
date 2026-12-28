@@ -1,13 +1,17 @@
 {% import "cabinet/auth/_providers.html" as providers_ui %}
 <main class="auth-page">
-  <section class="auth-panel" aria-label="Регистрация">
+  <section class="auth-panel" aria-label="{{ _('Регистрация', 'Sign up') }}">
     <div class="auth-brand-lockup">
       <picture class="brand-wordmark brand-wordmark--auth">
         <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
       </picture>
+      <form class="auth-locale-switch" method="post" action="/locale" aria-label="{{ _('Язык интерфейса', 'Interface language') }}">
+        <input type="hidden" name="return_to" value="{{ signup_email_href if email_mode else (signup_href or '/sign-up') }}">
+        <button class="mini-link" type="submit" name="locale" value="{{ 'ru-RU' if current_lang() == 'en' else 'en-US' }}">{{ 'Русский' if current_lang() == 'en' else 'English' }}</button>
+      </form>
     </div>
     <div>
-      <h1>Зарегистрируйтесь бесплатно</h1>
+      <h1>{{ _("Зарегистрируйтесь бесплатно", "Sign up for free") }}</h1>
     </div>
     {% if error_message %}
     <div class="auth-alert" role="alert">{{ error_message }}</div>
@@ -16,35 +20,35 @@
       {% if email_mode %}
       <form class="auth-form signup-email-form" action="/sign-up/email/start" method="post">
         <label>
-          Рабочая почта
-          <input name="email" type="email" value="{{ email_value }}" placeholder="name@company.ru" autocomplete="email" required>
+          {{ _("Рабочая почта", "Work email") }}
+          <input name="email" type="email" value="{{ email_value }}" placeholder="{{ 'name@company.com' if current_lang() == 'en' else 'name@company.ru' }}" autocomplete="email" required>
         </label>
         <input type="hidden" name="next" value="{{ next_path }}">
-        <button class="primary" type="submit">Получить код и продолжить</button>
+        <button class="primary" type="submit">{{ _("Получить код и продолжить", "Get code and continue") }}</button>
       </form>
       {% if workspace_configured and active_providers %}
-      <div class="auth-divider">или</div>
+      <div class="auth-divider">{{ _("или", "or") }}</div>
       {{ providers_ui.active_list(active_providers) }}
       {% endif %}
-      <a class="email-mode-trigger" href="{{ signup_href }}">Другие способы регистрации</a>
+      <a class="email-mode-trigger" href="{{ signup_href }}">{{ _("Другие способы регистрации", "Other sign-up methods") }}</a>
       {% else %}
       {% if not workspace_configured %}
-      <div class="truth-copy">Регистрация временно недоступна. Попробуйте позже.</div>
+      <div class="truth-copy">{{ _("Регистрация временно недоступна. Попробуйте позже.", "Sign-up is temporarily unavailable. Please try again later.") }}</div>
       {% else %}
       {% if active_providers %}{{ providers_ui.active_list(active_providers) }}{% endif %}
       {{ providers_ui.planned_list(planned_providers) }}
       {% endif %}
       {% if workspace_configured and active_providers %}
-      <div class="auth-divider">или</div>
+      <div class="auth-divider">{{ _("или", "or") }}</div>
       {% endif %}
       <a class="email-mode-trigger" href="{{ signup_email_href }}">
-        <span class="provider-mark">@</span><span>Рабочая почта</span>
+        <span class="provider-mark">@</span><span>{{ _("Рабочая почта", "Work email") }}</span>
       </a>
       {% endif %}
     </div>
     <div class="auth-secondary">
-      <div class="auth-signup">Уже есть аккаунт? <a href="{{ login_href }}">Войти</a></div>
+      <div class="auth-signup">{{ _("Уже есть аккаунт?", "Already have an account?") }} <a href="{{ login_href }}">{{ _("Войти", "Sign in") }}</a></div>
     </div>
   </section>
-  <p class="auth-legal">Создавая аккаунт, вы принимаете <a class="mini-link" href="/terms">Условия использования</a> и подтверждаете, что ознакомились с <a class="mini-link" href="/privacy">Политикой обработки персональных данных</a>. Для регистрации по почте код подтверждения отправляется только на указанный адрес.</p>
+  <p class="auth-legal">{% if current_lang() == 'en' %}By creating an account, you accept our <a class="mini-link" href="/terms">Terms of Service</a> and acknowledge our <a class="mini-link" href="/privacy">Privacy Policy</a>. Verification codes are sent only to the email address you enter.{% else %}Создавая аккаунт, вы принимаете <a class="mini-link" href="/terms">Условия использования</a> и подтверждаете, что ознакомились с <a class="mini-link" href="/privacy">Политикой обработки персональных данных</a>. Для регистрации по почте код подтверждения отправляется только на указанный адрес.{% endif %}</p>
 </main>

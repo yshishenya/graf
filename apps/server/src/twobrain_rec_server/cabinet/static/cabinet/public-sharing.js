@@ -1,6 +1,9 @@
 /* Public reading has no dependency on an owner's session or private review DTO. */
 (() => {
   'use strict';
+  const tr = (key, fallback, vars) => (typeof window !== 'undefined' && window.grafT
+    ? window.grafT(key, vars || null, fallback)
+    : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
   function parseFragment(hash) {
     const match = /^#(outcomes|recording)(?:\?position_ms=([0-9]{1,8}))?$/.exec(hash || '#outcomes');
     if (!match || (match[2] && (match[1] !== 'recording' || Number(match[2]) > 86400000))) return {tab: 'outcomes', position: null};
@@ -57,7 +60,7 @@
     if (!seen && root.dataset.authenticated !== 'true' && typeof welcome.showModal === 'function') welcome.showModal();
     async function copy(text) {
       if (navigator.clipboard?.writeText) {
-        try { await navigator.clipboard.writeText(text); tell('Скопировано'); return; } catch (_) {}
+        try { await navigator.clipboard.writeText(text); tell(tr('common.copied', 'Скопировано')); return; } catch (_) {}
       }
       const box = document.createElement('textarea');
       box.value = text;
@@ -73,7 +76,9 @@
       try { copied = document.execCommand('copy'); } catch (_) {}
       box.remove();
       if (focused?.isConnected) focused.focus({preventScroll: true});
-      tell(copied ? 'Скопировано' : 'Не удалось скопировать. Выделите нужный текст и скопируйте его вручную.');
+      tell(copied
+        ? tr('common.copied', 'Скопировано')
+        : tr('public.copy_failed', 'Не удалось скопировать. Выделите нужный текст и скопируйте его вручную.'));
     }
     const copyButton = one('[data-public-copy]'); copyButton.hidden = false;
     copyButton.addEventListener('click', () => copy(one(`[data-public-panel="${current.tab}"]`).innerText));
@@ -82,7 +87,9 @@
     search?.addEventListener('input', () => {
       const query = search.value.trim().toLocaleLowerCase(); let count = 0;
       all('[data-public-turn]').forEach(turn => { turn.hidden = !!query && !turn.textContent.toLocaleLowerCase().includes(query); if (!turn.hidden) count++; });
-      one('[data-public-search-count]').textContent = query ? `Найдено реплик: ${count}` : '';
+      one('[data-public-search-count]').textContent = query
+        ? tr('public.turns_found', 'Найдено реплик: {count}', { count })
+        : '';
     });
     function contextURL(href, native) {
       const url = new URL(href, location.origin);
@@ -122,7 +129,7 @@
         if (activeHash !== location.hash) activate();
         else if (pendingSeek !== null) seek(pendingSeek);
       });
-      audio.addEventListener('error', () => tell('Запись не загрузилась. Возможно, владелец изменил доступ или обновил запись. Обновите страницу.'));
+      audio.addEventListener('error', () => tell(tr('public.audio_load_failed', 'Запись не загрузилась. Возможно, владелец изменил доступ или обновил запись. Обновите страницу.')));
     }
   });
 })();

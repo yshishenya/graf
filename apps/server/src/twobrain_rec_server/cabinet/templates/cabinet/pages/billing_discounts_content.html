@@ -1,31 +1,31 @@
 <main id="cabinet-main" class="cabinet-main billing-page" tabindex="-1">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content">
-      <header class="cabinet-topbar settings-page__topbar"><div class="page-title"><h1>Промокоды и скидки</h1><p class="muted">Промокод действует на одну оплату. Скидки не складываются.</p></div></header>
-      {% if result == "invalid" %}<p id="billing-discount-error" class="notice notice--error" role="alert">Промокод не найден или сейчас недоступен. Проверьте код и попробуйте снова.</p>{% elif result == "promo_applied" %}<p class="notice" role="status" aria-live="polite">Итог со скидкой нужно проверить перед оплатой.</p>{% elif result == "removed" %}<p class="notice notice--success" role="status" aria-live="polite">Выбранный промокод удален.</p>{% endif %}
+      <header class="cabinet-topbar settings-page__topbar"><div class="page-title"><h1>{{ _("Промокоды и скидки", "Promo codes & discounts") }}</h1><p class="muted">{{ _("Промокод действует на одну оплату. Скидки не складываются.", "A promo code applies to a single payment. Discounts do not stack.") }}</p></div></header>
+      {% if result == "invalid" %}<p id="billing-discount-error" class="notice notice--error" role="alert">{{ _("Промокод не найден или сейчас недоступен. Проверьте код и попробуйте снова.", "Promo code not found or currently unavailable. Check the code and try again.") }}</p>{% elif result == "promo_applied" %}<p class="notice" role="status" aria-live="polite">{{ _("Итог со скидкой нужно проверить перед оплатой.", "Review the discounted total before paying.") }}</p>{% elif result == "removed" %}<p class="notice notice--success" role="status" aria-live="polite">{{ _("Выбранный промокод удален.", "Selected promo code removed.") }}</p>{% endif %}
       <section class="settings-section cabinet-card" aria-labelledby="billing-discounts-title">
-        <h2 id="billing-discounts-title">Промокод</h2>
+        <h2 id="billing-discounts-title">{{ _("Промокод", "Promo code") }}</h2>
         {% if billing_owner %}
         {% if billing_enabled|default(True) %}<form action="/billing/discounts/apply" method="post">
-          <label for="billing-discount-code">Промокод</label>
+          <label for="billing-discount-code">{{ _("Промокод", "Promo code") }}</label>
           <input id="billing-discount-code" name="promo_code" type="text" value="{{ discount_promo_code|default('') }}" autocomplete="off" spellcheck="false" maxlength="48"{% if result == "invalid" %} aria-describedby="billing-discount-error" aria-invalid="true"{% endif %}>
-          <div class="settings-actions"><button class="button primary" type="submit">Применить и проверить цену</button></div>
+          <div class="settings-actions"><button class="button primary" type="submit">{{ _("Применить и проверить цену", "Apply and check price") }}</button></div>
           <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
-        </form>{% else %}<p role="status">Промокоды временно недоступны. Попробуйте позже.</p>{% endif %}
-        {% if checkout_promo_active|default(False) %}<form action="/billing/discounts/remove" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}"><button class="button quiet" type="submit">Удалить выбранный промокод</button></form>{% endif %}
+        </form>{% else %}<p role="status">{{ _("Промокоды временно недоступны. Попробуйте позже.", "Promo codes are temporarily unavailable. Please try again later.") }}</p>{% endif %}
+        {% if checkout_promo_active|default(False) %}<form action="/billing/discounts/remove" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}"><button class="button quiet" type="submit">{{ _("Удалить выбранный промокод", "Remove selected promo code") }}</button></form>{% endif %}
         {% endif %}
         {% if redemptions %}
-        <ul class="settings-choice-list" aria-label="История скидок">
+        <ul class="settings-choice-list" aria-label="{{ _('История скидок', 'Discount history') }}">
           {% for item in redemptions %}<li class="settings-choice-row"><div><strong>{{ item.discount_label }}</strong><span class="muted">{{ item.state_label }}{% if item.cycle_label %} · {{ item.cycle_label }}{% endif %}</span></div></li>{% endfor %}
         </ul>
-        {% else %}<p role="status">Примененных промокодов пока нет.</p>{% endif %}
+        {% else %}<p role="status">{{ _("Примененных промокодов пока нет.", "No promo codes have been applied yet.") }}</p>{% endif %}
       </section>
       <section class="settings-section cabinet-card" aria-labelledby="billing-referral-discount-title">
-        <h2 id="billing-referral-discount-title">Приглашайте друзей</h2>
-        <p>Другу — 10% на первую оплату. Вам — 7 дней за месяц или 30 дней за год. Дни начисляются через 14 дней после подтвержденной оплаты.</p>
-        <a class="button quiet" href="/referrals">Мои приглашения</a>
+        <h2 id="billing-referral-discount-title">{{ _("Приглашайте друзей", "Invite friends") }}</h2>
+        <p>{{ _("Другу — 10% на первую оплату. Вам — 7 дней за месяц или 30 дней за год. Дни начисляются через 14 дней после подтвержденной оплаты.", "Your friend gets 10% off their first payment. You get 7 bonus days for a monthly plan or 30 days for an annual plan, credited 14 days after payment is confirmed.") }}</p>
+        <a class="button quiet" href="/referrals">{{ _("Мои приглашения", "My invitations") }}</a>
       </section>
-      <p class="billing-help"><a class="button quiet" href="/billing/history#billing-help">Нужна помощь с оплатой?</a></p>
+      <p class="billing-help"><a class="button quiet" href="/billing/history#billing-help">{{ _("Нужна помощь с оплатой?", "Need help with billing?") }}</a></p>
     </div>
   </div>
 </main>

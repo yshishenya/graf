@@ -1,6 +1,7 @@
 #include "WindowsPermissionCompanion.h"
 
 #include "ShellPalette.h"
+#include "../Support/AppStrings.h"
 
 #ifdef _WIN32
 #include <dwmapi.h>
@@ -107,10 +108,11 @@ void WindowsPermissionCompanion::show(
     dpi_ = 96;
     const auto initialRect = computeCompanionPlacement(workArea, dpi_);
 
+    const std::wstring windowTitle(AppStrings::Text(StringId::CompanionWindowTitle));
     hwnd_ = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
         kCompanionClassName,
-        L"Настройка GRAF",
+        windowTitle.c_str(),
         WS_POPUP | WS_BORDER,
         initialRect.x,
         initialRect.y,
@@ -148,13 +150,15 @@ void WindowsPermissionCompanion::show(
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
 
+    const std::wstring openSettingsLabel(AppStrings::Text(StringId::CompanionOpenSettingsButton));
     openSettingsButton_ = CreateWindowExW(
-        0, L"BUTTON", L"Открыть параметры",
+        0, L"BUTTON", openSettingsLabel.c_str(),
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
         0, 0, 100, 28, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kOpenSettingsButtonId)),
         instance, nullptr);
+    const std::wstring dismissLabel(AppStrings::Text(StringId::CompanionDismissButton));
     dismissButton_ = CreateWindowExW(
-        0, L"BUTTON", L"Скрыть",
+        0, L"BUTTON", dismissLabel.c_str(),
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
         0, 0, 80, 28, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kDismissButtonId)),
         instance, nullptr);
@@ -184,8 +188,16 @@ void WindowsPermissionCompanion::update(const CompanionState& state) {
     if (state_.appDisplayName.empty()) state_.appDisplayName = L"GRAF";
     if (!hwnd_ || !IsWindow(hwnd_)) return;
     if (themeChanged) updateThemeBrushes();
+    const std::wstring windowTitle(AppStrings::Text(StringId::CompanionWindowTitle));
+    SetWindowTextW(hwnd_, windowTitle.c_str());
     if (openSettingsButton_) {
+        const std::wstring openLabel(AppStrings::Text(StringId::CompanionOpenSettingsButton));
+        SetWindowTextW(openSettingsButton_, openLabel.c_str());
         ShowWindow(openSettingsButton_, state_.granted ? SW_HIDE : SW_SHOW);
+    }
+    if (dismissButton_) {
+        const std::wstring dismissLabel(AppStrings::Text(StringId::CompanionDismissButton));
+        SetWindowTextW(dismissButton_, dismissLabel.c_str());
     }
     if (state_.granted && !wasGranted && !autoReturnScheduled_) {
         autoReturnScheduled_ = true;
@@ -315,7 +327,7 @@ void WindowsPermissionCompanion::paint(HDC hdc) {
     HGDIOBJ oldFont = SelectObject(hdc, badgeFont_ ? badgeFont_ : GetStockObject(DEFAULT_GUI_FONT));
     SetTextColor(hdc, accent);
     RECT badgeRc{pad, y, rc.right - pad, y + scale(18)};
-    const std::wstring badge = state_.granted ? L"ГОТОВО" : L"ПОМОЩНИК GRAF";
+    const std::wstring badge(AppStrings::Text(state_.granted ? StringId::CompanionBadgeDone : StringId::CompanionBadgeHelper));
     DrawTextW(hdc, badge.c_str(), -1, &badgeRc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
     y += scale(22);
 
@@ -323,16 +335,16 @@ void WindowsPermissionCompanion::paint(HDC hdc) {
     SetTextColor(hdc, fg);
     RECT titleRc{pad, y, rc.right - pad, y + scale(26)};
     const std::wstring title = state_.granted
-        ? L"Микрофон включен"
-        : L"Включите «" + state_.appDisplayName + L"»";
+        ? std::wstring(AppStrings::Text(StringId::CompanionTitleGranted))
+        : AppStrings::Format(StringId::CompanionTitleEnableApp, {state_.appDisplayName});
     DrawTextW(hdc, title.c_str(), -1, &titleRc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
     y += scale(30);
 
     SelectObject(hdc, bodyFont_ ? bodyFont_ : GetStockObject(DEFAULT_GUI_FONT));
     RECT bodyRc{pad, y, rc.right - pad, rc.bottom - scale(52)};
     const std::wstring body = state_.granted
-        ? L"Возвращаем вас в GRAF для проверки звука."
-        : L"Включите переключатель рядом с «" + state_.appDisplayName + L"» в Параметрах Windows. Жду включения…";
+        ? std::wstring(AppStrings::Text(StringId::CompanionBodyGranted))
+        : AppStrings::Format(StringId::CompanionBodyWaiting, {state_.appDisplayName});
     DrawTextW(hdc, body.c_str(), -1, &bodyRc, DT_LEFT | DT_WORDBREAK);
 
     SelectObject(hdc, oldFont);

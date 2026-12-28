@@ -92,8 +92,28 @@ def render_brand_email(
     footer_note: str | None = None,
     footer_link_label: str | None = None,
     footer_link_url: str | None = None,
+    lang: str = "ru",
 ) -> str:
     """Render a compact, image-free, dark-mode-safe HTML email in 2BRAIN × GRAF style."""
+    is_en = lang == "en"
+    html_lang = "en" if is_en else "ru"
+    fallback_link_copy = (
+        "If the button doesn't open, use this link:"
+        if is_en
+        else "Если кнопка не открывается, перейдите по ссылке:"
+    )
+    brand_byline = (
+        'GRAF &middot; a product by <a class="em-link" href="https://2brain.pro" '
+        f'style="color:{BRAND_PURPLE};text-decoration:none;">2BRAIN</a>'
+        if is_en
+        else 'GRAF &middot; продукт <a class="em-link" href="https://2brain.pro" '
+        f'style="color:{BRAND_PURPLE};text-decoration:none;">2BRAIN</a>'
+    )
+    brand_tagline = (
+        "Bot-free meeting recording, transcription, and AI Notes"
+        if is_en
+        else "Запись, расшифровка и итоги встреч без ботов в звонке"
+    )
     preview_text = escape(" ".join((preheader or heading).split())[:160])
     eyebrow_block = (
         f'<div class="em-eyebrow" style="margin:0 0 10px;font-size:11px;line-height:1.2;'
@@ -137,7 +157,7 @@ def render_brand_email(
             "</table>"
             f'<p class="em-muted" style="margin:0 0 16px;font-size:12px;line-height:1.5;'
             f'color:{BRAND_MUTED};">'
-            "Если кнопка не открывается, перейдите по ссылке:<br>"
+            f"{fallback_link_copy}<br>"
             f'<a class="em-link" href="{safe_url}" style="color:{BRAND_PURPLE};'
             f'text-decoration:underline;word-break:break-all;">{safe_url}</a></p>'
         )
@@ -175,7 +195,7 @@ def render_brand_email(
 
     return (
         "<!doctype html>"
-        '<html lang="ru">'
+        f'<html lang="{html_lang}">'
         "<head>"
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -234,9 +254,8 @@ def render_brand_email(
         f'color:{BRAND_MUTED};">'
         f"{footer_extra}"
         f'<div class="em-brand-ink" style="font-weight:700;color:{BRAND_INK};">'
-        f'GRAF &middot; продукт <a class="em-link" href="https://2brain.pro" '
-        f'style="color:{BRAND_PURPLE};text-decoration:none;">2BRAIN</a></div>'
-        "<div>Запись, расшифровка и итоги встреч без ботов в звонке</div>"
+        f"{brand_byline}</div>"
+        f"<div>{brand_tagline}</div>"
         "</td></tr>"
         "</table>"
         "</td></tr></table>"
@@ -302,12 +321,20 @@ def render_plain_email(
     heading: str,
     lines: Sequence[str] = (),
     footer_lines: Sequence[str] = (),
+    lang: str = "ru",
 ) -> str:
     """Build a crisp, scannable plain-text email twin for non-HTML clients."""
-    parts = ["GRAF — продукт 2BRAIN", PLAIN_DIVIDER, heading, ""]
+    is_en = lang == "en"
+    brand_header = "GRAF — by 2BRAIN" if is_en else "GRAF — продукт 2BRAIN"
+    brand_footer = (
+        "GRAF · Bot-free meeting recording, transcription, and AI Notes (https://2brain.pro)"
+        if is_en
+        else "GRAF · Запись, расшифровка и итоги встреч без ботов в звонке (https://2brain.pro)"
+    )
+    parts = [brand_header, PLAIN_DIVIDER, heading, ""]
     parts.extend(lines)
     parts.extend(["", PLAIN_DIVIDER])
     if footer_lines:
         parts.extend(footer_lines)
-    parts.append("GRAF · Запись, расшифровка и итоги встреч без ботов в звонке (https://2brain.pro)")
+    parts.append(brand_footer)
     return "\n".join(parts)

@@ -13,8 +13,12 @@ public enum ShortRecordingHint {
     /// Подсказка живет чуть дольше порога, чтобы не пропасть раньше, чем запись станет сохраняемой.
     public static let graceSeconds = 3
 
-    public static let text = "Запись короче \(thresholdSeconds) секунд не сохраняется."
-    public static let compactText = "Короче \(thresholdSeconds) секунд не сохраняется"
+    public static var text: String {
+        GrafL10n.format("shortHint.text", ["seconds": "\(thresholdSeconds)"])
+    }
+    public static var compactText: String {
+        GrafL10n.format("shortHint.compact", ["seconds": "\(thresholdSeconds)"])
+    }
 
     public static func isShown(for session: CaptureSession, now: Date) -> Bool {
         switch session.state {

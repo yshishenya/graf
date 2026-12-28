@@ -35,7 +35,7 @@ final class DesktopNotificationLinkPolicyTests: XCTestCase {
             (3_600, "Начало в 00:16")
         ]
         for (offset, expected) in cases {
-            guard case let .meeting(_, startText, _, _, _) = DesktopNotificationPresenter.meetingCardContent(
+            guard case let .meeting(_, startText, _, _, _, _) = DesktopNotificationPresenter.meetingCardContent(
                 event: meeting, preferences: preferences, timeZone: zone, now: now.addingTimeInterval(offset)
             ) else {
                 return XCTFail("Expected meeting content")
@@ -52,7 +52,7 @@ final class DesktopNotificationLinkPolicyTests: XCTestCase {
                       "https://[fe80::1]/room", "https://example.test/room#fragment",
                       "https://synthetic@example.test/room"] {
             let meeting = event(url: try XCTUnwrap(URL(string: value)))
-            guard case let .meeting(_, _, hasJoinLink, _, _) = DesktopNotificationPresenter.meetingCardContent(event: meeting, preferences: .init()) else {
+            guard case let .meeting(_, _, hasJoinLink, _, _, _) = DesktopNotificationPresenter.meetingCardContent(event: meeting, preferences: .init()) else {
                 return XCTFail("Expected calendar content")
             }
             XCTAssertFalse(hasJoinLink, value)
@@ -75,7 +75,7 @@ final class DesktopNotificationLinkPolicyTests: XCTestCase {
 
     func testNoJoinActionWithoutConfirmedLinkEvenIfPayloadContainsURL() {
         let meeting = event(url: URL(string: "https://meet.example.test/room"), linkPresent: false)
-        guard case let .meeting(_, _, hasJoinLink, _, _) = DesktopNotificationPresenter.meetingCardContent(event: meeting, preferences: .init()) else {
+        guard case let .meeting(_, _, hasJoinLink, _, _, _) = DesktopNotificationPresenter.meetingCardContent(event: meeting, preferences: .init()) else {
             return XCTFail("Expected calendar content")
         }
         XCTAssertFalse(hasJoinLink)

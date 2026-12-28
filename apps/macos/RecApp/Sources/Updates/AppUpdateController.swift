@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import Sparkle
+import TwoBrainRecShared
 
 public enum AppUpdatePhase: String, CaseIterable, Equatable, Sendable {
     case unavailable
@@ -44,19 +45,21 @@ public struct AppUpdatePresentation: Equatable, Sendable {
         message: nil
     )
 
-    public static let unavailable = AppUpdatePresentation(
-        phase: .unavailable,
-        availableVersion: nil,
-        isUserInitiated: false,
-        message: "Безопасная проверка обновлений недоступна в этой сборке GRAF."
-    )
+    public static var unavailable: AppUpdatePresentation {
+        AppUpdatePresentation(
+            phase: .unavailable,
+            availableVersion: nil,
+            isUserInitiated: false,
+            message: GrafL10n.tr("update.unavailable")
+        )
+    }
 }
 
 extension AppUpdatePresentation {
     /// Одна команда обновления для меню приложения и трея.
     public var menuItemTitle: String {
-        guard let availableVersion else { return "Проверить обновления…" }
-        return "Обновить GRAF до \(availableVersion)…"
+        guard let availableVersion else { return GrafL10n.tr("menu.checkForUpdates") }
+        return GrafL10n.format("update.menuVersion", ["version": availableVersion])
     }
 
     /// Полоса обновления появляется только там, где нужно действие или внимание.
@@ -69,16 +72,16 @@ extension AppUpdatePresentation {
 
     /// Заголовок полосы обновления.
     public var bannerTitle: String {
-        guard let availableVersion else { return "Обновление GRAF" }
-        return "Доступна новая версия GRAF \(availableVersion)"
+        guard let availableVersion else { return GrafL10n.tr("update.bannerTitleDefault") }
+        return GrafL10n.format("update.bannerTitleVersion", ["version": availableVersion])
     }
 
     /// Подпись кнопки действия в полосе обновления.
     public var bannerActionTitle: String {
         switch phase {
-        case .failed: "Повторить"
-        case .downloading, .installing: "Открыть обновление"
-        default: "Обновить GRAF"
+        case .failed: GrafL10n.tr("common.retry")
+        case .downloading, .installing: GrafL10n.tr("update.bannerAction.open")
+        default: GrafL10n.tr("update.bannerAction.update")
         }
     }
 }
@@ -263,7 +266,7 @@ public enum AppUpdatePolicy {
             phase: .checking,
             availableVersion: nil,
             isUserInitiated: current.isUserInitiated || userInitiated,
-            message: userInitiated ? "Проверяем обновления…" : nil
+            message: userInitiated ? GrafL10n.tr("update.checking") : nil
         )
     }
 
@@ -277,8 +280,8 @@ public enum AppUpdatePolicy {
             availableVersion: version,
             isUserInitiated: userInitiated,
             message: protectedWork.isProtected
-                ? "Обновление GRAF \(version) будет предложено после завершения записи."
-                : "Доступно обновление GRAF \(version)."
+                ? GrafL10n.format("update.deferredForCapture", ["version": version])
+                : GrafL10n.format("update.available", ["version": version])
         )
     }
 
@@ -294,21 +297,21 @@ public enum AppUpdatePolicy {
             availableVersion: nil,
             isUserInitiated: userInitiated,
             message: incompatible
-                ? "Новая версия GRAF не поддерживает этот Mac или установленную версию macOS."
-                : "Установлена актуальная версия GRAF."
+                ? GrafL10n.tr("update.incompatible")
+                : GrafL10n.tr("update.current")
         )
     }
 
     public static func failure(
         userInitiated: Bool,
         from current: AppUpdatePresentation = .idle,
-        message: String = "Не удалось проверить обновления. Повторите позже."
+        message: String? = nil
     ) -> AppUpdatePresentation {
         AppUpdatePresentation(
             phase: .failed,
             availableVersion: current.availableVersion,
             isUserInitiated: userInitiated,
-            message: message
+            message: message ?? GrafL10n.tr("update.checkFailed")
         )
     }
 
@@ -350,8 +353,8 @@ public enum AppUpdatePolicy {
                 availableVersion: version,
                 isUserInitiated: current.isUserInitiated,
                 message: protectedWork.isProtected
-                    ? "Обновление GRAF \(version) установится после завершения записи."
-                    : "GRAF готовит установку обновления \(version)."
+                    ? GrafL10n.format("update.installDeferred", ["version": version])
+                    : GrafL10n.format("update.preparingInstall", ["version": version])
             )
         }
     }
@@ -426,7 +429,7 @@ public final class AppUpdateController: NSObject, ObservableObject {
         presentation = reminder.map {
             AppUpdatePresentation(phase: .available, availableVersion: $0.displayVersion,
                                   isUserInitiated: false,
-                                  message: "Проверьте и установите обновление. Перед установкой GRAF проверит его доступность.")
+                                  message: GrafL10n.tr("update.reminderMessage"))
         } ?? (configuration == nil ? .unavailable : .idle)
         if reminder == nil { defaults.removeObject(forKey: Self.reminderDefaultsKey) }
         super.init()
@@ -618,7 +621,7 @@ extension AppUpdateController: SPUUpdaterDelegate {
                 phase: .downloading,
                 availableVersion: item.displayVersionString,
                 isUserInitiated: presentation.isUserInitiated,
-                message: "Загружаем обновление GRAF \(item.displayVersionString)…"
+                message: GrafL10n.format("update.downloading", ["version": item.displayVersionString])
             ),
             event: "app_update.download_started"
         )
@@ -635,7 +638,7 @@ extension AppUpdateController: SPUUpdaterDelegate {
                 phase: .readyToInstall,
                 availableVersion: item.displayVersionString,
                 isUserInitiated: presentation.isUserInitiated,
-                message: "Обновление GRAF \(item.displayVersionString) готово к установке."
+                message: GrafL10n.format("update.readyToInstall", ["version": item.displayVersionString])
             )
         updatePresentation(next, event: "app_update.download_finished")
     }
@@ -643,7 +646,7 @@ extension AppUpdateController: SPUUpdaterDelegate {
     public func updater(_ updater: SPUUpdater, failedToDownloadUpdate item: SUAppcastItem, error: Error) {
         updatePresentation(
             AppUpdatePolicy.failure(userInitiated: presentation.isUserInitiated, from: presentation,
-                                    message: "Не удалось загрузить обновление. Повторите попытку."),
+                                    message: GrafL10n.tr("update.downloadFailed")),
             event: "app_update.download_failed",
             error: error as NSError
         )

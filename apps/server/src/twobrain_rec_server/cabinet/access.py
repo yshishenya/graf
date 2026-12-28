@@ -43,6 +43,7 @@ from twobrain_rec_server.db.models import (
 )
 from twobrain_rec_server.db.tenant_context import TenantDatabaseContext, apply_tenant_context
 from twobrain_rec_server.domain.statuses import DeletionState
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.outcomes.service import (
     load_egress_default_outcome,
     load_meeting_default_slot,
@@ -998,11 +999,18 @@ async def share_panel_state(
     capability_reason = (
         None
         if decision.can_share
-        else "Для управления доступом войдите в аккаунт с правом владельца."
+        else t(
+            "Для управления доступом войдите в аккаунт с правом владельца.",
+            "Sign in with an owner account to manage sharing.",
+        )
     )
     invitation_views = []
     for invitation in invitations:
-        display_label = f"Приглашение · {str(invitation.id)[:8]}"
+        display_label = t(
+            "Приглашение · {short_id}",
+            "Invitation · {short_id}",
+            short_id=str(invitation.id)[:8],
+        )
         sealed_address = (
             invitation.encrypted_recipient_address or invitation.encrypted_delivery_address
         )
@@ -2305,16 +2313,28 @@ def _denied_decision(role: str | None = None) -> AccessDecision:
 
 def validate_comment_grant(decision, *, content_scope, can_comment, can_edit):
     if (can_comment or can_edit) and content_scope != "full_meeting" or can_edit and not can_comment:
-        raise ProblemDetail(status=422, code="invalid_comment_permission", title="Недопустимое разрешение")
+        raise ProblemDetail(
+            status=422,
+            code="invalid_comment_permission",
+            title=t("Недопустимое разрешение", "Invalid permission"),
+        )
     if (can_comment or can_edit) and not (decision.state == "owner" or decision.can_edit):
-        raise ProblemDetail(status=403, code="comment_permission_forbidden", title="Недостаточно прав")
+        raise ProblemDetail(
+            status=403,
+            code="comment_permission_forbidden",
+            title=t("Недостаточно прав", "Insufficient permissions"),
+        )
 
 
 def preserve_comment_permissions(existing, decision, scope, requested, can_comment, can_edit):
     if not requested and scope == 'full_meeting':
         return bool(existing.can_comment), bool(existing.can_edit)
     if (bool(existing.can_comment), bool(existing.can_edit)) != (can_comment, can_edit) and not (decision.state == 'owner' or decision.can_edit):
-        raise ProblemDetail(status=403, code='comment_permission_forbidden', title='Недостаточно прав')
+        raise ProblemDetail(
+            status=403,
+            code='comment_permission_forbidden',
+            title=t('Недостаточно прав', 'Insufficient permissions'),
+        )
     return can_comment, can_edit
 
 

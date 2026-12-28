@@ -14,6 +14,8 @@ from babel.dates import get_timezone_location
 from markupsafe import Markup, escape
 from starlette.requests import Request
 
+from twobrain_rec_server.domain.languages import current_ui_lang
+
 _display_timezone: ContextVar[str] = ContextVar("display_timezone", default="UTC")
 _device_timezone: ContextVar[str] = ContextVar("device_timezone", default="UTC")
 _viewer_time: ContextVar[dict[str, str] | None] = ContextVar("viewer_time", default=None)
@@ -60,14 +62,20 @@ def viewer_time_context() -> dict[str, str]:
     return _viewer_time.get() or {"user": "", "session": "", "preferred": ""}
 
 
-@lru_cache(maxsize=1)
-def _timezone_names() -> dict[str, str]:
-    locale = Locale("ru")
+@lru_cache(maxsize=4)
+def _timezone_names(lang: str = "ru") -> dict[str, str]:
+    locale = Locale("en" if lang == "en" else "ru")
     aliases = get_global("zone_aliases")
     # CLDR city translations can still be keyed by an older IANA alias.
     cities = {aliases.get(zone, zone): data["city"] for zone, data in locale.time_zones.items()
               if "city" in data}
-    names = {"UTC": "Всемирное координированное время"}
+    names = {
+        "UTC": (
+            "Coordinated Universal Time"
+            if lang == "en"
+            else "Всемирное координированное время"
+        )
+    }
     for zone, territory in get_global("zone_territories").items():
         if territory == "ZZ" or not valid_timezone_choice(zone):
             continue
@@ -87,12 +95,13 @@ def timezone_label(zone: str, at: datetime | None = None) -> str:
     sign = "+" if minutes >= 0 else "−"
     hours, minute = divmod(abs(minutes), 60)
     canonical = get_global("zone_aliases").get(zone, zone)
-    name = _timezone_names().get(zone) or _timezone_names().get(canonical, zone.replace("_", " "))
+    names = _timezone_names(current_ui_lang())
+    name = names.get(zone) or names.get(canonical, zone.replace("_", " "))
     return f"UTC{sign}{hours:02d}:{minute:02d} — {name}"
 
 
 def timezone_options(selected: str | None = None) -> list[dict[str, str]]:
-    zones = set(_timezone_names())
+    zones = set(_timezone_names(current_ui_lang()))
     selected = selected or display_timezone_name()
     if valid_timezone_choice(selected):
         zones.add(selected)
@@ -118,17 +127,20 @@ def format_user_datetime(
     time_only: bool = False,
     show_zone: bool = False,
 ) -> str:
+    is_en = current_ui_lang() == "en"
+    empty_label = "No date" if is_en else "Без даты"
     if value is None or value == "":
-        return "Без даты"
+        return empty_label
     if isinstance(value, str):
         try:
             value = date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
         except ValueError:
-            return "Без даты"
+            return empty_label
+    date_fmt = "%m/%d/%Y" if is_en else "%d.%m.%Y"
     if not isinstance(value, datetime):
-        return value.strftime("%d.%m.%Y")
+        return value.strftime(date_fmt)
     localized = local_datetime(value)
-    pattern = "%d.%m.%Y" if date_only else "%H:%M" if time_only else "%d.%m.%Y, %H:%M"
+    pattern = date_fmt if date_only else "%H:%M" if time_only else f"{date_fmt}, %H:%M"
     label = localized.strftime(pattern)
     zone = display_timezone_name()
     if show_zone or zone == "UTC":
@@ -146,7 +158,7 @@ def user_time_element(value: datetime | str | None, *, show_zone: bool = False) 
         except ValueError:
             value = None
     if value is None:
-        return Markup("Без даты")
+        return Markup("No date" if current_ui_lang() == "en" else "Без даты")
     instant = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     return Markup('<time datetime="{}" data-user-datetime data-show-zone="{}">{}</time>').format(
         escape(instant.isoformat()), "true" if show_zone else "false",

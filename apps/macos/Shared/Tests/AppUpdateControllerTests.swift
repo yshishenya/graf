@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import Sparkle
 import TwoBrainRecAppCore
+import TwoBrainRecShared
 
 #if canImport(XCTest)
 import XCTest
@@ -157,7 +158,8 @@ final class AppUpdateControllerTests: XCTestCase {
             "apps/macos/RecApp/Sources/AppShell/AppMenuBuilder.swift"
         ].map(Self.readRepositoryFile).joined(separator: "\n")
 
-        XCTAssertTrue(source.contains("\"Проверить обновления…\""))
+        XCTAssertTrue(source.contains("menu.checkForUpdates"))
+        XCTAssertEqual(GrafL10n.tr("menu.checkForUpdates"), "Проверить обновления…")
         XCTAssertTrue(source.contains("#selector(AppLifecycleDelegate.checkForUpdates(_:))"))
         XCTAssertTrue(source.contains("target: zoomTarget"))
         XCTAssertTrue(source.contains("NSMenuItemValidation"))
@@ -171,7 +173,8 @@ final class AppUpdateControllerTests: XCTestCase {
         XCTAssertTrue(source.contains("terminationCleanupPending: terminationCleanupInProgress"))
         XCTAssertTrue(source.contains("ProtectedUpdateWork(terminationCleanupPending: true)"))
         XCTAssertTrue(source.contains("appUpdateController.updateProtectedWork(.idle)"))
-        XCTAssertTrue(source.contains("Проверка обновлений недоступна"))
+        XCTAssertTrue(source.contains("lifecycle.updateUnavailable.title"))
+        XCTAssertEqual(GrafL10n.tr("lifecycle.updateUnavailable.title"), "Проверка обновлений недоступна")
     }
 
     func testIncompatibleManualResultIsDistinctFromCurrentResult() {

@@ -1,23 +1,23 @@
 <main class="auth-page">
-  <section class="auth-panel" aria-label="Вход в приложение GRAF">
+  <section class="auth-panel" aria-label="{{ _('Вход в приложение GRAF', 'Sign in to the GRAF app') }}">
     <div class="auth-brand-lockup">
       <picture class="brand-wordmark brand-wordmark--auth">
         <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
       </picture>
     </div>
     <div>
-      <h1>Вход выполнен</h1>
-      <div class="auth-subtitle">Возвращаемся в приложение GRAF. Эту вкладку можно закрыть после открытия приложения.</div>
+      <h1>{{ _("Вход выполнен", "Signed in") }}</h1>
+      <div class="auth-subtitle">{{ _("Возвращаемся в приложение GRAF. Эту вкладку можно закрыть после открытия приложения.", "Returning to the GRAF app. You can close this tab once the app opens.") }}</div>
     </div>
     <div class="auth-actions">
-      <a class="primary button" href="{{ deep_link }}" data-desktop-auth-open-link>Открыть GRAF</a>
+      <a class="primary button" href="{{ deep_link }}" data-desktop-auth-open-link>{{ _("Открыть GRAF", "Open GRAF") }}</a>
     </div>
-    <div class="auth-divider">если приложение не открылось</div>
+    <div class="auth-divider">{{ _("если приложение не открылось", "if the app did not open") }}</div>
     <div class="desktop-auth-fallback" data-desktop-auth-manual-box>
-      <p class="auth-subtitle">Введите этот одноразовый код в окне GRAF (действует {{ ttl_minutes }} мин.):</p>
+      <p class="auth-subtitle">{{ _("Введите этот одноразовый код в окне GRAF (действует {minutes} мин.):", "Enter this one-time code in the GRAF window (valid for {minutes} min):", minutes=ttl_minutes) }}</p>
       <div class="desktop-auth-code-row">
-        <code class="desktop-auth-code" data-desktop-auth-manual-code aria-label="Одноразовый код переноса">{{ manual_code_formatted }}</code>
-        <button class="button quiet" type="button" data-desktop-auth-copy="{{ manual_code }}">Скопировать</button>
+        <code class="desktop-auth-code" data-desktop-auth-manual-code aria-label="{{ _('Одноразовый код переноса', 'One-time handoff code') }}">{{ manual_code_formatted }}</code>
+        <button class="button quiet" type="button" data-desktop-auth-copy="{{ manual_code }}" data-copied-text="{{ _('Код скопирован. Вставьте его в окне GRAF.', 'Code copied. Paste it into the GRAF window.') }}" data-manual-copy-prefix="{{ _('Скопируйте код вручную: ', 'Copy the code manually: ') }}">{{ _("Скопировать", "Copy") }}</button>
       </div>
       <p class="muted" role="status" aria-live="polite" data-desktop-auth-copy-status></p>
     </div>
@@ -36,14 +36,16 @@
   if (copyBtn) {
     copyBtn.addEventListener("click", function () {
       var raw = copyBtn.getAttribute("data-desktop-auth-copy") || "";
+      var copiedText = copyBtn.getAttribute("data-copied-text") || "Код скопирован. Вставьте его в окне GRAF.";
+      var manualPrefix = copyBtn.getAttribute("data-manual-copy-prefix") || "Скопируйте код вручную: ";
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(raw).then(function () {
-          if (copyStatus) copyStatus.textContent = "Код скопирован. Вставьте его в окне GRAF.";
+          if (copyStatus) copyStatus.textContent = copiedText;
         }).catch(function () {
-          if (copyStatus) copyStatus.textContent = "Скопируйте код вручную: " + raw;
+          if (copyStatus) copyStatus.textContent = manualPrefix + raw;
         });
       } else if (copyStatus) {
-        copyStatus.textContent = "Скопируйте код вручную: " + raw;
+        copyStatus.textContent = manualPrefix + raw;
       }
     });
   }

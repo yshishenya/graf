@@ -4,6 +4,7 @@
 #include "../Storage/Sha256.h"
 #include "../Contracts/JsonString.h"
 #include "../Contracts/JsonReader.h"
+#include "../Support/AppStrings.h"
 
 #include <cctype>
 #include <charconv>
@@ -680,7 +681,9 @@ CalendarReminderResponse DesktopApiClient::calendarReminders(const DesktopHttpCo
     if (!request) return result;
     DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
     if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))) return result;
-    const std::string headers = "Accept: application/json\r\nX-Auth-Session: " + config.sessionToken +
+    const std::string localeTag(AppStrings::EffectiveLocaleTagUtf8());
+    const std::string headers = "Accept: application/json\r\nAccept-Language: " + localeTag +
+        "\r\nX-GRAF-Locale: " + localeTag + "\r\nX-Auth-Session: " + config.sessionToken +
         "\r\nX-Workspace-Id: " + config.workspaceId + "\r\nX-Graf-Expected-Actor: " + config.confirmedIdentity->userId +
         "\r\nX-Graf-Expected-Workspace: " + config.workspaceId + "\r\n";
     const std::wstring wide(headers.begin(), headers.end());

@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import quote
 
+from twobrain_rec_server.i18n import t
+
 ProviderKind = Literal["web_catalog", "ide_deeplink", "local_cli", "local_config"]
 
 # Проверенные официальные домены CIMD для понятной подписи на экране согласия и в списке.
@@ -101,13 +103,17 @@ def build_agent_providers(
         AgentProviderCard(
             id="claude_web",
             name="Claude",
-            subtitle="Сайт, приложение на компьютере и мобильный Claude.",
+            subtitle=t(
+                "Сайт, приложение на компьютере и мобильный Claude.",
+                "Web, desktop, and mobile Claude.",
+            ),
             kind="web_catalog",
-            action_label="Открыть в Claude",
-            desktop_action_label="Открыть в Claude",
+            action_label=t("Открыть в Claude", "Open in Claude"),
+            desktop_action_label=t("Открыть в Claude", "Open in Claude"),
             href=claude_href,
-            manual_note=(
-                "Если подключаете вручную: Customize → Connectors → Add custom connector и вставьте адрес сервера ниже."
+            manual_note=t(
+                "Если подключаете вручную: Customize → Connectors → Add custom connector и вставьте адрес сервера ниже.",
+                "To connect manually: Customize → Connectors → Add custom connector and paste the server URL below.",
             ),
             verified_hosts=("claude.ai", "anthropic.com"),
             name_markers=("claude",),
@@ -115,19 +121,30 @@ def build_agent_providers(
         AgentProviderCard(
             id="chatgpt_web",
             name="ChatGPT",
-            subtitle="Веб-версия и приложение ChatGPT (общий каталог с Codex).",
+            subtitle=t(
+                "Веб-версия и приложение ChatGPT (общий каталог с Codex).",
+                "ChatGPT web and desktop apps (shared catalog with Codex).",
+            ),
             kind="web_catalog",
-            action_label="Открыть в ChatGPT",
-            desktop_action_label="Открыть в ChatGPT",
+            action_label=t("Открыть в ChatGPT", "Open in ChatGPT"),
+            desktop_action_label=t("Открыть в ChatGPT", "Open in ChatGPT"),
             href=chatgpt_href,
-            status_note=None if chatgpt_href else "Плагин на проверке OpenAI",
+            status_note=None
+            if chatgpt_href
+            else t("Плагин на проверке OpenAI", "Plugin under OpenAI review"),
             manual_note=(
-                "Откройте GRAF в каталоге плагинов OpenAI и подтвердите вход. "
-                "В корпоративном пространстве установку может разрешать только администратор."
+                t(
+                    "Откройте GRAF в каталоге плагинов OpenAI и подтвердите вход. "
+                    "В корпоративном пространстве установку может разрешать только администратор.",
+                    "Open GRAF in the OpenAI plugin directory and confirm sign-in. "
+                    "In enterprise ChatGPT workspaces, installation may require an administrator.",
+                )
                 if chatgpt_href
-                else (
+                else t(
                     "Пока плагин проходит проверку OpenAI, подключите GRAF вручную: "
-                    "в настройках ChatGPT откройте Connectors / Apps → Add custom connector и вставьте адрес сервера ниже."
+                    "в настройках ChatGPT откройте Connectors / Apps → Add custom connector и вставьте адрес сервера ниже.",
+                    "While the plugin is under OpenAI review, connect GRAF manually: "
+                    "open ChatGPT Settings → Connectors / Apps → Add custom connector and paste the server URL below.",
                 )
             ),
             verified_hosts=("chatgpt.com", "openai.com"),
@@ -136,10 +153,13 @@ def build_agent_providers(
         AgentProviderCard(
             id="claude_code",
             name="Claude Code",
-            subtitle="Агент в терминале от Anthropic.",
+            subtitle=t(
+                "Агент в терминале от Anthropic.",
+                "Anthropic's terminal coding agent.",
+            ),
             kind="local_cli",
-            action_label="Скопировать команду",
-            desktop_action_label="Подключить",
+            action_label=t("Скопировать команду", "Copy command"),
+            desktop_action_label=t("Подключить", "Connect"),
             command=f"claude mcp add --transport http --scope user graf {server_url} ; claude mcp login graf",
             plugin_command=f"claude plugin marketplace add {plugin_repo_url}",
             verified_hosts=("claude.ai", "anthropic.com"),
@@ -148,10 +168,13 @@ def build_agent_providers(
         AgentProviderCard(
             id="codex",
             name="Codex",
-            subtitle="Приложение и терминальный агент OpenAI.",
+            subtitle=t(
+                "Приложение и терминальный агент OpenAI.",
+                "OpenAI's desktop and terminal agent.",
+            ),
             kind="local_cli",
-            action_label="Скопировать команду",
-            desktop_action_label="Подключить",
+            action_label=t("Скопировать команду", "Copy command"),
+            desktop_action_label=t("Подключить", "Connect"),
             command=f"codex mcp add graf --url {server_url} && codex mcp login graf",
             verified_hosts=("chatgpt.com", "openai.com"),
             name_markers=("codex",),
@@ -159,10 +182,13 @@ def build_agent_providers(
         AgentProviderCard(
             id="cursor",
             name="Cursor",
-            subtitle="Редактор кода с поддержкой MCP в один клик.",
+            subtitle=t(
+                "Редактор кода с поддержкой MCP в один клик.",
+                "Code editor with one-click MCP support.",
+            ),
             kind="ide_deeplink",
-            action_label="Подключить в Cursor",
-            desktop_action_label="Подключить",
+            action_label=t("Подключить в Cursor", "Connect in Cursor"),
+            desktop_action_label=t("Подключить", "Connect"),
             href=build_cursor_deeplink(server_url),
             verified_hosts=("cursor.com", "cursor.sh"),
             name_markers=("cursor",),
@@ -170,10 +196,13 @@ def build_agent_providers(
         AgentProviderCard(
             id="vscode",
             name="VS Code",
-            subtitle="GitHub Copilot и встроенный MCP в VS Code.",
+            subtitle=t(
+                "GitHub Copilot и встроенный MCP в VS Code.",
+                "GitHub Copilot and built-in MCP in VS Code.",
+            ),
             kind="ide_deeplink",
-            action_label="Подключить в VS Code",
-            desktop_action_label="Подключить",
+            action_label=t("Подключить в VS Code", "Connect in VS Code"),
+            desktop_action_label=t("Подключить", "Connect"),
             href=build_vscode_deeplink(server_url),
             verified_hosts=("code.visualstudio.com", "visualstudio.com", "vscode.dev"),
             name_markers=("visual studio code", "vs code", "vscode"),
@@ -181,39 +210,56 @@ def build_agent_providers(
         AgentProviderCard(
             id="gemini_cli",
             name="Gemini CLI",
-            subtitle="Терминальный агент Google.",
+            subtitle=t(
+                "Терминальный агент Google.",
+                "Google's terminal agent.",
+            ),
             kind="local_cli",
-            action_label="Скопировать команду",
-            desktop_action_label="Добавить в Gemini CLI",
+            action_label=t("Скопировать команду", "Copy command"),
+            desktop_action_label=t("Добавить в Gemini CLI", "Add to Gemini CLI"),
             command=f"gemini mcp add --scope user --transport http graf {server_url}",
             followup_command="/mcp auth graf",
-            followup_hint="После добавления откройте Gemini CLI и выполните команду входа:",
+            followup_hint=t(
+                "После добавления откройте Gemini CLI и выполните команду входа:",
+                "After adding, open Gemini CLI and run the sign-in command:",
+            ),
             plugin_command="gemini extensions install https://github.com/yshishenya/graf-gemini-extension",
             name_markers=("gemini",),
         ),
         AgentProviderCard(
             id="antigravity",
             name="Antigravity",
-            subtitle="Агентная среда Google Antigravity.",
+            subtitle=t(
+                "Агентная среда Google Antigravity.",
+                "Google Antigravity agentic environment.",
+            ),
             kind="local_config",
-            action_label="Скопировать конфиг",
-            desktop_action_label="Добавить в Antigravity",
+            action_label=t("Скопировать конфиг", "Copy config"),
+            desktop_action_label=t("Добавить в Antigravity", "Add to Antigravity"),
             config_path="~/.gemini/config/mcp_config.json",
             config_snippet=antigravity_snippet,
-            followup_hint="После добавления откройте Plugins → Installed → MCP Servers и нажмите Authenticate у GRAF.",
+            followup_hint=t(
+                "После добавления откройте Plugins → Installed → MCP Servers и нажмите Authenticate у GRAF.",
+                "After adding, open Plugins → Installed → MCP Servers and click Authenticate next to GRAF.",
+            ),
             verified_hosts=("antigravity.google",),
             name_markers=("antigravity",),
         ),
         AgentProviderCard(
             id="raycast",
             name="Raycast",
-            subtitle="Лаунчер на macOS с поддержкой удаленных MCP-серверов.",
+            subtitle=t(
+                "Лаунчер на macOS с поддержкой удаленных MCP-серверов.",
+                "macOS launcher with remote MCP server support.",
+            ),
             kind="local_config",
-            action_label="Скопировать адрес",
-            desktop_action_label="Скопировать адрес",
-            manual_note=(
+            action_label=t("Скопировать адрес", "Copy URL"),
+            desktop_action_label=t("Скопировать адрес", "Copy URL"),
+            manual_note=t(
                 "Откройте Raycast → Manage Servers → Install Server (Remote MCP), "
-                "укажите название GRAF и адрес сервера ниже. Вход пройдет через браузер по OAuth."
+                "укажите название GRAF и адрес сервера ниже. Вход пройдет через браузер по OAuth.",
+                "Open Raycast → Manage Servers → Install Server (Remote MCP), "
+                "enter GRAF as the name and paste the server URL below. Sign-in completes in your browser via OAuth.",
             ),
             verified_hosts=("raycast.com",),
             name_markers=("raycast",),
@@ -222,14 +268,18 @@ def build_agent_providers(
         AgentProviderCard(
             id="windsurf",
             name="Windsurf",
-            subtitle="Редактор кода с поддержкой Streamable HTTP MCP.",
+            subtitle=t(
+                "Редактор кода с поддержкой Streamable HTTP MCP.",
+                "Code editor with Streamable HTTP MCP support.",
+            ),
             kind="local_config",
-            action_label="Скопировать конфиг",
-            desktop_action_label="Скопировать конфиг",
+            action_label=t("Скопировать конфиг", "Copy config"),
+            desktop_action_label=t("Скопировать конфиг", "Copy config"),
             config_path="~/.codeium/windsurf/mcp_config.json",
             config_snippet=windsurf_snippet,
-            followup_hint=(
-                "После сохранения откройте панель Cascade MCP, нажмите Refresh и подтвердите вход в браузере."
+            followup_hint=t(
+                "После сохранения откройте панель Cascade MCP, нажмите Refresh и подтвердите вход в браузере.",
+                "After saving, open the Cascade MCP panel, click Refresh, and confirm sign-in in your browser.",
             ),
             verified_hosts=("windsurf.com", "codeium.com"),
             name_markers=("windsurf", "codeium"),

@@ -18,13 +18,13 @@ from .legal_basis_lifecycle import LEVEL_RETENTION_CATEGORIES, LOCAL_CATEGORY_TA
 from .retention import retention_rule
 
 TABLES = LOCAL_CATEGORY_TABLES
-# Twelve exact trigger rows from a fresh PG17 database at packaged head 0125.
+# Twelve exact trigger rows from a fresh PG17 database at packaged head 0126.
 # Migrations 0107, 0109, 0111, 0113 and 0117 add the billing triggers, including ALWAYS modes;
 # 0123 adds two that end agent access together with a workspace membership.
 BILLING_TRIGGER_CATALOG_SHA256 = "e941543b7624723c6feaeb580dd4aa2244b92f2a011e6c526fb137b09865ea1e"
-# Clean PG17/Alembic head 0125, not a fingerprint supplied by the checked server.
+# Clean PG17/Alembic head 0126, not a fingerprint supplied by the checked server.
 # A newer migration must deliberately re-pin the three hashes below (a unit test enforces it).
-PINNED_MIGRATION_HEAD = "0125_agent_access_cimd"
+PINNED_MIGRATION_HEAD = "0126_bilingual_language_support"
 EXPECTED_ROUTINES_SHA256 = "77f324183ff0121f544e5c1ae2e0ea997b57bfd4f696ab1d33a1f8a80dbc0326"
 ROUTINES_FROM = """FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace

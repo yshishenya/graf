@@ -41,7 +41,7 @@ public enum GrafTrayRecordingState: Equatable, Sendable {
     }
 
     /// Подсказка в меню-баре, когда причина сбоя неизвестна.
-    static let failedHint = "Запись остановилась с ошибкой. Откройте GRAF и проверьте запись."
+    static var failedHint: String { GrafL10n.tr("tray.failedHint") }
 }
 
 public enum CalendarProjectionUpdate: Equatable, Sendable {
@@ -303,9 +303,9 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         switch model.recordingState {
         case .idle:
-            addItem("Начать запись", action: #selector(startRecording), id: "graf.menu.start")
+            addItem(SystemAudioStatusLabels.recordButtonTitle, action: #selector(startRecording), id: "graf.menu.start")
         case .failed:
-            addItem("Повторить запись", action: #selector(startRecording), id: "graf.menu.retry")
+            addItem(GrafL10n.tr("tray.retryRecording"), action: #selector(startRecording), id: "graf.menu.retry")
             if let reason = DesktopControlModel.shared.snapshot.blocker?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
                !reason.isEmpty {
@@ -324,19 +324,19 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
                 ).toolTip = GrafTrayRecordingState.failedHint
             }
         case .starting:
-            addItem(GrafTrayRecordingState.starting.label ?? "Начинаем запись…", id: "graf.menu.starting", informational: true)
+            addItem(GrafTrayRecordingState.starting.label ?? GrafL10n.tr("captureStatus.starting"), id: "graf.menu.starting", informational: true)
         case .recording, .paused, .degraded:
             addItem(SystemAudioStatusLabels.stopButtonTitle, action: #selector(stopRecording), id: "graf.menu.stop")
             if model.recordingState != .degraded {
                 let muted = model.recordingState == .paused
-                let item = addItem(muted ? SystemAudioStatusLabels.resumeButtonTitle : "Выключить микрофон",
+                let item = addItem(muted ? SystemAudioStatusLabels.resumeButtonTitle : SystemAudioStatusLabels.pauseButtonTitle,
                                    action: muted ? #selector(unmuteMicrophone) : #selector(muteMicrophone),
                                    id: muted ? "graf.menu.unmute" : "graf.menu.mute")
                 item.toolTip = muted ? SystemAudioStatusLabels.resumeButtonAccessibilityLabel
                                     : SystemAudioStatusLabels.pauseButtonAccessibilityLabel
             }
         case .stopping:
-            addItem(GrafTrayRecordingState.stopping.label ?? "Сохраняем запись…", id: "graf.menu.stopping", informational: true)
+            addItem(GrafTrayRecordingState.stopping.label ?? GrafL10n.tr("captureStatus.stopping"), id: "graf.menu.stopping", informational: true)
         }
         if let elapsedLine = model.recordingState.elapsedLine(elapsed: DesktopControlModel.shared.elapsed()) {
             addItem(elapsedLine, id: "graf.menu.elapsed", informational: true)
@@ -345,19 +345,19 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !warning.isEmpty {
             let item = addItem(
-                Self.truncatedMenuTitle("Мало места на Mac"),
+                Self.truncatedMenuTitle(GrafL10n.tr("captureControl.lowSpaceTitle")),
                 action: onOpenLocalCache == nil ? nil : #selector(openLocalCache),
                 id: "graf.menu.storage-warning",
                 informational: onOpenLocalCache == nil
             )
             item.toolTip = warning
-            item.setAccessibilityLabel("Мало места на Mac. \(warning)")
+            item.setAccessibilityLabel(GrafL10n.format("tray.lowSpaceA11y", ["warning": warning]))
         }
         menu.addItem(.separator())
         if !model.events.isEmpty {
-            addItem("Ближайшие встречи", id: "graf.menu.upcoming", informational: true)
+            addItem(GrafL10n.tr("tray.upcomingMeetings"), id: "graf.menu.upcoming", informational: true)
             for event in model.events {
-                let title = model.showUpcomingTitle ? event.safeDisplayTitle() : "Встреча"
+                let title = model.showUpcomingTitle ? event.safeDisplayTitle() : GrafL10n.tr("common.meeting")
                 let time = model.showUpcomingTime ? timeText(for: event) + " · " : ""
                 let item = addItem(time + Self.truncatedMenuTitle(title),
                                    action: safeMeetingLink(for: event) == nil ? nil : #selector(openMeetingLink(_:)),
@@ -367,20 +367,19 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
             }
             menu.addItem(.separator())
         }
-        let focusItem = addItem("Перейти к уведомлению", action: #selector(focusNotification), id: "graf.menu.notification-focus")
+        let focusItem = addItem(GrafL10n.tr("menu.focusNotification"), action: #selector(focusNotification), id: "graf.menu.notification-focus")
         focusItem.isEnabled = canFocusNotification()
-        let historyItem = addItem("Последние уведомления", id: "graf.menu.notification-history")
-        let historyMenu = NSMenu(title: "Последние уведомления")
+        let historyTitle = GrafL10n.tr("tray.recentNotifications")
+        let historyItem = addItem(historyTitle, id: "graf.menu.notification-history")
+        let historyMenu = NSMenu(title: historyTitle)
         historyMenu.autoenablesItems = false
         let entries = notificationHistory().prefix(5)
         if entries.isEmpty {
-            let empty = NSMenuItem(title: "Пока нет уведомлений", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: GrafL10n.tr("tray.noNotificationsYet"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             historyMenu.addItem(empty)
         } else {
-            let formatter = Self.historyTimeFormatter
-            let zone = DesktopUserTimeContext.shared.timeZone
-            if formatter.timeZone != zone { formatter.timeZone = zone }
+            let formatter = Self.historyTimeFormatter(timeZone: DesktopUserTimeContext.shared.timeZone)
             for entry in entries {
                 let title = formatter.string(from: entry.occurredAt) + " · " + entry.message
                 let item = NSMenuItem(title: Self.truncatedMenuTitle(title, maxWidth: 380), action: nil, keyEquivalent: "")
@@ -395,8 +394,8 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         historyItem.submenu = historyMenu
         historyItem.isEnabled = true
         menu.addItem(.separator())
-        addItem("Открыть GRAF", action: #selector(openMeetings), id: "graf.menu.open")
-        addItem("Настройки…", action: #selector(openSettings), id: "graf.menu.settings")
+        addItem(GrafL10n.tr("tray.openGraf"), action: #selector(openMeetings), id: "graf.menu.open")
+        addItem(GrafL10n.tr("common.settingsEllipsis"), action: #selector(openSettings), id: "graf.menu.settings")
         if model.appUpdatePresentation.showsSidebarBadge,
            model.appUpdatePresentation.availableVersion != nil {
             menu.addItem(.separator())
@@ -405,7 +404,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
             item.isEnabled = model.canCheckForUpdates
         }
         menu.addItem(.separator())
-        addItem("Закрыть GRAF", action: #selector(quitApp), id: "graf.menu.quit")
+        addItem(GrafL10n.tr("tray.quitGraf"), action: #selector(quitApp), id: "graf.menu.quit")
     }
 
     static let menuTitleMaxWidth: CGFloat = 240
@@ -447,26 +446,42 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         return item
     }
 
-    private static let historyTimeFormatter: DateFormatter = {
+    private static let _historyTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .none
         formatter.timeStyle = .short
         return formatter
     }()
 
-    private static let eventTimeFormatter: DateFormatter = {
+    private static func historyTimeFormatter(timeZone: TimeZone) -> DateFormatter {
+        let formatter = _historyTimeFormatter
+        let locale = GrafL10n.currentLocale.foundationLocale
+        if formatter.locale != locale { formatter.locale = locale }
+        if formatter.timeZone != timeZone { formatter.timeZone = timeZone }
+        return formatter
+    }
+
+    private static let _eventTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ru_RU")
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
 
+    private static func eventTimeFormatter(timeZone: TimeZone) -> DateFormatter {
+        let formatter = _eventTimeFormatter
+        let current = GrafL10n.currentLocale
+        let locale = current.foundationLocale
+        let format = current == .en ? "h:mm a" : "HH:mm"
+        if formatter.locale != locale { formatter.locale = locale }
+        if formatter.dateFormat != format { formatter.dateFormat = format }
+        if formatter.timeZone != timeZone { formatter.timeZone = timeZone }
+        return formatter
+    }
+
     private func timeText(for event: DesktopCalendarPromptEvent) -> String {
-        if event.allDay == true { return "Весь день" }
-        let formatter = Self.eventTimeFormatter
-        let zone = DesktopUserTimeContext.shared.timeZone
-        if formatter.timeZone != zone { formatter.timeZone = zone }
-        return formatter.string(from: event.startsAt)
+        if event.allDay == true { return GrafL10n.tr("time.allDay") }
+        return Self.eventTimeFormatter(timeZone: DesktopUserTimeContext.shared.timeZone).string(from: event.startsAt)
     }
 
     private func safeMeetingLink(for event: DesktopCalendarPromptEvent) -> URL? {
@@ -520,9 +535,14 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
 
     private var upcomingEventStatusLabel: String? {
         guard let event = model.events.first else { return nil }
-        let title = model.showUpcomingTitle ? event.safeDisplayTitle() : "Встреча"
+        let title = model.showUpcomingTitle ? event.safeDisplayTitle() : GrafL10n.tr("common.meeting")
         let time = model.showUpcomingTime ? timeText(for: event) + " · " : ""
         return time + title
+    }
+
+    public func refreshLocale() {
+        updateStatusItem()
+        rebuildMenu()
     }
 
     private func updateStatusItem() {
@@ -531,7 +551,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
                               reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         statusItem.button?.title = ""
         statusItem.button?.toolTip = statusItemLabel
-        statusItem.button?.setAccessibilityLabel("Меню \(statusItemLabel)")
+        statusItem.button?.setAccessibilityLabel(GrafL10n.format("tray.statusItemA11y", ["label": statusItemLabel]))
     }
 
     public func showUpdate(_ presentation: AppUpdatePresentation, actionEnabled: Bool) {

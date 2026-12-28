@@ -40,6 +40,7 @@ from twobrain_rec_server.cabinet.web_routes.support import (
     _csrf_token_for_principal,
 )
 from twobrain_rec_server.db.models import AccountMergeIntent, ExternalIdentity
+from twobrain_rec_server.i18n import current_ui_lang, t
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
 )
@@ -130,30 +131,112 @@ def _merge_recovery_result(code: str) -> str:
     return "provider_link_unavailable"
 
 
-def _error_copy(code: str, *, provider_label: str = "способ входа") -> str:
-    sentence_label = {
-        "email": "Email",
-        "способ входа": "Способ входа",
-    }.get(provider_label, provider_label)
+def _localized_provider_label(provider_label: str) -> str:
+    if current_ui_lang() != "en":
+        return provider_label
     return {
-        "merge_preview_stale": f"Состояние профилей изменилось. Данные не изменены; подключите {provider_label} заново.",
-        "merge_intent_expired": f"Время подтверждения истекло. Данные не изменены; подключите {provider_label} заново.",
-        "merge_restart_required": f"Причина остановки устранена. Данные не изменены; подключите {provider_label} заново.",
-        "proof_required": f"Подтверждение больше не действует. Данные не изменены; подключите {provider_label} заново.",
-        "reauth_required": "Для этого действия войдите через подтвержденную веб-сессию и повторите попытку. Данные не изменены.",
-        "workspace_role_conflict": "Роли профилей нельзя безопасно совместить автоматически.",
-        "workspace_ownership_conflict": "Для пространств нельзя безопасно выбрать основного владельца автоматически.",
-        "billing_conflict": "На втором профиле есть активная оплата.",
-        "calendar_ownership_conflict": "Ко второму профилю подключен календарь.",
-        "deletion_state_conflict": "Сейчас идет закрытие профиля или удаление встречи.",
-        "meeting_owner_conflict": "Найдена конфликтующая локальная запись встречи.",
-        "referral_conflict": "На втором профиле есть активное приглашение или ожидающее начисление.",
-        "fair_use_conflict": "На втором профиле действует ограничение добросовестного использования.",
-        "settings_conflict": "В профилях есть одинаковые пользовательские форматы итогов.",
-        "upload_in_progress": "Сейчас загружается запись.",
-        "export_in_progress": "Сейчас готовится экспорт.",
-        "merge_blocked": f"{sentence_label} не подключен. Данные не изменены.",
-    }.get(code, f"{sentence_label} не подключен. Данные не изменены.")
+        "способ входа": "sign-in method",
+        "Яндекс ID": "Yandex ID",
+        "Email": "Email",
+        "email": "email",
+        "VK ID": "VK ID",
+    }.get(provider_label, provider_label)
+
+
+def _error_copy(code: str, *, provider_label: str = "способ входа") -> str:
+    display_label = _localized_provider_label(provider_label)
+    if current_ui_lang() == "en":
+        sentence_label = {
+            "email": "Email",
+            "sign-in method": "Sign-in method",
+        }.get(display_label, display_label)
+    else:
+        sentence_label = {
+            "email": "Email",
+            "способ входа": "Способ входа",
+        }.get(provider_label, provider_label)
+    return {
+        "merge_preview_stale": t(
+            "Состояние профилей изменилось. Данные не изменены; подключите {provider} заново.",
+            "Profile state has changed. No data was modified; please connect {provider} again.",
+            provider=display_label,
+        ),
+        "merge_intent_expired": t(
+            "Время подтверждения истекло. Данные не изменены; подключите {provider} заново.",
+            "Confirmation timed out. No data was modified; please connect {provider} again.",
+            provider=display_label,
+        ),
+        "merge_restart_required": t(
+            "Причина остановки устранена. Данные не изменены; подключите {provider} заново.",
+            "The blocking issue has been resolved. No data was modified; please connect {provider} again.",
+            provider=display_label,
+        ),
+        "proof_required": t(
+            "Подтверждение больше не действует. Данные не изменены; подключите {provider} заново.",
+            "Confirmation is no longer valid. No data was modified; please connect {provider} again.",
+            provider=display_label,
+        ),
+        "reauth_required": t(
+            "Для этого действия войдите через подтвержденную веб-сессию и повторите попытку. Данные не изменены.",
+            "Please sign in through a verified web session and try again. No data was modified.",
+        ),
+        "workspace_role_conflict": t(
+            "Роли профилей нельзя безопасно совместить автоматически.",
+            "Profile roles cannot be safely combined automatically.",
+        ),
+        "workspace_ownership_conflict": t(
+            "Для пространств нельзя безопасно выбрать основного владельца автоматически.",
+            "A primary workspace owner cannot be safely selected automatically.",
+        ),
+        "billing_conflict": t(
+            "На втором профиле есть активная оплата.",
+            "The other profile has an active billing plan or payment.",
+        ),
+        "calendar_ownership_conflict": t(
+            "Ко второму профилю подключен календарь.",
+            "A calendar is connected to the other profile.",
+        ),
+        "deletion_state_conflict": t(
+            "Сейчас идет закрытие профиля или удаление встречи.",
+            "Account closure or meeting deletion is currently in progress.",
+        ),
+        "meeting_owner_conflict": t(
+            "Найдена конфликтующая локальная запись встречи.",
+            "A conflicting local meeting recording was found.",
+        ),
+        "referral_conflict": t(
+            "На втором профиле есть активное приглашение или ожидающее начисление.",
+            "The other profile has an active referral or pending reward.",
+        ),
+        "fair_use_conflict": t(
+            "На втором профиле действует ограничение добросовестного использования.",
+            "The other profile has an active fair use restriction.",
+        ),
+        "settings_conflict": t(
+            "В профилях есть одинаковые пользовательские форматы итогов.",
+            "Both profiles contain custom AI Notes formats with the same name.",
+        ),
+        "upload_in_progress": t(
+            "Сейчас загружается запись.",
+            "A recording upload is currently in progress.",
+        ),
+        "export_in_progress": t(
+            "Сейчас готовится экспорт.",
+            "An export is currently in progress.",
+        ),
+        "merge_blocked": t(
+            "{provider} не подключен. Данные не изменены.",
+            "{provider} was not connected. No data was modified.",
+            provider=sentence_label,
+        ),
+    }.get(
+        code,
+        t(
+            "{provider} не подключен. Данные не изменены.",
+            "{provider} was not connected. No data was modified.",
+            provider=sentence_label,
+        ),
+    )
 
 
 def _support_reference(intent_id: UUID) -> str:
@@ -182,33 +265,62 @@ def account_merge_blockers(
         "/desktop/settings/integrations/calendar" if embedded else "/settings/integrations/calendar"
     )
     logout_href = "/logout"
+    display_label = _localized_provider_label(provider_label)
     self_service = {
         "billing_conflict": (
-            f"Данные не изменены. Войдите во второй профиль, завершите активные операции в оплате, затем вернитесь в основной профиль и подключите {provider_label} заново.",
+            t(
+                "Данные не изменены. Войдите во второй профиль, завершите активные операции в оплате, затем вернитесь в основной профиль и подключите {provider} заново.",
+                "No data was changed. Sign in to the other profile, finish active billing operations, then return to your primary profile and connect {provider} again.",
+                provider=display_label,
+            ),
             "/billing",
         ),
         "calendar_ownership_conflict": (
-            f"Данные не изменены. Войдите во второй профиль, отключите или повторно подтвердите календарь, затем вернитесь в основной профиль и подключите {provider_label} заново.",
+            t(
+                "Данные не изменены. Войдите во второй профиль, отключите или повторно подтвердите календарь, затем вернитесь в основной профиль и подключите {provider} заново.",
+                "No data was changed. Sign in to the other profile, disconnect or re-verify the calendar, then return to your primary profile and connect {provider} again.",
+                provider=display_label,
+            ),
             calendar_href,
         ),
         "deletion_state_conflict": (
-            f"Данные не изменены. Войдите во второй профиль, дождитесь завершения или отмените закрытие профиля, затем вернитесь в основной профиль и подключите {provider_label} заново.",
+            t(
+                "Данные не изменены. Войдите во второй профиль, дождитесь завершения или отмените закрытие профиля, затем вернитесь в основной профиль и подключите {provider} заново.",
+                "No data was changed. Sign in to the other profile, wait for completion or cancel account closure, then return to your primary profile and connect {provider} again.",
+                provider=display_label,
+            ),
             account_href,
         ),
         "settings_conflict": (
-            f"Данные не изменены. Войдите во второй профиль, переименуйте или удалите один из совпадающих форматов, затем вернитесь в основной профиль и подключите {provider_label} заново.",
+            t(
+                "Данные не изменены. Войдите во второй профиль, переименуйте или удалите один из совпадающих форматов, затем вернитесь в основной профиль и подключите {provider} заново.",
+                "No data was changed. Sign in to the other profile, rename or delete one of the conflicting note formats, then return to your primary profile and connect {provider} again.",
+                provider=display_label,
+            ),
             summaries_href,
         ),
         "upload_in_progress": (
-            f"Данные не изменены. Войдите во второй профиль, дождитесь завершения загрузки, затем вернитесь в основной профиль и подключите {provider_label} заново.",
+            t(
+                "Данные не изменены. Войдите во второй профиль, дождитесь завершения загрузки, затем вернитесь в основной профиль и подключите {provider} заново.",
+                "No data was changed. Sign in to the other profile, wait for the upload to finish, then return to your primary profile and connect {provider} again.",
+                provider=display_label,
+            ),
             meetings_href,
         ),
         "export_in_progress": (
-            f"Данные не изменены. Войдите во второй профиль, дождитесь завершения экспорта, затем вернитесь в основной профиль и подключите {provider_label} заново.",
+            t(
+                "Данные не изменены. Войдите во второй профиль, дождитесь завершения экспорта, затем вернитесь в основной профиль и подключите {provider} заново.",
+                "No data was changed. Sign in to the other profile, wait for the export to finish, then return to your primary profile and connect {provider} again.",
+                provider=display_label,
+            ),
             meetings_href,
         ),
         "fair_use_conflict": (
-            f"Данные не изменены. Войдите во второй профиль, откройте проверку использования и при необходимости подайте апелляцию. После решения вернитесь в основной профиль и подключите {provider_label} заново.",
+            t(
+                "Данные не изменены. Войдите во второй профиль, откройте проверку использования и при необходимости подайте апелляцию. После решения вернитесь в основной профиль и подключите {provider} заново.",
+                "No data was changed. Sign in to the other profile, open Fair use review, and submit an appeal if needed. Once resolved, return to your primary profile and connect {provider} again.",
+                provider=display_label,
+            ),
             fair_use_href,
         ),
     }
@@ -229,7 +341,7 @@ def account_merge_blockers(
                 AccountMergeBlocker(
                     title=_error_copy(code).removesuffix("."),
                     detail=detail,
-                    action_label="Войти во второй профиль",
+                    action_label=t("Войти во второй профиль", "Sign in to the other profile"),
                     action_href=logout_href,
                     action_next=login_href,
                 )
@@ -238,19 +350,31 @@ def account_merge_blockers(
         reason = (
             _error_copy(code, provider_label=provider_label)
             if code in support_reasons
-            else f"Текущее состояние профилей не позволяет безопасно подключить {provider_label} автоматически."
+            else t(
+                "Текущее состояние профилей не позволяет безопасно подключить {provider} автоматически.",
+                "The current state of these profiles does not allow connecting {provider} automatically.",
+                provider=display_label,
+            )
         )
         if configured_support is not None:
             reference = _support_reference(intent_id)
-            query = urlencode({"subject": f"GRAF: подключение способа входа, номер {reference}"})
+            query = urlencode(
+                {
+                    "subject": t(
+                        "GRAF: подключение способа входа, номер {ref}",
+                        "GRAF: sign-in method linking, reference {ref}",
+                        ref=reference,
+                    )
+                }
+            )
             result.append(
                 AccountMergeBlocker(
                     title=reason.removesuffix("."),
-                    detail=(
-                        "Данные не изменены. Передайте поддержке только номер ниже — "
-                        "email, внутренние идентификаторы и содержимое встреч не нужны."
+                    detail=t(
+                        "Данные не изменены. Передайте поддержке только номер ниже — email, внутренние идентификаторы и содержимое встреч не нужны.",
+                        "No data was changed. Share only the reference below with support — do not send emails, internal IDs, or meeting content.",
                     ),
-                    action_label="Получить помощь",
+                    action_label=t("Получить помощь", "Get help"),
                     action_href=f"{build_support_mailto(configured_support)}?{query}",
                     support_reference=reference,
                 )
@@ -259,11 +383,11 @@ def account_merge_blockers(
         result.append(
             AccountMergeBlocker(
                 title=reason.removesuffix("."),
-                detail=(
-                    "Данные не изменены. Поддержка на этом сервере не настроена; "
-                    "вернитесь в настройки и не повторяйте действие, пока причина не устранена."
+                detail=t(
+                    "Данные не изменены. Поддержка на этом сервере не настроена; вернитесь в настройки и не повторяйте действие, пока причина не устранена.",
+                    "No data was changed. Support is not configured on this server; return to settings and do not retry until the issue is resolved.",
                 ),
-                action_label="Вернуться в настройки",
+                action_label=t("Вернуться в настройки", "Back to settings"),
                 action_href=account_href,
             )
         )
@@ -279,7 +403,9 @@ async def _owned_intent(
 ) -> AccountMergeIntent:
     if principal.session_id is None:
         raise ProblemDetail(
-            status=404, code="merge_intent_not_found", title="Предпросмотр не найден"
+            status=404,
+            code="merge_intent_not_found",
+            title=t("Предпросмотр не найден", "Preview not found"),
         )
     intent = await db.scalar(
         select(AccountMergeIntent).where(
@@ -291,7 +417,9 @@ async def _owned_intent(
     )
     if intent is None:
         raise ProblemDetail(
-            status=404, code="merge_intent_not_found", title="Предпросмотр не найден"
+            status=404,
+            code="merge_intent_not_found",
+            title=t("Предпросмотр не найден", "Preview not found"),
         )
     return intent
 

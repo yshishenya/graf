@@ -144,22 +144,38 @@ def rendered_outcome_items(state: NotesActionCategoryState):
     return [item for item in state.items if item.text] if state.state == "available" else []
 
 
-def protocol_sections(document):
-    for key, title, empty in (
-        ("executive_summary", "Главное", "Краткие итоги не зафиксированы."),
-        ("decisions", "Принятые решения", EMPTY["Принятые решения"]),
-        ("action_items", "Задачи", "Задачи не зафиксированы."),
-        ("open_questions", "Открытые вопросы и следующие шаги", EMPTY["Открытые вопросы и следующие шаги"]),
-    ):
+def protocol_sections(document, *, language: str | None = None):
+    is_en = isinstance(language, str) and language.strip().lower().startswith("en")
+    items = (
+        (
+            ("executive_summary", "Key Takeaways", "No key takeaways recorded."),
+            ("decisions", "Decisions", "No decisions were recorded in the transcript."),
+            ("action_items", "Action Items", "No action items recorded."),
+            ("open_questions", "Open Questions & Next Steps", "No open questions were recorded."),
+        )
+        if is_en
+        else (
+            ("executive_summary", "Главное", "Краткие итоги не зафиксированы."),
+            ("decisions", "Принятые решения", EMPTY["Принятые решения"]),
+            ("action_items", "Задачи", "Задачи не зафиксированы."),
+            ("open_questions", "Открытые вопросы и следующие шаги", EMPTY["Открытые вопросы и следующие шаги"]),
+        )
+    )
+    for key, title, empty in items:
         rows = document[key]
         if key == "open_questions":
             rows = rows + document["next_steps"]
         yield key, title, empty, rows
 
 
-def protocol_topic_parts(topic):
-    for key, title in (("outcome", "Итог"), ("context", "Контекст"),
-                       ("discussion", "Обсуждение"), ("proposals", "Предложения")):
+def protocol_topic_parts(topic, *, language: str | None = None):
+    is_en = isinstance(language, str) and language.strip().lower().startswith("en")
+    parts = (
+        (("outcome", "Outcome"), ("context", "Context"), ("discussion", "Discussion"), ("proposals", "Proposals"))
+        if is_en
+        else (("outcome", "Итог"), ("context", "Контекст"), ("discussion", "Обсуждение"), ("proposals", "Предложения"))
+    )
+    for key, title in parts:
         if topic[key]:
             yield key, title, topic[key]
 

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TwoBrainRecShared
 
 /// Чистая математика кадров для векторной схемы выдачи разрешений macOS.
 /// Используется в `DesktopPermissionVisualGuideView` и покрыта модульными тестами.
@@ -280,19 +281,21 @@ public struct DesktopPermissionVisualGuideView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     @State private var animationStartDate = Date()
 
     public init(
         step: DesktopPermissionStep,
         applicationName: String,
-        sourceLabel: String = "Отсюда"
+        sourceLabel: String? = nil
     ) {
         self.step = step
         self.applicationName = applicationName
-        self.sourceLabel = sourceLabel
+        self.sourceLabel = sourceLabel ?? GrafL10n.tr("onboarding.visualGuide.fromHere")
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         Group {
             if reduceMotion {
                 renderedScene(at: animationStartDate)
@@ -320,9 +323,9 @@ public struct DesktopPermissionVisualGuideView: View {
     private var accessibilityDescription: String {
         switch step {
         case .systemAudio:
-            return "Схема: перетащите иконку \(applicationName) в верхний список «Запись экрана и системного звука» в окне «Системные настройки» и включите переключатель."
+            return GrafL10n.format("onboarding.visualGuide.a11ySystemAudio", ["app": applicationName])
         case .microphone:
-            return "Схема: откройте «Системные настройки → Микрофон» и включите переключатель рядом с \(applicationName)."
+            return GrafL10n.format("onboarding.visualGuide.a11yMicrophone", ["app": applicationName])
         }
     }
 
@@ -381,7 +384,7 @@ private struct SystemAudioDragDiagram: View {
                         .frame(width: 66, alignment: .center)
                         .offset(x: 1, y: 1)
 
-                    Text("Окно «Системные настройки»")
+                    Text(GrafL10n.tr("onboarding.visualGuide.systemSettingsWindow"))
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(DesktopDesignTokens.text.opacity(0.76))
                         .lineLimit(1)
@@ -488,7 +491,7 @@ private struct SystemAudioDragDiagram: View {
                 .offset(x: 121, y: 59)
 
             // Верхний целевой блок: «Запись экрана и звука»
-            Text("Запись экрана и звука")
+            Text(GrafL10n.tr("onboarding.visualGuide.screenAndAudioList"))
                 .font(.system(size: 7.2, weight: .semibold))
                 .foregroundStyle(DesktopDesignTokens.text.opacity(0.84))
                 .lineLimit(1)
@@ -575,7 +578,7 @@ private struct MicrophoneToggleDiagram: View {
                 let yOffset = (geo.size.height - 114.0 * scale) / 2
 
                 ZStack(alignment: .topLeading) {
-                    Text("Системные настройки → Микрофон")
+                    Text(GrafL10n.tr("onboarding.visualGuide.micSettingsPath"))
                         .font(.system(size: 8.8, weight: .semibold))
                         .foregroundStyle(DesktopDesignTokens.text.opacity(0.74))
                         .lineLimit(1)

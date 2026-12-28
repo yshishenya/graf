@@ -4,8 +4,8 @@
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
   <div class="cabinet-workspace settings-page settings-page--account">
     <div class="settings-page__content">
-    {{ ui.settings_header("Аккаунт") }}
-    {% if billing_return_path %}<p><a class="button quiet" href="{{ billing_return_path }}">Вернуться к оплате</a></p>{% endif %}
+    {{ ui.settings_header(_("Аккаунт")) }}
+    {% if billing_return_path %}<p><a class="button quiet" href="{{ billing_return_path }}">{{ _("Вернуться к оплате") }}</a></p>{% endif %}
     {% if account_outcome %}
     <section class="settings-status{% if account_outcome.kind == 'error' %} settings-status--error{% elif account_outcome.kind == 'warning' %} settings-status--warning{% endif %}" role="{{ 'alert' if account_outcome.kind == 'error' else 'status' }}" tabindex="-1" data-outcome-focus aria-labelledby="account-outcome-title">
       <h2 id="account-outcome-title">{{ account_outcome.title }}</h2>
@@ -14,25 +14,25 @@
       <form action="{{ account_reauth_action }}" method="post">
         {{ sections.csrf_field(csrf_token) }}
         <input type="hidden" name="next" value="{{ account_reauth_next }}">
-        <button class="button primary" type="submit">Войти снова</button>
+        <button class="button primary" type="submit">{{ _("Войти снова") }}</button>
       </form>
       {% endif %}
     </section>
     {% endif %}
     {% if account_surface.unavailable %}
-    <section class="settings-section settings-unavailable-card" role="status" aria-live="polite"><h2>Данные аккаунта временно недоступны</h2><p class="muted">Обновите страницу или попробуйте позже.</p></section>
+    <section class="settings-section settings-unavailable-card" role="status" aria-live="polite"><h2>{{ _("Данные аккаунта временно недоступны") }}</h2><p class="muted">{{ _("Обновите страницу или попробуйте позже.") }}</p></section>
     {% else %}
-    {% if profile_result %}<p class="settings-status" role="status" aria-live="polite">{{ profile_result }}</p>{% endif %}
-    {% if preferences_result %}<p class="settings-status" role="status" aria-live="polite">{{ preferences_result }}</p>{% endif %}
+    {% if profile_result %}<p class="settings-status" role="status" aria-live="polite">{{ _(profile_result) }}</p>{% endif %}
+    {% if preferences_result %}<p class="settings-status" role="status" aria-live="polite">{{ _(preferences_result) }}</p>{% endif %}
     <section class="settings-section" aria-labelledby="account-profile-title">
-      <div class="settings-section__heading"><div><h2 id="account-profile-title">Профиль</h2></div></div>
+      <div class="settings-section__heading"><div><h2 id="account-profile-title">{{ _("Профиль") }}</h2></div></div>
       {% if account_surface.profile %}
       <form class="account-profile-form" data-settings-autosave method="post" action="{{ '/desktop/settings/account/profile' if embedded else '/settings/account/profile' }}"><fieldset data-settings-inputs disabled>
         {{ sections.csrf_field(csrf_token) }}
         <div class="account-profile-fields">
-          <div class="account-field-stack"><label class="settings-control-row__title" for="account-display-name">Имя</label>
+          <div class="account-field-stack"><label class="settings-control-row__title" for="account-display-name">{{ _("Имя") }}</label>
           <input id="account-display-name" name="display_name" type="text" maxlength="240" value="{{ account_surface.profile.display_name }}" autocomplete="name"></div>
-          {% if account_surface.profile.primary_email %}<div class="account-field-stack"><span class="settings-control-row__title">Email</span><span class="account-field-value">{{ account_surface.profile.primary_email }}</span></div>{% else %}<p class="muted">Email можно проверить в способах входа.</p>{% endif %}
+          {% if account_surface.profile.primary_email %}<div class="account-field-stack"><span class="settings-control-row__title">Email</span><span class="account-field-value">{{ account_surface.profile.primary_email }}</span></div>{% else %}<p class="muted">{{ _("Email можно проверить в способах входа.") }}</p>{% endif %}
         </div>
 
         <p class="settings-form-status" data-settings-form-status hidden></p>
@@ -40,13 +40,13 @@
       {% endif %}
     </section>
     <section class="settings-section" aria-labelledby="account-preferences-title">
-      <div class="settings-section__heading"><div><h2 id="account-preferences-title">Оформление и время</h2></div></div>
+      <div class="settings-section__heading"><div><h2 id="account-preferences-title">{{ _("Оформление, время и язык") }}</h2></div></div>
       <form class="account-preferences-form" data-account-preferences data-settings-autosave method="post" action="{{ '/desktop/settings/account/preferences' if embedded else '/settings/account/preferences' }}"><fieldset data-settings-inputs disabled>
         {{ sections.csrf_field(csrf_token) }}
         <div class="account-preferences-stack">
           {{ ui.theme_picker(account_surface.profile.theme if account_surface.profile else "system") }}
           <div class="settings-control-row settings-timezone-row" data-timezone-field>
-            <div class="settings-control-row__copy"><label class="settings-control-row__title" for="account-timezone">Часовой пояс</label><output class="muted" id="account-timezone-preview" data-timezone-preview aria-live="polite" hidden></output></div>
+            <div class="settings-control-row__copy"><label class="settings-control-row__title" for="account-timezone">{{ _("Часовой пояс") }}</label><output class="muted" id="account-timezone-preview" data-timezone-preview aria-live="polite" hidden></output></div>
             <div class="settings-timezone-controls">
             {% set selected_timezone = display_timezone_name() %}
             <select data-settings-combobox id="account-timezone" name="timezone" aria-describedby="account-timezone-preview" data-timezone-select>
@@ -54,13 +54,46 @@
             </select>
             </div>
           </div>
+          {% set selected_locale = account_surface.profile.interface_language_choice if account_surface.profile else 'ru-RU' %}
           <div class="settings-control-row account-locale-row">
             <div class="settings-control-row__copy">
-              <span class="settings-control-row__title">Язык интерфейса</span>
-              <span class="settings-control-row__description">Язык меню и системных уведомлений</span>
+              <label class="settings-control-row__title" for="account-locale">{{ _("Язык интерфейса") }}</label>
+              <span class="settings-control-row__description">{{ _("Язык меню и системных уведомлений") }}</span>
             </div>
-            <span class="account-static-pill">Русский</span>
-            <input type="hidden" id="account-locale" name="locale" value="{{ account_surface.profile.locale if account_surface.profile else 'ru-RU' }}">
+            <select id="account-locale" name="locale" data-locale-select>
+              <option value="auto"{% if selected_locale == 'auto' %} selected{% endif %}>{{ _("Авто (как в системе)") }}</option>
+              <option value="ru-RU"{% if selected_locale == 'ru-RU' %} selected{% endif %}>Русский</option>
+              <option value="en-US"{% if selected_locale == 'en-US' %} selected{% endif %}>English</option>
+            </select>
+          </div>
+          {% set selected_transcription_lang = account_surface.profile.transcription_language if account_surface.profile else 'ru-en' %}
+          <div class="settings-control-row account-transcription-language-row">
+            <div class="settings-control-row__copy">
+              <label class="settings-control-row__title" for="account-transcription-language">{{ _("Язык расшифровки по умолчанию") }}</label>
+              <span class="settings-control-row__description">{{ _("Используется для новых записей и загрузок") }}</span>
+            </div>
+            {% set transcription_opts = transcription_language_options(locale=current_locale()) %}
+            {% set transcription_opt_values = transcription_opts | map(attribute='value') | list %}
+            <select id="account-transcription-language" name="transcription_language">
+              {% if selected_transcription_lang and selected_transcription_lang not in transcription_opt_values %}
+              <option value="{{ selected_transcription_lang }}" selected>{{ transcription_language_label(selected_transcription_lang, locale=current_locale()) }}</option>
+              {% endif %}
+              {% for option in transcription_opts %}
+              <option value="{{ option.value }}"{% if option.value == selected_transcription_lang %} selected{% endif %}>{{ option.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          {% set selected_summary_lang = account_surface.profile.summary_output_language if account_surface.profile else 'auto' %}
+          <div class="settings-control-row account-summary-language-row">
+            <div class="settings-control-row__copy">
+              <label class="settings-control-row__title" for="account-summary-language">{{ _("Язык AI-итогов") }}</label>
+              <span class="settings-control-row__description">{{ _("Язык протокола и задач после встречи") }}</span>
+            </div>
+            <select id="account-summary-language" name="summary_output_language">
+              {% for option in summary_language_options(locale=current_locale()) %}
+              <option value="{{ option.value }}"{% if option.value == selected_summary_lang %} selected{% endif %}>{{ option.label }}</option>
+              {% endfor %}
+            </select>
           </div>
         </div>
 
@@ -69,28 +102,28 @@
     </section>
     <section class="settings-section" aria-labelledby="account-providers-title">
       <div class="settings-section__heading">
-        <div><h2 id="account-providers-title">Способы входа</h2></div>
+        <div><h2 id="account-providers-title">{{ _("Способы входа") }}</h2></div>
       </div>
       {% if account_surface.providers %}
-      <ul class="settings-list" aria-label="Подключенные способы входа">
+      <ul class="settings-list" aria-label="{{ _('Подключенные способы входа') }}">
         {% for provider in account_surface.providers %}
-        <li class="settings-list-item"><div class="settings-list-item__content"><span class="settings-list-item__title">{{ provider.label }}</span><span class="settings-list-item__desc">{{ provider.status_label }}{% if provider.primary %} · Основной{% endif %}</span></div>{% if provider.can_unlink and provider.identity_id %}<form action="{{ '/desktop/settings/account/providers/' if embedded else '/settings/account/providers/' }}{{ provider.identity_id }}/unlink" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit" data-confirm="Отключить этот способ входа?" data-confirm-label="Отключить" data-confirm-tone="danger">Отключить</button></form>{% endif %}</li>
+        <li class="settings-list-item"><div class="settings-list-item__content"><span class="settings-list-item__title">{{ provider.label }}</span><span class="settings-list-item__desc">{{ provider.status_label }}{% if provider.primary %} · {{ _("Основной") }}{% endif %}</span></div>{% if provider.can_unlink and provider.identity_id %}<form action="{{ '/desktop/settings/account/providers/' if embedded else '/settings/account/providers/' }}{{ provider.identity_id }}/unlink" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit" data-confirm="{{ _('Отключить этот способ входа?') }}" data-confirm-label="{{ _('Отключить') }}" data-confirm-tone="danger">{{ _("Отключить") }}</button></form>{% endif %}</li>
         {% endfor %}
       </ul>
-      {% else %}<p class="settings-empty-state" role="status">Подключенных способов входа пока нет.</p>{% endif %}
+      {% else %}<p class="settings-empty-state" role="status">{{ _("Подключенных способов входа пока нет.") }}</p>{% endif %}
 
-      <details class="settings-disclosure account-add-provider"{% if billing_return_path %} open{% endif %}><summary>Добавить способ входа</summary>
+      <details class="settings-disclosure account-add-provider"{% if billing_return_path %} open{% endif %}><summary>{{ _("Добавить способ входа") }}</summary>
         <div class="account-add-provider__panel">
           <form class="account-email-form" action="{{ account_email_start_action }}" method="post">
             {{ sections.csrf_field(csrf_token) }}
             {% if billing_return_path %}<input type="hidden" name="next" value="{{ billing_return_path }}">{% endif %}
-            <span class="account-email-form__heading"><label class="field-label" for="account-email-link">Email</label>{{ ui.tooltip("account-email-link-help", "Отправим код без пароля. Если эта почта уже в другом профиле, спросим перед объединением.") }}</span>
-            <span class="account-email-form__controls"><input id="account-email-link" name="email" type="email" autocomplete="email" required maxlength="240" placeholder="you@example.com" aria-describedby="account-email-link-help"><button class="button quiet" type="submit">Подключить</button></span>
+            <span class="account-email-form__heading"><label class="field-label" for="account-email-link">Email</label>{{ ui.tooltip("account-email-link-help", _("Отправим код без пароля. Если эта почта уже в другом профиле, спросим перед объединением.")) }}</span>
+            <span class="account-email-form__controls"><input id="account-email-link" name="email" type="email" autocomplete="email" required maxlength="240" placeholder="you@example.com" aria-describedby="account-email-link-help"><button class="button quiet" type="submit">{{ _("Подключить") }}</button></span>
           </form>
           {% if provider_link_options %}
-          <div class="settings-actions account-oauth-actions" aria-label="Добавить способ входа">
+          <div class="settings-actions account-oauth-actions" aria-label="{{ _('Добавить способ входа') }}">
             {% for provider in provider_link_options %}
-            <form action="{{ provider_link_start_base_path }}/{{ provider.provider }}/start" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit">Подключить {{ provider.label }}</button></form>
+            <form action="{{ provider_link_start_base_path }}/{{ provider.provider }}/start" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit">{{ _("Подключить") }} {{ provider.label }}</button></form>
             {% endfor %}
           </div>
           {% endif %}
@@ -105,26 +138,26 @@
       <div class="session-confirmation" data-session-confirmation data-return-focus="{{ return_id }}" role="region" aria-labelledby="session-confirmation-title">
         <h3 id="session-confirmation-title">{{ session_confirmation.title }}</h3>
         <p>{{ session_confirmation.detail }}</p>
-        <p>Там потребуется войти снова. Здесь вы останетесь в аккаунте.</p>
-        <p class="muted">Файлы на устройстве останутся. Запись, которая уже идет, не остановится.</p>
+        <p>{{ _("Там потребуется войти снова. Здесь вы останетесь в аккаунте.") }}</p>
+        <p class="muted">{{ _("Файлы на устройстве останутся. Запись, которая уже идет, не остановится.") }}</p>
         <form class="settings-actions" action="{{ session_confirmation.action }}" method="post">
           {{ sections.csrf_field(csrf_token) }}
           <input type="hidden" name="confirm" value="1">
-          <button class="button" type="submit">Подтвердить завершение</button>
-          <a class="button quiet" data-session-cancel data-outcome-focus autofocus href="{{ account_path }}#{{ return_id }}">Отмена</a>
+          <button class="button" type="submit">{{ _("Подтвердить завершение") }}</button>
+          <a class="button quiet" data-session-cancel data-outcome-focus autofocus href="{{ account_path }}#{{ return_id }}">{{ _("Отмена") }}</a>
         </form>
       </div>
     {% endmacro %}
     <section class="settings-section account-sessions" aria-labelledby="account-sessions-title">
       <div class="settings-section__heading account-sessions__heading">
         <div>
-          <h2 id="account-sessions-title" tabindex="-1">Где вы вошли <span class="session-count" aria-label="Действующих входов: {{ account_surface.active_sessions|length }}">{{ account_surface.active_sessions|length }}</span></h2>
-          <p class="muted account-sessions__subtitle">Просмотр и завершение активных входов на ваших устройствах.</p>
+          <h2 id="account-sessions-title" tabindex="-1">{{ _("Где вы вошли") }} <span class="session-count" aria-label="{{ _('Действующих входов: {count}', 'Active sessions: {count}', count=account_surface.active_sessions|length) }}">{{ account_surface.active_sessions|length }}</span></h2>
+          <p class="muted account-sessions__subtitle">{{ _("Просмотр и завершение активных входов на ваших устройствах.") }}</p>
         </div>
       </div>
       {% if account_surface.active_sessions %}
-      <div class="session-table-head" aria-hidden="true"><span>Устройство и платформа</span><span>Способ входа</span><span>Активность</span><span>Управление</span></div>
-      <ul class="settings-session-list" aria-label="Действующие входы">
+      <div class="session-table-head" aria-hidden="true"><span>{{ _("Устройство и платформа") }}</span><span>{{ _("Способ входа") }}</span><span>{{ _("Активность") }}</span><span>{{ _("Управление") }}</span></div>
+      <ul class="settings-session-list" aria-label="{{ _('Действующие входы') }}">
         {% for session in account_surface.active_sessions %}
         {% set action = account_path ~ '/sessions/' ~ session.session_id ~ '/revoke' %}
         {% set trigger_id = 'session-revoke-' ~ session.session_id %}
@@ -133,57 +166,58 @@
             <summary>
               <span class="session-cell session-cell--platform"><span class="session-icon" aria-hidden="true">{{ icons.icon('laptop') }}</span><span class="session-row__title">{{ session.client_label }}</span></span>
               <span class="session-cell session-cell--provider">{{ session.provider_label }}</span>
-              <span class="session-cell session-cell--activity"><span class="session-row__activity">Активность {{ session.last_seen_short }}</span></span>
+              <span class="session-cell session-cell--activity"><span class="session-row__activity">{{ _("Активность {value}", "Active {value}", value=session.last_seen_short) }}</span></span>
               <span class="session-chevron" aria-hidden="true">›</span>
             </summary>
-            <div class="session-details__body">{% if session.client_detail %}<p>{{ session.client_detail }}</p>{% endif %}<p>Способ входа: {{ session.provider_label }}</p><p>Вход выполнен: {{ session.issued_label }}</p><p>Последняя активность: {{ session.last_seen_label }}</p><p>Вход действует до: {{ session.expires_label }}</p></div>
+            <div class="session-details__body">{% if session.client_detail %}<p>{{ session.client_detail }}</p>{% endif %}<p>{{ _("Способ входа") }}: {{ session.provider_label }}</p><p>{{ _("Вход выполнен", "Signed in") }}: {{ session.issued_label }}</p><p>{{ _("Последняя активность", "Last active") }}: {{ session.last_seen_label }}</p><p>{{ _("Вход действует до", "Session expires") }}: {{ session.expires_label }}</p></div>
           </details>
-          {% if session.current %}<span class="session-current-badge">Вы здесь</span>{% elif session.can_revoke %}<form class="session-row__action" action="{{ action }}" method="post">{{ sections.csrf_field(csrf_token) }}<button id="{{ trigger_id }}" class="button quiet session-revoke-link" type="submit" aria-label="Завершить вход: {{ session.client_label }}, вход {{ session.issued_label }}">Завершить</button></form>{% endif %}
+          {% if session.current %}<span class="session-current-badge">{{ _("Вы здесь") }}</span>{% elif session.can_revoke %}<form class="session-row__action" action="{{ action }}" method="post">{{ sections.csrf_field(csrf_token) }}<button id="{{ trigger_id }}" class="button quiet session-revoke-link" type="submit" aria-label="{{ _('Завершить вход: {client}, вход {issued}', 'End session: {client}, signed in {issued}', client=session.client_label, issued=session.issued_label) }}">{{ _("Завершить") }}</button></form>{% endif %}
           {% if session_confirmation and session_confirmation.action == action %}{{ confirm_session(trigger_id if session.can_revoke else 'account-sessions-title') }}{% endif %}
         </li>
         {% endfor %}
       </ul>
-      {% if not account_surface.has_other_sessions %}<p class="session-empty">Других входов нет.</p>{% endif %}
-      {% else %}<p class="settings-empty-state" role="status">Действующих входов не найдено.</p>{% endif %}
+      {% if not account_surface.has_other_sessions %}<p class="session-empty">{{ _("Других входов нет.") }}</p>{% endif %}
+      {% else %}<p class="settings-empty-state" role="status">{{ _("Действующих входов не найдено.") }}</p>{% endif %}
       {% if account_surface.has_other_sessions %}
-      <div class="session-bulk-action"><form action="{{ account_path }}/sessions/revoke-others" method="post">{{ sections.csrf_field(csrf_token) }}<button id="session-revoke-others" class="button session-revoke-all-button" type="submit">Завершить остальные входы</button></form></div>
+      <div class="session-bulk-action"><form action="{{ account_path }}/sessions/revoke-others" method="post">{{ sections.csrf_field(csrf_token) }}<button id="session-revoke-others" class="button session-revoke-all-button" type="submit">{{ _("Завершить остальные входы") }}</button></form></div>
       {% endif %}
       {% if session_confirmation and not confirmation.shown %}{{ confirm_session('session-revoke-others' if account_surface.has_other_sessions and session_confirmation.action == account_path ~ '/sessions/revoke-others' else 'account-sessions-title') }}{% endif %}
     </section>
 
     <section class="settings-section settings-action-row" aria-labelledby="account-deletions-title">
       <div class="settings-action-row__copy">
-        <h2 id="account-deletions-title">История удалений</h2>
-        <p class="muted">Отчеты об удаленных встречах и статусы очистки файлов.</p>
+        <h2 id="account-deletions-title">{{ _("История удалений") }}</h2>
+        <p class="muted">{{ _("Отчеты об удаленных встречах и статусы очистки файлов.") }}</p>
       </div>
-      <a class="button quiet" href="{{ "/desktop" if embedded else "" }}/deletions">Отчеты об удалении</a>
+      <a class="button quiet" href="{{ "/desktop" if embedded else "" }}/deletions">{{ _("Отчеты об удалении") }}</a>
     </section>
 
     <section class="settings-section account-close-card" aria-labelledby="account-close-title">
       {% if account_surface.account_close %}
       <div class="settings-action-row">
         <div class="settings-action-row__copy">
-          <h2 id="account-close-title">Закрытие аккаунта</h2>
-          <p role="status" aria-live="polite">Аккаунт закроется {{ user_time_element(account_surface.account_close.finalize_at, show_zone=True) }}. Новые списания отключены.</p>
+          <h2 id="account-close-title">{{ _("Закрытие аккаунта") }}</h2>
+          <p role="status" aria-live="polite">{% if current_lang() == 'en' %}Your account will close on {{ user_time_element(account_surface.account_close.finalize_at, show_zone=True) }}. Future charges are disabled.{% else %}Аккаунт закроется {{ user_time_element(account_surface.account_close.finalize_at, show_zone=True) }}. Новые списания отключены.{% endif %}</p>
         </div>
         {% if account_surface.account_close.can_cancel %}
         <form action="{{ account_path }}/close/cancel" method="post">
           {{ sections.csrf_field(csrf_token) }}
-          <button class="button quiet" type="submit">Отменить закрытие</button>
+          <button class="button quiet" type="submit">{{ _("Отменить закрытие") }}</button>
         </form>
         {% endif %}
       </div>
       {% else %}
+      {% set close_phrase = _("Закрыть аккаунт") %}
       <details class="settings-disclosure"{% if account_close_requested %} open{% endif %}>
-        <summary><h2 id="account-close-title">Закрыть аккаунт</h2></summary>
+        <summary data-close-label="{{ _('Закрыть аккаунт') }}" data-close-open-label="{{ _('Скрыть') }}"><h2 id="account-close-title" data-close-subtitle="{{ _('Удаление профиля и всех записей через 7 дней с возможностью отмены.') }}">{{ _("Закрыть аккаунт") }}</h2></summary>
         <form class="settings-confirmation-form" action="{{ account_path }}/close" method="post">
           {{ sections.csrf_field(csrf_token) }}
-          <p id="account-close-help" class="muted">Закроем через 7 дней. До этого можно отменить. Новые списания отключатся, а доступ сохранится.</p>
-          <p id="account-close-effects" class="muted">Что произойдет после закрытия: доступ к аккаунту прекратится, платный тариф закончится, а все ваши встречи вместе с записями, расшифровками и итогами будут поставлены на удаление. Вернуть их после закрытия нельзя. Копии, которыми вы уже поделились за пределами GRAF, мы удалить не можем. Если в пространстве есть другие участники, сначала передайте им пространство. Подробнее: <a href="/privacy">Политика обработки персональных данных</a>.</p>
-          <label class="field-label" for="account-close-confirm">Введите «Закрыть аккаунт»</label>
+          <p id="account-close-help" class="muted">{{ _("Закроем через 7 дней. До этого можно отменить. Новые списания отключатся, а доступ сохранится.") }}</p>
+          <p id="account-close-effects" class="muted">{% if current_lang() == 'en' %}What happens after closure: access to your account will end, any paid plan will stop, and all your meetings including recordings, transcripts, and AI Notes will be queued for deletion. They cannot be restored after closure. We cannot delete copies you already shared outside GRAF. If other members belong to your workspace, transfer the workspace first. Details: <a href="/privacy">Privacy Policy</a>.{% else %}Что произойдет после закрытия: доступ к аккаунту прекратится, платный тариф закончится, а все ваши встречи вместе с записями, расшифровками и итогами будут поставлены на удаление. Вернуть их после закрытия нельзя. Копии, которыми вы уже поделились за пределами GRAF, мы удалить не можем. Если в пространстве есть другие участники, сначала передайте им пространство. Подробнее: <a href="/privacy">Политика обработки персональных данных</a>.{% endif %}</p>
+          <label class="field-label" for="account-close-confirm">{{ _("Введите «Закрыть аккаунт»") }}</label>
           <div class="settings-form-actions">
-            <input id="account-close-confirm" name="confirm_close" type="text" required pattern="Закрыть аккаунт" title="Введите точно: Закрыть аккаунт" autocomplete="off" aria-describedby="account-close-help account-close-effects">
-            <button class="button quiet" type="submit">Закрыть через 7 дней</button>
+            <input id="account-close-confirm" name="confirm_close" type="text" required pattern="{{ close_phrase }}" title="{{ _('Введите точно: Закрыть аккаунт') }}" autocomplete="off" aria-describedby="account-close-help account-close-effects">
+            <button class="button quiet" type="submit">{{ _("Закрыть через 7 дней") }}</button>
           </div>
         </form>
       </details>

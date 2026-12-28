@@ -175,7 +175,7 @@ async def test_billing_routes_render_real_profile_and_persisted_trial_dates(
 )
 async def test_preferences_preserve_omitted_fields(monkeypatch, form):
     user = SimpleNamespace(
-        organization_id=UUID(int=1), locale="en-US", timezone="UTC", theme="dark"
+        organization_id=UUID(int=1), locale="en-US", locale_mode="manual", timezone="UTC", theme="dark"
     )
     original = vars(user).copy()
     db = SimpleNamespace(get=AsyncMock(return_value=user), commit=AsyncMock())
@@ -207,7 +207,7 @@ async def test_preferences_preserve_omitted_fields(monkeypatch, form):
 )
 async def test_preferences_reject_entire_invalid_update(monkeypatch, form):
     user = SimpleNamespace(
-        organization_id=UUID(int=1), locale="en-US", timezone="UTC", theme="dark"
+        organization_id=UUID(int=1), locale="en-US", locale_mode="manual", timezone="UTC", theme="dark"
     )
     original = vars(user).copy()
     db = SimpleNamespace(get=AsyncMock(return_value=user), commit=AsyncMock())

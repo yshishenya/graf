@@ -44,6 +44,7 @@ from twobrain_rec_server.db.models import (
     UploadSession,
     WorkspaceSubscription,
 )
+from twobrain_rec_server.domain.languages import normalize_transcription_language
 from twobrain_rec_server.domain.statuses import (
     MediaRevisionSourceKind,
     MediaRevisionStatus,
@@ -195,6 +196,7 @@ def processing_request_fingerprint(
     summarize: bool,
     speaker_count_mode: str | None,
     num_speakers: int | None,
+    requested_language: str | None = None,
 ) -> str:
     """Hash only bounded inputs that determine the multipart request body."""
 
@@ -207,7 +209,7 @@ def processing_request_fingerprint(
             "codec": artifact.codec,
         }
 
-    material = {
+    material: dict[str, object] = {
         "request_mode": request_mode,
         "source_fingerprint": source_fingerprint,
         "artifacts": {
@@ -220,6 +222,8 @@ def processing_request_fingerprint(
         "speaker_count_mode": speaker_count_mode,
         "num_speakers": num_speakers,
     }
+    if requested_language is not None:
+        material["language"] = requested_language
     return hashlib.sha256(
         json.dumps(material, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -1043,6 +1047,7 @@ async def prepare_closed_workflow_same_job_recovery(
             media_revision_id=current.media_revision_id,
             workflow_id=processing_workflow_id(current.media_revision_id, next_ordinal),
             purpose=current.purpose,
+            requested_language=current.requested_language,
             archive_audio=bool(current.archive_audio),
             transient_state=("processing" if not current.archive_audio else "not_applicable"),
             transient_admitted_at=current.transient_admitted_at
@@ -1224,6 +1229,7 @@ async def create_processing_attempt(
     expected_media_revision_id: UUID | None = None,
     expected_workflow_id: str | None = None,
     allow_processed: bool = False,
+    requested_language: str | None = None,
 ) -> ProcessingAttemptCreation:
     """Admit exactly one fresh attempt after a confirmed terminal failure.
 
@@ -1283,8 +1289,19 @@ async def create_processing_attempt(
         if previous_workflow is not None:
             await retire_unsupported_processing(db, workflow=previous_workflow, job=previous_job)
         return ProcessingAttemptCreation(result="source_unavailable", media_revision_id=media_revision.id)
+    normalized_requested_language = (
+        normalize_transcription_language(requested_language)
+        if requested_language is not None
+        else None
+    )
+    language_changed = bool(
+        normalized_requested_language is not None
+        and previous_job is not None
+        and normalized_requested_language != previous_job.requested_language
+    )
     known_provider_job = (
-        previous_job is not None and bool(previous_job.external_job_id)
+        not language_changed
+        and previous_job is not None and bool(previous_job.external_job_id)
         and previous_workflow.last_reason_code in _RESUMABLE_PROVIDER_JOB_REASONS
         and previous_job.status not in {
             MediaScribeJobStatus.FAILED.value, MediaScribeJobStatus.BLOCKED.value,
@@ -1406,7 +1423,11 @@ async def create_processing_attempt(
         media_revision_id=media_revision.id,
     )
     resumable_provider_job = None
-    if current.last_reason_code in _RESUMABLE_PROVIDER_JOB_REASONS and current_result is None:
+    if (
+        not language_changed
+        and current.last_reason_code in _RESUMABLE_PROVIDER_JOB_REASONS
+        and current_result is None
+    ):
         resumable_provider_job = await db.scalar(
             select(MediaScribeJob)
             .where(
@@ -1589,12 +1610,21 @@ async def create_processing_attempt(
     transient_admitted_at = current.transient_admitted_at or now
     from twobrain_rec_server.workflows.temporal_client import processing_workflow_id
 
+    effective_requested_language = (
+        normalized_requested_language
+        if normalized_requested_language is not None
+        else current.requested_language
+    )
+    if normalized_requested_language is not None:
+        meeting.requested_language = normalized_requested_language
+
     workflow = ProcessingWorkflow(
         workspace_id=workspace_id,
         meeting_id=meeting_id,
         media_revision_id=media_revision.id,
         workflow_id=processing_workflow_id(media_revision.id, attempt_ordinal),
         purpose=current.purpose,
+        requested_language=effective_requested_language,
         source_fingerprint=source_fingerprint,
         deletion_epoch_at_start=int(meeting.deletion_epoch or 0),
         status=ProcessingStatus.STARTING.value,
@@ -2051,6 +2081,7 @@ async def upsert_processing_workflow(
             media_revision_id=media_revision_id,
             workflow_id=workflow_id,
             purpose=purpose,
+            requested_language=meeting.requested_language,
             source_fingerprint=source_fingerprint,
             deletion_epoch_at_start=int(meeting.deletion_epoch or 0),
             workflow_run_id=workflow_run_id,
@@ -2354,6 +2385,7 @@ async def upsert_mediascribe_job(
     summarize: bool = False,
     speaker_count_mode: str | None = None,
     num_speakers: int | None = None,
+    requested_language: str | None = None,
 ) -> MediaScribeJob:
     if request_mode != "single_track":
         raise ValueError(UNSUPPORTED_RECORDING_SOURCE)
@@ -2362,6 +2394,11 @@ async def upsert_mediascribe_job(
     effective_source_fingerprint = source_fingerprint or workflow.source_fingerprint
     if workflow.media_revision_id is None or not effective_source_fingerprint:
         raise ProcessingLifecycleBlocked("processing_source_revision_unavailable")
+    normalized_language = (
+        normalize_transcription_language(requested_language)
+        if requested_language is not None
+        else None
+    )
     request_fingerprint = processing_request_fingerprint(
         request_mode=request_mode,
         source_fingerprint=effective_source_fingerprint,
@@ -2370,6 +2407,7 @@ async def upsert_mediascribe_job(
         summarize=summarize,
         speaker_count_mode=speaker_count_mode,
         num_speakers=num_speakers,
+        requested_language=normalized_language,
     )
     workspace_id = workflow.workspace_id
     meeting_id = workflow.meeting_id
@@ -2411,6 +2449,7 @@ async def upsert_mediascribe_job(
                 summarize=summarize,
                 speaker_count_mode=speaker_count_mode,
                 num_speakers=num_speakers,
+                requested_language=normalized_language,
                 request_fingerprint=request_fingerprint,
             )
             db.add(job)
@@ -2436,6 +2475,7 @@ async def upsert_mediascribe_job(
         job.summarize = summarize
         job.speaker_count_mode = speaker_count_mode
         job.num_speakers = num_speakers
+        job.requested_language = normalized_language
         job.request_fingerprint = request_fingerprint
         await db.commit()
     return job
@@ -2998,6 +3038,9 @@ async def persist_processing_result(
     )
     existing.summary_status = result.summary_status.value
     existing.language = result.language
+    existing.detected_languages_json = (
+        dict(result.detected_languages) if result.detected_languages else None
+    )
     existing.segment_count = len(result.transcript)
     existing.diarization_segment_count = len(result.diarization or [])
     attribution_diagnostics = result.attribution_diagnostics

@@ -13,6 +13,6 @@ public enum RussianPlural {
     }
 
     public static func recordings(_ count: Int) -> String {
-        "\(count) " + form(count, one: "запись", few: "записи", many: "записей")
+        GrafL10n.recordings(count)
     }
 }

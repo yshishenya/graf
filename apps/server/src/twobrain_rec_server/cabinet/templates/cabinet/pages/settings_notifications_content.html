@@ -3,45 +3,45 @@
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content">
-      {{ ui.settings_header("Уведомления") }}
+      {{ ui.settings_header(_("Уведомления", "Notifications")) }}
       <section class="settings-section" aria-labelledby="notification-mac-title">
         <div class="settings-section__heading">
-          <div><h2 id="notification-mac-title"{% if embedded %} data-platform-copy="На этом компьютере"{% endif %}>{{ 'На этом Mac' if embedded else 'В приложении GRAF' }}</h2></div>
+          <div><h2 id="notification-mac-title"{% if embedded %} data-platform-copy="{{ _('На этом компьютере', 'On this computer') }}"{% endif %}>{{ _("На этом Mac", "On this Mac") if embedded else _("В приложении GRAF", "In the GRAF app") }}</h2></div>
         </div>
         {% if embedded %}
         <div data-local-notification-settings>
           <fieldset data-local-notification-controls disabled>
-            <legend class="sr-only" data-platform-copy="Уведомления на этом компьютере">Уведомления на этом Mac</legend>
-            <p class="muted">Карточки показываются, пока GRAF запущен.</p>
-            {{ ui.switch("mac-reminders", "Напоминать о встречах", local_notification_field="reminders", description="Напоминания из календаря с кнопкой входа.") }}
-            <label class="settings-control-row"><span class="settings-control-row__title">Когда напоминать</span><select data-settings-combobox data-local-notification-field="offsetMinutes"><option value="0">В момент начала</option><option value="1">За минуту</option><option value="5">За 5 минут</option></select></label>
-            {{ ui.switch("mac-showTitles", "Показывать названия встреч", local_notification_field="showTitles", description="Если выключено, в карточках будет нейтральная подпись.") }}
-            {{ ui.switch("mac-showShortRecordings", "Сообщать о коротких записях", local_notification_field="showShortRecordings", description="Подсказывать, что запись короче 30 секунд не сохранена.") }}
-            {{ ui.switch("mac-showSummaryReady", "Сообщать о готовности итогов", local_notification_field="showSummaryReady", description="Показывать карточку, когда готовы итоги встречи.") }}
-            {{ ui.switch("mac-sound", "Звук уведомлений", local_notification_field="sound", description="Во время записи звук всегда выключен.") }}
-            {{ ui.switch("mac-quiet", "Тихий режим", local_notification_field="quiet", description="Скрывает необязательные карточки и звук, сохраняя вопрос о записи, индикатор записи и кнопку остановки.") }}
+            <legend class="sr-only" data-platform-copy="{{ _('Уведомления на этом компьютере', 'Notifications on this computer') }}">{{ _("Уведомления на этом Mac", "Notifications on this Mac") }}</legend>
+            <p class="muted">{{ _("Карточки показываются, пока GRAF запущен.", "Cards appear while GRAF is running.") }}</p>
+            {{ ui.switch("mac-reminders", _("Напоминать о встречах", "Meeting reminders"), local_notification_field="reminders", description=_("Напоминания из календаря с кнопкой входа.", "Calendar reminders with a join button.")) }}
+            <label class="settings-control-row"><span class="settings-control-row__title">{{ _("Когда напоминать", "Reminder timing") }}</span><select data-settings-combobox data-local-notification-field="offsetMinutes"><option value="0">{{ _("В момент начала", "At start time") }}</option><option value="1">{{ _("За минуту", "1 minute before") }}</option><option value="5">{{ _("За 5 минут", "5 minutes before") }}</option></select></label>
+            {{ ui.switch("mac-showTitles", _("Показывать названия встреч", "Show meeting titles"), local_notification_field="showTitles", description=_("Если выключено, в карточках будет нейтральная подпись.", "When off, notification cards use a neutral label.")) }}
+            {{ ui.switch("mac-showShortRecordings", _("Сообщать о коротких записях", "Notify about short recordings"), local_notification_field="showShortRecordings", description=_("Подсказывать, что запись короче 30 секунд не сохранена.", "Let you know when a recording shorter than 30 seconds was not saved.")) }}
+            {{ ui.switch("mac-showSummaryReady", _("Сообщать о готовности итогов", "Notify when AI Notes are ready"), local_notification_field="showSummaryReady", description=_("Показывать карточку, когда готовы итоги встречи.", "Show a notification card when meeting AI Notes are ready.")) }}
+            {{ ui.switch("mac-sound", _("Звук уведомлений", "Notification sound"), local_notification_field="sound", description=_("Во время записи звук всегда выключен.", "Sound is always muted during recording.")) }}
+            {{ ui.switch("mac-quiet", _("Тихий режим", "Quiet mode"), local_notification_field="quiet", description=_("Скрывает необязательные карточки и звук, сохраняя вопрос о записи, индикатор записи и кнопку остановки.", "Hides optional cards and sound while keeping recording prompts, the recording indicator, and the stop button.")) }}
             <div class="settings-actions">
-              <button class="button quiet" type="button" data-local-notification-action="test">Проверить уведомление</button>
+              <button class="button quiet" type="button" data-local-notification-action="test">{{ _("Проверить уведомление", "Test notification") }}</button>
             </div>
           </fieldset>
-          <p class="muted" role="status" aria-live="polite" data-local-notification-status><span data-platform-copy="Загрузка настроек этого компьютера…">Загрузка настроек этого Mac…</span></p>
-          <button class="button quiet" type="button" data-local-notification-retry hidden>Повторить загрузку</button>
-          <a class="button quiet" href="/desktop/settings/notifications" data-local-notification-reload hidden>Обновить страницу</a>
-          <noscript><p>Откройте этот раздел в приложении GRAF, чтобы изменить уведомления Mac.</p></noscript>
+          <p class="muted" role="status" aria-live="polite" data-local-notification-status><span data-platform-copy="{{ _('Загрузка настроек этого компьютера…', 'Loading settings for this computer…') }}">{{ _("Загрузка настроек этого Mac…", "Loading settings for this Mac…") }}</span></p>
+          <button class="button quiet" type="button" data-local-notification-retry hidden>{{ _("Повторить загрузку", "Retry loading") }}</button>
+          <a class="button quiet" href="/desktop/settings/notifications" data-local-notification-reload hidden>{{ _("Обновить страницу", "Refresh page") }}</a>
+          <noscript><p>{{ _("Откройте этот раздел в приложении GRAF, чтобы изменить уведомления Mac.", "Open this section in the GRAF desktop app to change Mac notifications.") }}</p></noscript>
         </div>
         {% else %}
-        <p class="muted">Откройте приложение GRAF на вашем компьютере (Mac или Windows): Настройки → Уведомления.</p>
+        <p class="muted">{{ _("Откройте приложение GRAF на вашем компьютере (Mac или Windows): Настройки → Уведомления.", "Open the GRAF app on your computer (Mac or Windows): Settings → Notifications.") }}</p>
         {% endif %}
       </section>
       {% if notification_result %}<p class="settings-status" role="status" aria-live="polite">{{ notification_result }}</p>{% endif %}
       <section class="settings-section" aria-labelledby="notification-preferences-title">
         <div class="settings-section__heading">
-          <div><h2 id="notification-preferences-title">Письма</h2></div>
+          <div><h2 id="notification-preferences-title">{{ _("Письма", "Emails") }}</h2></div>
         </div>
         {{ notifications_ui.preferences_form(notification_preferences, csrf_token, embedded=embedded) }}
       </section>
 
-      <a href="{{ '/desktop/notifications' if embedded else '/notifications' }}">Открыть историю уведомлений</a>
+      <a href="{{ '/desktop/notifications' if embedded else '/notifications' }}">{{ _("Открыть историю уведомлений", "Open notification history") }}</a>
 
     </div>
   </div>

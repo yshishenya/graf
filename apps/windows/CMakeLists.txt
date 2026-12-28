@@ -83,6 +83,7 @@ set(GRAF_WINDOWS_TESTS
     "Tests/GrafWindowsCoreTests/MicrophoneConsentKeyTests.cpp"
     "Tests/GrafWindowsCoreTests/CaptureReasonMappingTests.cpp"
     "Tests/GrafWindowsCoreTests/RecordingOutcomeTextTests.cpp"
+    "Tests/GrafWindowsCoreTests/AppLocalizationTests.cpp"
     "Tests/GrafWindowsCoreTests/ShellPaletteTests.cpp"
     "Tests/GrafWindowsCoreTests/MainWindowPlacementTests.cpp"
     "Tests/GrafWindowsCoreTests/WorkspaceZoomTests.cpp"

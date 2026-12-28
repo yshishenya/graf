@@ -6,6 +6,7 @@
 #include "NativeSettingsBridge.h"
 #include "WorkspaceZoom.h"
 #include "../Shell/CalendarJoinOperation.h"
+#include "../Support/AppStrings.h"
 #include "../Upload/DesktopUploadQueueService.h"
 
 #include <functional>
@@ -58,7 +59,7 @@ struct WebViewLocalRecordingRow {
     // the row id it was shown, and a deletion request has to name what the server
     // can act on; empty means the row id is also the directory of the package.
     std::string originId;
-    std::string title = "Запись";
+    std::string title = std::string(AppStrings::TextUtf8(StringId::CommonRecording));
     std::string startedAt;
     // Prefix the cabinet joins with its own date format, so the local row is
     // localized in the viewer's time zone instead of the recording machine's.
@@ -125,6 +126,15 @@ public:
     // of native windows.
     using AppearanceHandler = std::function<void(std::string)>;
     [[nodiscard]] static bool isAllowedAppearance(std::string_view theme) noexcept;
+
+    struct LanguageAnnouncement {
+        std::string locale; // "ru-RU" or "en-US"
+        std::string mode;   // "auto" or "manual"
+    };
+    using LanguageHandler = std::function<void(LanguageAnnouncement)>;
+    [[nodiscard]] static bool isAllowedLanguage(std::string_view locale) noexcept;
+    [[nodiscard]] static bool isAllowedLanguageMode(std::string_view mode) noexcept;
+    [[nodiscard]] static std::optional<LanguageAnnouncement> parseLanguagePayload(std::string_view payloadJson);
 
     // One request from a cabinet settings page, already checked against the
     // protocol the page speaks. `action` is the page's own token.
@@ -210,6 +220,8 @@ public:
     // through `grafAppAppearance`), so the native surfaces can follow the page
     // instead of assuming an appearance the user may not have chosen.
     void setAppearanceHandler(AppearanceHandler handler) { appearanceHandler_ = std::move(handler); }
+    void setLanguageHandler(LanguageHandler handler) { languageHandler_ = std::move(handler); }
+    void republishLocalRecordings();
     // Как страница видит системную тему. Без этого `prefers-color-scheme` внутри
     // кабинета расходится с темой окна, и при выборе «системная» кабинет рисуется
     // тёмным на светлом окне. Значение запоминается до создания среды.
@@ -471,6 +483,7 @@ private:
     void clearVisibleRecordings() noexcept;
     void handleVisibleRecordingsMessage(const WebViewBridgeEnvelope&, std::string_view source);
     AppearanceHandler appearanceHandler_;
+    LanguageHandler languageHandler_;
     std::function<void(bool)> preferredColorScheme_;
     bool colorSchemeIsDark_ = true;
     std::function<void()> nativeApplyZoom_;

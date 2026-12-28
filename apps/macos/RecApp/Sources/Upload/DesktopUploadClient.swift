@@ -1392,6 +1392,13 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
            !sessionToken.isEmpty {
             request.setValue(sessionToken, forHTTPHeaderField: "X-Auth-Session")
         }
+        let localeTag = GrafL10n.currentLocale.bcp47
+        if request.value(forHTTPHeaderField: "X-GRAF-Locale") == nil {
+            request.setValue(localeTag, forHTTPHeaderField: "X-GRAF-Locale")
+        }
+        if request.value(forHTTPHeaderField: "Accept-Language") == nil {
+            request.setValue(localeTag, forHTTPHeaderField: "Accept-Language")
+        }
         return request
     }
 

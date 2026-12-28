@@ -5,12 +5,26 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal, Protocol
 from uuid import UUID
 
+from twobrain_rec_server.domain.languages import current_ui_lang, locale_to_lang
+
 UNKNOWN_SPEAKER_LABEL = "Спикер не определён"
+UNKNOWN_SPEAKER_LABEL_RU = "Спикер не определен"
+UNKNOWN_SPEAKER_LABEL_EN = "Unknown speaker"
+
+
+def unknown_speaker_label(locale: str | None = None) -> str:
+    lang = locale_to_lang(locale) if locale is not None else current_ui_lang()
+    return UNKNOWN_SPEAKER_LABEL_EN if lang == "en" else UNKNOWN_SPEAKER_LABEL
+
+
+def talk_time_label(locale: str | None = None) -> str:
+    lang = locale_to_lang(locale) if locale is not None else current_ui_lang()
+    return "Share of recognized speech" if lang == "en" else "Доля распознанной речи"
 UNKNOWN_PROVIDER_KEYS = frozenset({"", "UNKNOWN", "UNIDENTIFIED", "UNASSIGNED"})
 TINY_UNKNOWN_SECONDS = Decimal("0.050")
 SOURCE_ROLE_ORDER = {"mic": 0, "incoming": 1, "mixed": 2}
@@ -124,7 +138,7 @@ class CanonicalSpeakerModel:
     diagnostics: SpeakerTurnDiagnostics
     confirmed_speaker_keys: tuple[str, ...]
     talk_time_denominator_seconds: Decimal
-    talk_time_label: str = "Доля распознанной речи"
+    talk_time_label: str = field(default_factory=talk_time_label)
 
     @property
     def result_state(self) -> SpeakerResultState:

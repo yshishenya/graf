@@ -73,6 +73,7 @@ from twobrain_rec_server.calendar.service import (
     unlink_meeting_calendar_context,
     validate_provider_connection,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
 )
@@ -753,7 +754,11 @@ async def calendar_source_calendar_selection(
             if not isinstance(expected, list) or not all(isinstance(value, str) for value in expected):
                 raise ValueError()
         except (ValueError, TypeError) as exc:
-            raise ProblemDetail(status=422, code="invalid_calendar_selection_baseline", title="Обновите список календарей") from exc
+            raise ProblemDetail(
+                status=422,
+                code="invalid_calendar_selection_baseline",
+                title=t("Обновите список календарей", "Refresh the calendar list"),
+            ) from exc
     source = await get_source(db, tenant_scope, source_id)
     requested_at = datetime.now(UTC)
     try:

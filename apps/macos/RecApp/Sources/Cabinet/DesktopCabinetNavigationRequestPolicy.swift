@@ -54,7 +54,11 @@ public struct DesktopCabinetNavigationRequestPolicy: Equatable {
     private func requestNeedsDesktopHeaders(_ request: URLRequest) -> Bool {
         guard !desktopHeaders.isEmpty else { return false }
         return desktopHeaders.contains { header, value in
-            !value.isEmpty && normalizedHeaderValue(for: header, in: request) != value
+            // WebKit normalizes Accept-Language on every request; avoid reload loops by gating on X-GRAF-* headers.
+            if header.caseInsensitiveCompare("Accept-Language") == .orderedSame {
+                return false
+            }
+            return !value.isEmpty && normalizedHeaderValue(for: header, in: request) != value
         }
     }
 

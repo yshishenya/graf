@@ -1,13 +1,13 @@
 {% import "cabinet/components/icons.html" as icons %}
 <div class="meeting-actions-menu" id="meeting-context-more"
-     data-meeting-context-panel="more" role="menu" aria-label="Действия со встречей"
+     data-meeting-context-panel="more" role="menu" aria-label="{{ _('Действия со встречей', 'Meeting actions') }}"
      aria-labelledby="meeting-actions-trigger"
      tabindex="-1" hidden>
   {% if transcript_available %}
     <button type="button" class="meeting-action-item" role="menuitem" tabindex="-1"
             data-detail-find-open>
       <span class="meeting-action-item__icon">{{ icons.icon("search") }}</span>
-      <span class="meeting-action-item__body"><strong>Найти в расшифровке</strong></span>
+      <span class="meeting-action-item__body"><strong>{{ _("Найти в расшифровке", "Find in transcript") }}</strong></span>
       <kbd class="meeting-action-item__kbd" aria-hidden="true">⌘F</kbd>
     </button>
   {% endif %}
@@ -16,8 +16,8 @@
             data-export-dialog-open aria-haspopup="dialog" aria-controls="content-export-dialog">
       <span class="meeting-action-item__icon">{{ icons.icon("download") }}</span>
       <span class="meeting-action-item__body">
-        <strong>Экспорт и файлы…</strong>
-        <small>Расшифровка, итоги и запись</small>
+        <strong>{{ _("Экспорт и файлы…", "Export & files…") }}</strong>
+        <small>{{ _("Расшифровка, итоги и запись", "Transcript, AI Notes, and audio") }}</small>
       </span>
     </button>
   {% elif audio_download_available %}
@@ -25,8 +25,8 @@
        href="{{ audio_download_href }}">
       <span class="meeting-action-item__icon">{{ icons.icon("download") }}</span>
       <span class="meeting-action-item__body">
-        <strong>Скачать аудио…</strong>
-        <small>Исходная запись</small>
+        <strong>{{ _("Скачать аудио…", "Download audio…") }}</strong>
+        <small>{{ _("Исходная запись", "Original recording") }}</small>
       </span>
     </a>
   {% endif %}
@@ -35,7 +35,7 @@
             data-meeting-panel-open="details" aria-haspopup="dialog"
             aria-controls="meeting-details-dialog">
       <span class="meeting-action-item__icon">{{ icons.icon("info") }}</span>
-      <span class="meeting-action-item__body"><strong>Сведения о встрече</strong></span>
+      <span class="meeting-action-item__body"><strong>{{ _("Сведения о встрече", "Meeting details") }}</strong></span>
     </button>
   {% endif %}
   {% if reprocess_available %}
@@ -44,8 +44,8 @@
             aria-controls="processing-reprocess-dialog">
       <span class="meeting-action-item__icon">{{ icons.icon("refresh") }}</span>
       <span class="meeting-action-item__body">
-        <strong>Повторно обработать запись</strong>
-        <small>Подготовить новую версию</small>
+        <strong>{{ _("Повторно обработать запись", "Re-transcribe recording") }}</strong>
+        <small>{{ _("Подготовить новую версию", "Generate a new transcript version") }}</small>
       </span>
     </button>
   {% endif %}
@@ -64,20 +64,31 @@
           aria-busy="false">
       <div class="meeting-details-dialog__header">
         <div>
-          <h2 id="processing-reprocess-dialog-title" tabindex="-1">Подготовить новую версию?</h2>
+          <h2 id="processing-reprocess-dialog-title" tabindex="-1">{{ _("Подготовить новую версию?", "Re-transcribe this recording?") }}</h2>
           <div id="processing-reprocess-dialog-copy">
-            <p>Имена спикеров, заданные вручную, будут сброшены после успешной обработки.</p>
+            <p>{{ _("Имена спикеров, заданные вручную, будут сброшены после успешной обработки.", "Manually assigned speaker names will be reset once the new transcript is ready.") }}</p>
           </div>
         </div>
         <button type="button" class="icon-button" data-processing-reprocess-cancel
-                aria-label="Закрыть подтверждение">{{ icons.icon("x") }}</button>
+                aria-label="{{ _('Закрыть подтверждение', 'Close confirmation') }}">{{ icons.icon("x") }}</button>
+      </div>
+      <div class="manual-upload-fields">
+        <label>
+          <span>{{ _("Язык расшифровки", "Transcription language") }}</span>
+          <select name="language" data-reprocess-language>
+            <option value="">{{ _("Текущий / по умолчанию", "Keep current / default") }}</option>
+            {% for option in transcription_language_options(locale=current_locale()) %}
+            <option value="{{ option.value }}">{{ option.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
       </div>
       <p data-processing-reprocess-error role="alert" hidden></p>
       <div class="processing-recovery-actions">
-        <button type="button" class="button quiet" data-processing-reprocess-cancel>Отмена</button>
+        <button type="button" class="button quiet" data-processing-reprocess-cancel>{{ _("Отмена", "Cancel") }}</button>
         <button type="submit" class="button primary" data-processing-reprocess-submit
                 aria-describedby="processing-reprocess-dialog-copy">
-          Подготовить
+          {{ _("Подготовить", "Re-transcribe") }}
         </button>
       </div>
     </form>
@@ -90,39 +101,39 @@
           aria-labelledby="meeting-details-title">
   <div class="meeting-details-dialog__surface">
     <div class="meeting-details-dialog__header">
-      <h2 id="meeting-details-title">Сведения о встрече</h2>
+      <h2 id="meeting-details-title">{{ _("Сведения о встрече", "Meeting details") }}</h2>
       <button type="button" class="icon-button" data-meeting-panel-close
-              aria-label="Закрыть сведения">{{ icons.icon("x") }}</button>
+              aria-label="{{ _('Закрыть сведения', 'Close details') }}">{{ icons.icon("x") }}</button>
     </div>
     <section class="meeting-details-section" aria-labelledby="meeting-details-files-title">
-      <h3 id="meeting-details-files-title">Файлы</h3>
+      <h3 id="meeting-details-files-title">{{ _("Файлы", "Files") }}</h3>
       {{ artifacts }}
       {% if export_dialog_available and (content_export_available or audio_download_available) %}
       <button type="button" class="button quiet" data-export-dialog-open aria-haspopup="dialog"
-              aria-controls="content-export-dialog">Экспорт и файлы…</button>
+              aria-controls="content-export-dialog">{{ _("Экспорт и файлы…", "Export & files…") }}</button>
       {% endif %}
     </section>
     <details class="meeting-details-more">
-      <summary>Дополнительные сведения</summary>
+      <summary>{{ _("Дополнительные сведения", "More details") }}</summary>
       <div class="meeting-details-more__content">
         {{ revision_status }}
         {{ calendar_context }}
         <section class="meeting-details-section" aria-labelledby="meeting-details-speakers-title">
-          <h3 id="meeting-details-speakers-title">Спикеры</h3>
+          <h3 id="meeting-details-speakers-title">{{ _("Спикеры", "Speakers") }}</h3>
           {{ speaker_lanes }}
         </section>
         <section class="meeting-details-section" aria-labelledby="meeting-details-activity-title">
-          <h3 id="meeting-details-activity-title">Активность</h3>
+          <h3 id="meeting-details-activity-title">{{ _("Активность", "Activity") }}</h3>
           {{ activity }}
         </section>
       </div>
     </details>
     <section class="meeting-details-section meeting-details-boundary"
              aria-labelledby="meeting-details-boundary-title">
-      <h3 id="meeting-details-boundary-title">Удаление и копии</h3>
+      <h3 id="meeting-details-boundary-title">{{ _("Удаление и копии", "Deletion & copies") }}</h3>
       <p class="truth-copy" data-boundary-copy="{{ deletion_truth_copy }}">{{ deletion_truth_text }}</p>
       {% if deletion_report_href %}
-        <a class="mini-link" href="{{ deletion_report_href }}">Отчет об удалении</a>
+        <a class="mini-link" href="{{ deletion_report_href }}">{{ _("Отчет об удалении", "Deletion report") }}</a>
       {% endif %}
     </section>
   </div>

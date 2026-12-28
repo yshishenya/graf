@@ -33,18 +33,19 @@
 <span class="cabinet-badge cabinet-badge--{{ state }}" data-state="{{ state }}">{{ label }}</span>
 {%- endmacro %}
 
-{% macro tooltip(id, body, label="Подробнее", windows_copy="") -%}
+{% macro tooltip(id, body, label=None, windows_copy="") -%}
+{% set effective_label = label if label is not none else _("Подробнее", "More info") %}
 <span class="cabinet-tooltip" data-state="normal">
-  <button class="cabinet-tooltip__trigger" type="button" aria-label="{{ label }}" aria-describedby="{{ id }}" popovertarget="{{ id }}">{{ icons.icon("info") }}</button>
+  <button class="cabinet-tooltip__trigger" type="button" aria-label="{{ effective_label }}" aria-describedby="{{ id }}" popovertarget="{{ id }}">{{ icons.icon("info") }}</button>
   <span class="cabinet-tooltip__body" id="{{ id }}" role="tooltip" popover="auto"{% if windows_copy %} data-platform-copy="{{ windows_copy }}"{% endif %}>{{ body }}</span>
 </span>
 {%- endmacro %}
 
 {% macro theme_picker(selected="system") -%}
 <fieldset class="theme-picker">
-  <legend class="field-label">Тема</legend>
+  <legend class="field-label">{{ _("Тема", "Theme") }}</legend>
   <div class="theme-picker__options">
-    {% for value, label, icon_name in [("light", "Светлая", "sun"), ("dark", "Темная", "moon"), ("system", "Системная", "laptop")] %}
+    {% for value, label, icon_name in [("light", _("Светлая", "Light"), "sun"), ("dark", _("Темная", "Dark"), "moon"), ("system", _("Системная", "System"), "laptop")] %}
     <label class="theme-picker__option">
       <input type="radio" name="theme" value="{{ value }}"{% if selected == value %} checked{% endif %}>
       <span>{{ icons.icon(icon_name) }}<span>{{ label }}</span></span>
@@ -63,6 +64,6 @@
 
 {% macro billing_member_quota_notice(plan_code, threshold, reset_label) -%}
   {% if plan_code|default(None) == "free" and threshold|default("normal") in ["approaching", "exhausted"] %}
-  <p class="notice notice--warning" role="status" aria-live="polite">{% if threshold == "approaching" %}Лимит обработки скоро закончится.{% else %}Лимит обработки исчерпан: новая обработка, в том числе без сохранения аудио, недоступна.{% endif %} Дождитесь сброса {{ reset_label|default("лимита", true) }} или обратитесь к плательщику для смены тарифа.</p>
+  <p class="notice notice--warning" role="status" aria-live="polite">{% if threshold == "approaching" %}{{ _("Лимит обработки скоро закончится.", "Processing limit is almost reached.") }}{% else %}{{ _("Лимит обработки исчерпан: новая обработка, в том числе без сохранения аудио, недоступна.", "Processing limit reached: new processing, including without audio storage, is unavailable.") }}{% endif %} {% if reset_label %}{{ _("Дождитесь сброса {reset} или обратитесь к плательщику для смены тарифа.", "Wait for the limit to reset on {reset}, or contact your billing owner to upgrade.", reset=reset_label) }}{% else %}{{ _("Дождитесь сброса лимита или обратитесь к плательщику для смены тарифа.", "Wait for the limit to reset, or contact your billing owner to upgrade.") }}{% endif %}</p>
   {% endif %}
 {%- endmacro %}

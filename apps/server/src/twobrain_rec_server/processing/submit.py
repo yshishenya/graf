@@ -22,10 +22,16 @@ from twobrain_rec_server.config import Settings
 from twobrain_rec_server.db.models import (
     MediaRevision,
     MediaScribeJob,
+    Meeting,
     PlaybackNormalizationJob,
     ProcessingWorkflow,
     TrackArtifact,
+    UserIdentity,
     Workspace,
+)
+from twobrain_rec_server.domain.languages import (
+    DEFAULT_TRANSCRIPTION_LANGUAGE,
+    normalize_transcription_language,
 )
 from twobrain_rec_server.domain.statuses import (
     MediaScribeJobStatus,
@@ -461,6 +467,27 @@ async def _complete_provider_submission(
     return SubmitProcessingResult(job=job, submitted=True)
 
 
+async def _resolve_requested_transcription_language(
+    db: AsyncSession,
+    workflow: ProcessingWorkflow,
+) -> str | None:
+    if workflow.requested_language:
+        return normalize_transcription_language(workflow.requested_language)
+    meeting = await db.get(Meeting, workflow.meeting_id)
+    if meeting is not None:
+        if meeting.requested_language:
+            return normalize_transcription_language(meeting.requested_language)
+        if meeting.created_by_user_id is not None:
+            owner = await db.get(UserIdentity, meeting.created_by_user_id)
+            if (
+                owner is not None
+                and owner.transcription_language
+                and owner.transcription_language != DEFAULT_TRANSCRIPTION_LANGUAGE
+            ):
+                return normalize_transcription_language(owner.transcription_language)
+    return None
+
+
 async def submit_to_mediascribe(
     *,
     db: AsyncSession,
@@ -607,6 +634,7 @@ async def submit_to_mediascribe(
         )
         raise ProcessingUsageUnavailable(BLOCKED_FREE_PROCESSING_EXHAUSTED)
 
+    requested_language = await _resolve_requested_transcription_language(db, workflow)
     try:
         job = await store.upsert_mediascribe_job(
             db,
@@ -616,6 +644,7 @@ async def submit_to_mediascribe(
             source_fingerprint=workflow.source_fingerprint,
             diarize=settings.mediascribe_diarize,
             summarize=settings.mediascribe_summarize,
+            requested_language=requested_language,
         )
     except ProcessingLifecycleBlocked as exc:
         if str(exc) == "processing_request_fingerprint_conflict":
@@ -713,6 +742,11 @@ async def submit_to_mediascribe(
                             num_speakers=job.num_speakers,
                             speaker_count_mode=job.speaker_count_mode,
                             idempotency_key=job.idempotency_key,
+                            **(
+                                {"language": job.requested_language}
+                                if job.requested_language
+                                else {}
+                            ),
                         ),
                     )
                 )

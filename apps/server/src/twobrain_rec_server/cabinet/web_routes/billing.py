@@ -196,6 +196,7 @@ from twobrain_rec_server.db.tenant_context import (
     apply_tenant_context,
     apply_tenant_scope,
 )
+from twobrain_rec_server.i18n import current_ui_lang, t
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
 )
@@ -867,7 +868,7 @@ def trial_remaining_label(*, trial_ends_at: datetime | None, now: datetime) -> s
         return None
     days, remainder = divmod(remaining_seconds, 86_400)
     hours = remainder // 3_600
-    return f"{days} дн. {hours} ч."
+    return t("{days} дн. {hours} ч.", "{days}d {hours}h", days=days, hours=hours)
 
 
 def trial_phase(*, trial_ends_at: datetime | None, now: datetime) -> str | None:
@@ -942,14 +943,18 @@ def checkout_preview_labels(
 ) -> dict[str, str]:
     """Build safe Russian labels for the server-calculated checkout summary."""
     discount_minor = preview.list_amount_minor - preview.payable_amount_minor
-    discount_label = "Без скидки"
+    discount_label = t("Без скидки", "No discount")
     if discount_minor > 0 and discount_percent is not None:
-        source_label = "реферальная скидка, " if discount_source == "referral" else ""
+        source_label = (
+            t("реферальная скидка, ", "referral discount, ")
+            if discount_source == "referral"
+            else ""
+        )
         discount_label = (
             f"−{_billing_price_label(discount_minor)} ({source_label}{discount_percent}%)"
         )
     return {
-        "cycle_label": "месяц" if preview.cycle == "month" else "год",
+        "cycle_label": t("месяц", "month") if preview.cycle == "month" else t("год", "year"),
         "list_amount_label": _billing_price_label(preview.list_amount_minor) or "—",
         "discount_label": discount_label,
         "payable_amount_label": _billing_price_label(preview.payable_amount_minor) or "—",
@@ -995,37 +1000,48 @@ def _annual_saving_label(
     if saving <= 0:
         return None
     percent = round(saving / (monthly_amount_minor * 12) * 100)
-    return f"Экономия {_billing_price_label(saving)} ({percent}%)"
+    return t(
+        "Экономия {amount} ({percent}%)",
+        "Save {amount} ({percent}%)",
+        amount=_billing_price_label(saving),
+        percent=percent,
+    )
 
 
 def _operation_state_label(state: str | None) -> str:
     return {
-        "scheduled": "Платеж подготовлен",
-        "provider_pending": "Ожидаем подтверждение ЮKassa",
-        "sent": "Платеж отправлен в ЮKassa",
-        "processing": "ЮKassa обрабатывает платеж",
-        "unknown": "Проверяем результат платежа",
-        "pending_reconciliation": "Проверяем результат оплаты",
-        "reconciliation_gap": "Проверяем результат оплаты",
-        "manual_resolution": "Проверяем результат оплаты",
-        "provider_key_expired": "Продолжить эту оплату уже нельзя",
-        "observation_expired": "Срок проверки платежа истек",
-        "method_required": "Нужен способ оплаты",
-        "succeeded": "Платеж подтвержден",
-        "succeeded_refused": "Оплата получена. Проверяем доступ",
-        "canceled": "Платеж отменен",
-        "failed": "Платеж не выполнен",
-    }.get(state or "", "Статус уточняется")
+        "scheduled": t("Платеж подготовлен", "Payment prepared"),
+        "provider_pending": t("Ожидаем подтверждение ЮKassa", "Waiting for YooKassa confirmation"),
+        "sent": t("Платеж отправлен в ЮKassa", "Payment sent to YooKassa"),
+        "processing": t("ЮKassa обрабатывает платеж", "YooKassa is processing the payment"),
+        "unknown": t("Проверяем результат платежа", "Checking payment result"),
+        "pending_reconciliation": t("Проверяем результат оплаты", "Checking payment result"),
+        "reconciliation_gap": t("Проверяем результат оплаты", "Checking payment result"),
+        "manual_resolution": t("Проверяем результат оплаты", "Checking payment result"),
+        "provider_key_expired": t(
+            "Продолжить эту оплату уже нельзя",
+            "This payment session can no longer be continued",
+        ),
+        "observation_expired": t("Срок проверки платежа истек", "Payment check window expired"),
+        "method_required": t("Нужен способ оплаты", "Payment method required"),
+        "succeeded": t("Платеж подтвержден", "Payment confirmed"),
+        "succeeded_refused": t(
+            "Оплата получена. Проверяем доступ",
+            "Payment received. Verifying access",
+        ),
+        "canceled": t("Платеж отменен", "Payment canceled"),
+        "failed": t("Платеж не выполнен", "Payment failed"),
+    }.get(state or "", t("Статус уточняется", "Checking status"))
 
 
 def _invoice_status_label(status: str) -> str:
     return {
-        "pending": "Ожидает подтверждения",
-        "succeeded": "Оплачен",
-        "canceled": "Отменен",
-        "failed": "Не выполнен",
-        "unknown": "Проверяем результат",
-    }.get(status, "Статус уточняется")
+        "pending": t("Ожидает подтверждения", "Pending confirmation"),
+        "succeeded": t("Оплачен", "Paid"),
+        "canceled": t("Отменен", "Canceled"),
+        "failed": t("Не выполнен", "Failed"),
+        "unknown": t("Проверяем результат", "Checking status"),
+    }.get(status, t("Статус уточняется", "Checking status"))
 
 
 def _receipt_registration_state(value: object) -> ReceiptState:
@@ -1052,42 +1068,67 @@ def _receipt_contact_action_url(request, *, next_path):
 def _renewal_notice(subscription, *, unresolved=False):
     """Explain existing renewal blockers without changing their resolution."""
     if unresolved:
-        message = (
+        message = t(
             "Проверяем результат предыдущего списания. "
-            "Новый платеж не будет создан до завершения проверки"
+            "Новый платеж не будет создан до завершения проверки",
+            "Checking the result of your previous charge. "
+            "No new payment will be created until verification finishes",
         )
         if not subscription.recurring_allowed:
-            message += (
+            message += t(
                 ". Автопродление отключено. Новые автоматические попытки запрещены; "
-                "прежний платеж продолжает проверяться"
+                "прежний платеж продолжает проверяться",
+                ". Auto-renewal is off. No new automatic charges will be attempted; "
+                "the previous payment is still being verified",
             )
-        return message, "/billing/history#billing-help", "Проверить результат"
+        return message, "/billing/history#billing-help", t("Проверить результат", "Check status")
     resolution = subscription.renewal_resolution if subscription else None
     cycle = "year" if subscription and subscription.cycle == "year" else "month"
     return {
         "method_required": (
-            "Автопродление приостановлено. Проверьте способ оплаты.",
-            "/billing/payment-method", "Проверить способ оплаты",
+            t(
+                "Автопродление приостановлено. Проверьте способ оплаты.",
+                "Auto-renewal is paused. Please check your payment method.",
+            ),
+            "/billing/payment-method",
+            t("Проверить способ оплаты", "Check payment method"),
         ),
         "receipt_contact_required": (
-            "Автопродление приостановлено: нужен адрес для чека из подтвержденной оплаты. "
-            "Оплатите следующий период вручную; оплаченный остаток сохранится.",
-            f"/billing/checkout?cycle={cycle}", "Оплатить следующий период вручную",
+            t(
+                "Автопродление приостановлено: нужен адрес для чека из подтвержденной оплаты. "
+                "Оплатите следующий период вручную; оплаченный остаток сохранится.",
+                "Auto-renewal is paused: a receipt email from a confirmed payment is required. "
+                "Pay for the next period manually; your remaining paid time will be preserved.",
+            ),
+            f"/billing/checkout?cycle={cycle}",
+            t("Оплатить следующий период вручную", "Pay for next period manually"),
         ),
         "price_changed": (
-            "Цена тарифа или хранения изменилась. Автопродление приостановлено до подтверждения новых условий.",
-            "/billing/storage", "Проверить новую цену",
+            t(
+                "Цена тарифа или хранения изменилась. Автопродление приостановлено до подтверждения новых условий.",
+                "Plan or storage pricing has changed. Auto-renewal is paused until you confirm the updated terms.",
+            ),
+            "/billing/storage",
+            t("Проверить новую цену", "Review updated price"),
         ),
     }.get(resolution, (None, None, None))
 
 
-def _capacity_label(capacity_bytes: int) -> str:
+def _capacity_label(capacity_bytes: int, *, locale: str | None = None) -> str:
     value = float(capacity_bytes)
-    for unit in ("байт", "КБ", "МБ", "ГБ", "ТБ"):
-        if round(value, 2) < 1000 or unit == "ТБ":
+    is_en = (
+        locale.lower().startswith("en")
+        if locale is not None
+        else current_ui_lang() == "en"
+    )
+    units = ("B", "KB", "MB", "GB", "TB") if is_en else ("байт", "КБ", "МБ", "ГБ", "ТБ")
+    for unit in units:
+        if round(value, 2) < 1000 or unit == units[-1]:
             break
         value /= 1000
-    label = f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    label = f"{value:.2f}".rstrip("0").rstrip(".")
+    if not is_en:
+        label = label.replace(".", ",")
     return f"{label} {unit}"
 
 
@@ -1097,36 +1138,39 @@ def _exact_bytes_label(value: int) -> str:
 
 def _storage_threshold_label(value: str) -> str:
     return {
-        "normal": "В норме",
-        "80%": "Заполнено на 80%",
-        "95%": "Заполнено на 95%",
-        "full": "Заполнено",
-        "over_capacity": "Превышена емкость",
-    }.get(value, "Состояние уточняется")
+        "normal": t("В норме", "Normal"),
+        "80%": t("Заполнено на 80%", "80% full"),
+        "95%": t("Заполнено на 95%", "95% full"),
+        "full": t("Заполнено", "Full"),
+        "over_capacity": t("Превышена емкость", "Over capacity"),
+    }.get(value, t("Состояние уточняется", "Checking status"))
 
 
 def _processing_threshold_label(value: str) -> str:
     return {
-        "normal": "В норме",
-        "approaching": "Приближается к лимиту",
-        "exhausted": "Лимит исчерпан",
-    }.get(value, "Состояние уточняется")
+        "normal": t("В норме", "Normal"),
+        "approaching": t("Приближается к лимиту", "Approaching limit"),
+        "exhausted": t("Лимит исчерпан", "Limit reached"),
+    }.get(value, t("Состояние уточняется", "Checking status"))
 
 
 def _payment_method_kind_label(value: str | None) -> str | None:
     return {
-        "bank_card": "Банковская карта",
-        "sbp": "СБП",
-    }.get(value, "Способ оплаты уточняется" if value else None)
+        "bank_card": t("Банковская карта", "Bank card"),
+        "sbp": t("СБП", "SBP"),
+    }.get(
+        value,
+        t("Способ оплаты уточняется", "Checking payment method") if value else None,
+    )
 
 
 def _promotion_state_label(state: str) -> str:
     return {
-        "reserved": "Зарезервирован для оплаты",
-        "redeemed": "Применен",
-        "released": "Освобожден после отмены оплаты",
-        "expired": "Истек",
-    }.get(state, "Статус уточняется")
+        "reserved": t("Зарезервирован для оплаты", "Reserved for payment"),
+        "redeemed": t("Применен", "Applied"),
+        "released": t("Освобожден после отмены оплаты", "Released after payment cancellation"),
+        "expired": t("Истек", "Expired"),
+    }.get(state, t("Статус уточняется", "Checking status"))
 
 
 async def _billing_rate_limited_response(
@@ -1135,7 +1179,7 @@ async def _billing_rate_limited_response(
     tenant_scope: TenantScope,
     principal: AuthenticatedPrincipal,
     action: str,
-    message: str = "Слишком много попыток. Попробуйте позже.",
+    message: str | None = None,
 ) -> HTMLResponse | None:
     sessionmaker = getattr(request.app.state, "db_sessionmaker", None)
     if sessionmaker is None:
@@ -1149,7 +1193,15 @@ async def _billing_rate_limited_response(
     )
     if retry_after is None:
         return None
-    response = HTMLResponse(message, status_code=429)
+    resolved_message = (
+        message
+        if message is not None
+        else t(
+            "Слишком много попыток. Попробуйте позже.",
+            "Too many attempts. Please try again later.",
+        )
+    )
+    response = HTMLResponse(resolved_message, status_code=429)
     response.headers["Retry-After"] = str(retry_after)
     response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -1212,14 +1264,21 @@ async def _load_checkout_promo(
         query = query.with_for_update()
     campaign = await db.scalar(query)
     if campaign is None:
-        raise PromoError("Промокод не распознан")
+        raise PromoError(t("Промокод не распознан", "Promo code not recognized"))
     policy = campaign.policy_snapshot or {}
     # Legacy public promotions apply only to the original tariff checkout.
     purposes = policy.get("purposes", ["initial_checkout"])
     if not isinstance(purposes, list) or purpose not in purposes:
-        raise PromoError("Промокод не подходит для этой покупки")
+        raise PromoError(
+            t("Промокод не подходит для этой покупки", "Promo code is not eligible for this purchase")
+        )
     if policy.get("workspace_id") not in {None, str(workspace_id)}:
-        raise PromoError("Промокод недоступен для этого пространства")
+        raise PromoError(
+            t(
+                "Промокод недоступен для этого пространства",
+                "Promo code is not available for this workspace",
+            )
+        )
     try:
         await validate_acceptance_campaign(db, policy=policy, workspace_id=workspace_id, now=now)
     except PurchaseError as exc:
@@ -1443,7 +1502,7 @@ def _storage_choices(base, prices, *, cycle, capacity, requested_packages=None):
                 "label": _capacity_label(size),
                 "addon_label": _billing_price_label(price.amount_minor if price else 0),
                 "total_label": _billing_price_label(base.amount_minor + (price.amount_minor if price else 0)),
-                "cycle_label": "месяц" if base.cycle == "month" else "год",
+                "cycle_label": t("месяц", "month") if base.cycle == "month" else t("год", "year"),
             })
     selected = storage_package_count(max(PERSONAL_STORAGE_BYTES, capacity))
     selected = next((option["package_count"] for option in options
@@ -1642,7 +1701,7 @@ async def billing_overview_page(
             "amount_label": _billing_amount_label(
                 latest_invoice.amount_minor, latest_invoice.currency
             )
-            or "Сумма недоступна",
+            or t("Сумма недоступна", "Amount unavailable"),
             "created_at_label": _billing_datetime_label(latest_invoice.created_at),
             "status_label": _invoice_status_label(latest_invoice.status),
             "payment_method_label": mask_payment_method(
@@ -1690,18 +1749,18 @@ async def billing_overview_page(
         else _billing_amount_label(
             current_catalog.amount_minor if current_catalog is not None else None
         )
-        or "Сумма уточняется"
+        or t("Сумма уточняется", "Checking amount")
     )
     current_cycle_label = (
-        "без оплаты"
+        t("без оплаты", "free")
         if plan_code == "free"
-        else "7 дней"
+        else t("7 дней", "7 days")
         if plan_code == "trial"
-        else "в год"
+        else t("в год", "per year")
         if current_cycle == "year"
-        else "в месяц"
+        else t("в месяц", "per month")
         if current_cycle == "month"
-        else "период уточняется"
+        else t("период уточняется", "checking period")
     )
     recurring_next_charge_label = None
     next_charge_is_nominal_first = False
@@ -1759,7 +1818,7 @@ async def billing_overview_page(
                 else "RUB",
             )
         else:
-            recurring_next_charge_label = "не запланировано"
+            recurring_next_charge_label = t("не запланировано", "not scheduled")
             next_catalog = approved_catalog.get(current_cycle)
             if next_catalog is not None:
                 try:
@@ -1776,7 +1835,10 @@ async def billing_overview_page(
         "pending",
         "unknown",
     }:
-        recurring_next_charge_label = "проверяем результат предыдущего списания"
+        recurring_next_charge_label = t(
+            "проверяем результат предыдущего списания",
+            "checking the result of your previous charge",
+        )
     trial_activation = None
     if db is not None and subscription is not None and billing_owner and plan_code == "trial":
         trial_activation = await db.scalar(
@@ -1810,7 +1872,7 @@ async def billing_overview_page(
         or renewal["renewal_resolution"] in {"pending", "unknown", "unknown_pending"}
     )
     content = _page_shell(
-        "Тариф и оплата",
+        t("Тариф и оплата", "Plan & Billing"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -1872,7 +1934,7 @@ async def billing_overview_page(
             max(0, FREE_PROCESSING_SECONDS - processing_used - processing_reserved)
         ),
         processing_reset_at_label=format_user_datetime(window_end, show_zone=True),
-        free_processing_limit_label="300 минут",
+        free_processing_limit_label=t("300 минут", "300 minutes"),
         processing_usage_freshness=window.freshness_state
         if window is not None
         else ("unavailable" if db is None else "fresh"),
@@ -1997,7 +2059,9 @@ async def billing_plans_page(
             else descriptor.annual_amount_minor
         )
         processing_label = (
-            format_duration(FREE_PROCESSING_SECONDS) if code == "free" else "Без лимита"
+            format_duration(FREE_PROCESSING_SECONDS)
+            if code == "free"
+            else t("Без лимита", "Unlimited")
         )
         plans.append(
             {
@@ -2026,7 +2090,7 @@ async def billing_plans_page(
             }
         )
     content = _page_shell(
-        "Тарифы",
+        t("Тарифы", "Plans"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -2092,13 +2156,23 @@ async def billing_discounts_page(
             cycle = snapshot.get("cycle") if isinstance(snapshot, dict) else None
             redemptions.append(
                 {
-                    "discount_label": f"Скидка {redemption.discount_percent}%",
+                    "discount_label": t(
+                        "Скидка {percent}%",
+                        "{percent}% discount",
+                        percent=redemption.discount_percent,
+                    ),
                     "state_label": _promotion_state_label(redemption.state),
-                    "cycle_label": "Год" if cycle == "year" else "Месяц" if cycle == "month" else "",
+                    "cycle_label": (
+                        t("Год", "Annual")
+                        if cycle == "year"
+                        else t("Месяц", "Monthly")
+                        if cycle == "month"
+                        else ""
+                    ),
                 }
             )
     content = _page_shell(
-        "Скидки",
+        t("Скидки", "Discounts"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -2368,7 +2442,7 @@ async def billing_checkout_status_page(
         }
     )
     content = _page_shell(
-        "Статус платежа",
+        t("Статус платежа", "Payment status"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -2383,7 +2457,7 @@ async def billing_checkout_status_page(
             "created_at_label": _billing_datetime_label(invoice.created_at),
         },
         amount_label=_billing_amount_label(invoice.amount_minor, invoice.currency)
-        or "Сумма недоступна",
+        or t("Сумма недоступна", "Amount unavailable"),
         operation_state=operation_state,
         creation_rejected=creation_rejected,
         recurring_not_available=recurring_not_available,
@@ -2869,7 +2943,7 @@ async def billing_usage_page(
             reserved_bytes=reserved_bytes,
         )
     content = _page_shell(
-        "Использование и хранение",
+        t("Использование и хранение", "Usage & storage"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -2884,7 +2958,7 @@ async def billing_usage_page(
         processing_reserved=processing_reserved,
         processing_used_label=format_duration(processing_used),
         processing_reserved_label=format_duration(processing_reserved),
-        free_processing_limit_label="300 минут",
+        free_processing_limit_label=t("300 минут", "300 minutes"),
         processing_threshold=classify_free_processing(
             committed_seconds=processing_used + processing_reserved
         ),
@@ -2986,7 +3060,7 @@ async def billing_payment_method_page(
             )
         )
     content = _page_shell(
-        "Способ оплаты",
+        t("Способ оплаты", "Payment method"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -3071,7 +3145,7 @@ async def billing_storage_page(
 ) -> HTMLResponse:
     if db is None:
         content = _page_shell(
-            "Увеличение хранилища",
+            t("Увеличение хранилища", "Storage upgrade"),
             embedded=_is_embedded_request(request),
             profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
             active_nav="settings",
@@ -3129,7 +3203,7 @@ async def billing_storage_page(
     selected_package_count = storage_choices["selected_package_count"]
     receipt_contact = await _verified_receipt_contact(db, principal.user_id)
     content = _page_shell(
-        "Увеличение хранилища",
+        t("Увеличение хранилища", "Storage upgrade"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -3149,7 +3223,10 @@ async def billing_storage_page(
         receipt_contact_action_url=_receipt_contact_action_url(
             request, next_path=f"/billing/storage?package_count={selected_package_count}",
         ),
-        receipt_contact_message="Подтвердите email для чека в аккаунте, затем вернитесь к выбору места.",
+        receipt_contact_message=t(
+            "Подтвердите email для чека в аккаунте, затем вернитесь к выбору места.",
+            "Verify your receipt email in Account settings, then return to select storage.",
+        ),
         storage_timeline=[
             {
                 "start": _billing_datetime_label(item["starts_at"]),
@@ -3567,14 +3644,17 @@ async def billing_checkout_page(
             period_label = (
                 f"{format_user_datetime(period_start, show_zone=True)} — {format_user_datetime(period_end, show_zone=True)}"
                 if period_start > now
-                else "Месяц после подтверждения оплаты"
+                else t("Месяц после подтверждения оплаты", "1 month from payment confirmation")
                 if checkout_cycle == "month"
-                else "Год после подтверждения оплаты"
+                else t("Год после подтверждения оплаты", "1 year from payment confirmation")
             )
             next_attempt_label = (
                 format_user_datetime(period_end - timedelta(hours=72), show_zone=True)
                 if period_start > now
-                else "За 3 дня до конца оплаченного периода; точная дата появится после оплаты"
+                else t(
+                    "За 3 дня до конца оплаченного периода; точная дата появится после оплаты",
+                    "3 days before the end of the paid period; exact date appears after payment",
+                )
             )
             checkout_preview_data = checkout_preview_labels(
                 preview,
@@ -3585,9 +3665,12 @@ async def billing_checkout_page(
         except (PromoError, PurchaseError) as exc:
             promo_preview_error = str(exc)
         except ValueError:
-            promo_preview_error = "Промокод временно недоступен. Проверьте код позже."
+            promo_preview_error = t(
+                "Промокод временно недоступен. Проверьте код позже.",
+                "Promo codes are temporarily unavailable. Please try again later.",
+            )
     content = _page_shell(
-        "Выбор тарифа",
+        t("Выбор тарифа", "Plan checkout"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -3634,7 +3717,10 @@ async def billing_checkout_page(
         receipt_contact_action_url=_receipt_contact_action_url(
             request, next_path=f"/billing/checkout?cycle={checkout_cycle}",
         ),
-        receipt_contact_message="Подтвердите email для чека в аккаунте, затем вернитесь к оформлению.",
+        receipt_contact_message=t(
+            "Подтвердите email для чека в аккаунте, затем вернитесь к оформлению.",
+            "Verify your receipt email in Account settings, then return to checkout.",
+        ),
         receipt_contact_label=_masked_receipt_contact(receipt_contact),
     )
     response = cabinet_html_response(content)
@@ -4322,14 +4408,23 @@ async def billing_history_page(
                     "safe_number": invoice.safe_number,
                     "created_at_label": _billing_datetime_label(invoice.created_at),
                     "amount_label": _billing_amount_label(invoice.amount_minor, invoice.currency)
-                    or "Сумма недоступна",
+                    or t("Сумма недоступна", "Amount unavailable"),
                     "status": invoice.status,
                     "status_label": _invoice_status_label(invoice.status),
-                    "cycle_label": "Год" if snapshot.get("cycle") == "year" else "Месяц",
+                    "cycle_label": (
+                        t("Год", "Annual")
+                        if snapshot.get("cycle") == "year"
+                        else t("Месяц", "Monthly")
+                    ),
                     "purpose_label": purchase_purpose_label(snapshot),
-                    "service_label": "Оплата подтверждена; услуга требует сверки"
-                    if snapshot.get("service_resolution")
-                    else None,
+                    "service_label": (
+                        t(
+                            "Оплата подтверждена; услуга требует сверки",
+                            "Payment confirmed; service activation needs review",
+                        )
+                        if snapshot.get("service_resolution")
+                        else None
+                    ),
                     "service_period_label": (
                         _billing_datetime_label(snapshot.get("service_starts_at"))
                         + " — "
@@ -4345,25 +4440,37 @@ async def billing_history_page(
                     if snapshot.get("planned_service_starts_at") and snapshot.get("planned_service_ends_at")
                     else None,
                     "discount_label": (
-                        f"Скидка {snapshot.get('discount_percent')}%"
+                        t(
+                            "Скидка {percent}%",
+                            "{percent}% discount",
+                            percent=snapshot.get("discount_percent"),
+                        )
                         if isinstance(snapshot.get("discount_percent"), int)
-                        else ("Реферальная скидка" if snapshot.get("referral_discount") else None)
+                        else (
+                            t("Реферальная скидка", "Referral discount")
+                            if snapshot.get("referral_discount")
+                            else None
+                        )
                     ),
                     "payment_method_label": mask_payment_method(
                         snapshot.get("payment_method_label")
                         if can_manage and isinstance(snapshot.get("payment_method_label"), str)
                         else None
                     ),
-                    "receipt_label": receipt_label(receipt_state) if can_manage else "Чек доступен плательщику",
+                    "receipt_label": (
+                        receipt_label(receipt_state)
+                        if can_manage
+                        else t("Чек доступен плательщику", "Receipt visible to billing owner")
+                    ),
                     "detail_url": f"/billing/invoices/{invoice.safe_number}",
                     "status_url": _checkout_status_location(invoice.safe_number)
                     if can_manage and invoice.status in {"pending", "unknown", "manual_resolution", "failed", "canceled"} else None,
-                    "status_action_label": "Открыть статус платежа",
+                    "status_action_label": t("Открыть статус платежа", "Open payment status"),
                     "refund_mailto": refund_mailto,
                 }
             )
     content = _page_shell(
-        "История платежей",
+        t("История платежей", "Payment history"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -4526,7 +4633,7 @@ async def billing_invoice_detail_page(
     )
     segments = snapshot.get("storage_segments")
     content = _page_shell(
-        "Платеж",
+        t("Платеж", "Payment"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -4541,13 +4648,18 @@ async def billing_invoice_detail_page(
             "created_at": invoice.created_at,
             "created_at_label": _billing_datetime_label(invoice.created_at),
             "amount_label": _billing_amount_label(invoice.amount_minor, invoice.currency)
-            or "Сумма недоступна",
+            or t("Сумма недоступна", "Amount unavailable"),
             "status": invoice.status,
             "status_url": _checkout_status_location(invoice.safe_number)
             if can_manage and invoice.status in {"pending", "unknown", "manual_resolution", "failed", "canceled"} else None,
-            "status_action_label": "Открыть статус платежа",
-            "cycle_label": "Год" if snapshot.get("cycle") == "year" else "Месяц"
-            if snapshot.get("cycle") == "month" else "Период не указан",
+            "status_action_label": t("Открыть статус платежа", "Open payment status"),
+            "cycle_label": (
+                t("Год", "Annual")
+                if snapshot.get("cycle") == "year"
+                else t("Месяц", "Monthly")
+                if snapshot.get("cycle") == "month"
+                else t("Период не указан", "Period not specified")
+            ),
             "purpose_label": purchase_purpose_label(snapshot),
             "capacity_label": _invoice_capacity_label(snapshot),
             "storage_intervals": [
@@ -4559,18 +4671,31 @@ async def billing_invoice_detail_page(
                 if isinstance(item, dict)
                 and type(item.get("capacity_bytes")) is int and item["capacity_bytes"] > 0
             ],
-            "service_label": "Оплата подтверждена; услуга требует сверки"
-            if snapshot.get("service_resolution")
-            else None,
+            "service_label": (
+                t(
+                    "Оплата подтверждена; услуга требует сверки",
+                    "Payment confirmed; service activation needs review",
+                )
+                if snapshot.get("service_resolution")
+                else None
+            ),
             "service_period_short_label": short_period,
             "service_period_label": exact_period,
             "planned_service_period_short_label": planned_short_period,
             "planned_service_period_label": planned_exact_period,
             "status_label": _invoice_status_label(invoice.status),
             "discount_label": (
-                f"Скидка {snapshot.get('discount_percent')}%"
+                t(
+                    "Скидка {percent}%",
+                    "{percent}% discount",
+                    percent=snapshot.get("discount_percent"),
+                )
                 if type(snapshot.get("discount_percent")) is int and 0 < snapshot["discount_percent"] <= 100
-                else ("Реферальная скидка" if snapshot.get("referral_discount") else None)
+                else (
+                    t("Реферальная скидка", "Referral discount")
+                    if snapshot.get("referral_discount")
+                    else None
+                )
             ),
             "payment_method_label": mask_payment_method(
                 snapshot.get("payment_method_label")
@@ -4578,7 +4703,11 @@ async def billing_invoice_detail_page(
                 else None
             ),
             "receipt_contact_label": _masked_receipt_contact(invoice.receipt_contact_snapshot) if can_manage else None,
-            "receipt_label": receipt_label(receipt_state) if can_refresh else "Чек доступен плательщику",
+            "receipt_label": (
+                receipt_label(receipt_state)
+                if can_refresh
+                else t("Чек доступен плательщику", "Receipt visible to billing owner")
+            ),
             "receipt_url": receipt_url,
             "receipt_refresh_failed": can_refresh
             and invoice.status == "succeeded"
@@ -4597,7 +4726,7 @@ async def _purchase_error_page(
     action_url=None, action_label=None,
 ):
     content = _page_shell(
-        "Подтверждение покупки",
+        t("Подтверждение покупки", "Confirm purchase"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -4621,7 +4750,7 @@ async def _render_purchase_quote(request, tenant_scope, principal, db, bound_quo
     )
     next_storage_amount = next_storage_price.get("amount_minor", 0)
     content = _page_shell(
-        "Подтверждение покупки",
+        t("Подтверждение покупки", "Confirm purchase"),
         embedded=_is_embedded_request(request),
         profile=await get_account_profile_view(db, tenant_scope),
         active_nav="settings",
@@ -4637,14 +4766,19 @@ async def _render_purchase_quote(request, tenant_scope, principal, db, bound_quo
             if return_to == "overview"
             else f"/billing/storage?package_count={storage_package_count(value['target_capacity_bytes'])}",
         ),
-        receipt_contact_message="Подтвердите email для чека в аккаунте, затем вернитесь к покупке.",
+        receipt_contact_message=t(
+            "Подтвердите email для чека в аккаунте, затем вернитесь к покупке.",
+            "Verify your receipt email in Account settings, then return to complete your purchase.",
+        ),
         purchase={
             "quote_id": str(bound_quote.id),
             "return_to": "overview" if return_to == "overview" else "",
             "purpose": bound_quote.purpose,
-            "title": "Изменение объема хранения"
-            if bound_quote.purpose != "early_renewal"
-            else "Досрочное продление",
+            "title": (
+                t("Изменение объема хранения", "Storage capacity change")
+                if bound_quote.purpose != "early_renewal"
+                else t("Досрочное продление", "Early renewal")
+            ),
             "capacity_label": _capacity_label(value["target_capacity_bytes"]),
             "package_count": storage_package_count(value["target_capacity_bytes"]),
             "list_label": _billing_price_label(value["list_amount_minor"]),
@@ -4659,7 +4793,7 @@ async def _render_purchase_quote(request, tenant_scope, principal, db, bound_quo
             "current_capacity_label": _capacity_label(value["current_capacity_bytes"])
             if value.get("current_capacity_bytes")
             else None,
-            "cycle_label": "месяц" if value["cycle"] == "month" else "год",
+            "cycle_label": t("месяц", "month") if value["cycle"] == "month" else t("год", "year"),
             "period_label": value["period_label"],
             "next_attempt_label": value.get("next_attempt_label"),
             "timeline": [
@@ -4692,13 +4826,20 @@ async def preview_storage_purchase(
 ):
     capacity_bytes = storage_package_capacity(package_count)
     if db is None and return_to == "overview":
-        request.state.storage_preview_error = "Данные хранилища временно недоступны. Попробуйте позже."
+        request.state.storage_preview_error = t(
+            "Данные хранилища временно недоступны. Попробуйте позже.",
+            "Storage data is temporarily unavailable. Please try again later.",
+        )
         response = await billing_overview_page(request, tenant_scope, principal, db)
         response.status_code = 409
         return response
     if db is None:
         return await _purchase_error_page(
-            request, tenant_scope, principal, db, "Оплата временно недоступна"
+            request,
+            tenant_scope,
+            principal,
+            db,
+            t("Оплата временно недоступна", "Billing is temporarily unavailable"),
         )
     try:
         require_billing_enabled(
@@ -4712,7 +4853,9 @@ async def preview_storage_purchase(
             )
         )
         if subscription is None:
-            raise PurchaseError("Сначала подключите тариф «Личный»")
+            raise PurchaseError(
+                t("Сначала подключите тариф «Личный»", "Activate the Personal plan first")
+            )
         now = datetime.now(UTC)
         promo, campaign = None, None
         if promo_code.strip():
@@ -4735,12 +4878,17 @@ async def preview_storage_purchase(
         if promo and promo.cycle is not None and any(
             item.cycle != promo.cycle for item in calculation.segments
         ):
-            raise PromoError("Промокод не подходит ко всем оплачиваемым периодам")
+            raise PromoError(
+                t(
+                    "Промокод не подходит ко всем оплачиваемым периодам",
+                    "This promo code does not apply to all periods being purchased",
+                )
+            )
         prices = await storage_catalog(db, now=now)
         price = prices.get((capacity_bytes, subscription.cycle))
         base = (await _approved_personal_catalog(db, now=now)).get(subscription.cycle)
         if base is None or (capacity_bytes != PERSONAL_STORAGE_BYTES and price is None):
-            raise PurchaseError("Цена временно недоступна")
+            raise PurchaseError(t("Цена временно недоступна", "Pricing is temporarily unavailable"))
         purpose = "storage_schedule" if calculation.deferred_to_renewal else "storage_upgrade"
         snapshot = {
             "plan_code": "personal",
@@ -4760,9 +4908,15 @@ async def preview_storage_purchase(
             "base_catalog_snapshot": base.as_dict(),
             "selection_version": subscription.next_capacity_version,
             "period_label": (
-                "Со следующего неоплаченного периода: "
+                t(
+                    "Со следующего неоплаченного периода: ",
+                    "Starting next unpaid period: ",
+                )
                 if purpose == "storage_schedule"
-                else "С подтверждения оплаты до "
+                else t(
+                    "С подтверждения оплаты до ",
+                    "From payment confirmation through ",
+                )
             )
             + format_user_datetime(subscription.paid_through, show_zone=True),
             "ends_at": utc(subscription.paid_through).isoformat(),
@@ -4812,7 +4966,11 @@ async def preview_early_renewal(
 ):
     if db is None:
         return await _purchase_error_page(
-            request, tenant_scope, principal, db, "Оплата временно недоступна"
+            request,
+            tenant_scope,
+            principal,
+            db,
+            t("Оплата временно недоступна", "Billing is temporarily unavailable"),
         )
     try:
         require_billing_enabled(
@@ -4832,7 +4990,12 @@ async def preview_early_renewal(
             or not subscription.paid_through
             or subscription.paid_through <= now
         ):
-            raise PurchaseError("Для досрочного продления нужен действующий тариф")
+            raise PurchaseError(
+                t(
+                    "Для досрочного продления нужен действующий тариф",
+                    "An active plan is required for early renewal",
+                )
+            )
         method = await db.scalar(
             select(BillingPaymentMethod).where(
                 BillingPaymentMethod.workspace_id == tenant_scope.workspace_id,
@@ -4843,10 +5006,15 @@ async def preview_early_renewal(
             )
         )
         if method is None:
-            raise PurchaseError("Сохраненная карта недоступна. Откройте обычную оплату тарифа")
+            raise PurchaseError(
+                t(
+                    "Сохраненная карта недоступна. Откройте обычную оплату тарифа",
+                    "Saved card is unavailable. Please use standard plan checkout",
+                )
+            )
         base = (await _approved_personal_catalog(db, now=now)).get(subscription.cycle)
         if base is None:
-            raise PurchaseError("Цена временно недоступна")
+            raise PurchaseError(t("Цена временно недоступна", "Pricing is temporarily unavailable"))
         catalog, price = await compose_personal_catalog(
             db, base=base, subscription=subscription, now=now
         )
@@ -4891,7 +5059,7 @@ async def preview_early_renewal(
                     - timedelta(hours=72)
                 )
                 if subscription.recurring_allowed
-                else "не запланирована",
+                else t("не запланирована", "not scheduled"),
                 "recurring_allowed": bool(subscription.recurring_allowed),
                 "recurring_authority_version": subscription.recurring_authority_version,
                 "selection_version": subscription.next_capacity_version,
@@ -4934,12 +5102,19 @@ async def _reserve_purchase_promo(db, *, quote_snapshot, workspace_id, invoice, 
         or campaign.campaign_version != quote_snapshot.get("campaign_version")
         or campaign.discount_percent != quote_snapshot.get("discount_percent")
     ):
-        raise PurchaseError("Промокод изменился. Проверьте расчет заново")
+        raise PurchaseError(
+            t(
+                "Промокод изменился. Проверьте расчет заново",
+                "Promo code has changed. Please review the quote again",
+            )
+        )
     policy = campaign.policy_snapshot or {}
     if operation.kind not in policy.get("purposes", ["initial_checkout"]) or policy.get(
         "workspace_id"
     ) not in {None, str(workspace_id)}:
-        raise PurchaseError("Промокод недоступен для этой покупки")
+        raise PurchaseError(
+            t("Промокод недоступен для этой покупки", "Promo code is not eligible for this purchase")
+        )
     await validate_acceptance_campaign(db, policy=policy, workspace_id=workspace_id, now=now)
     if (
         campaign.plan_code != "personal"
@@ -4948,12 +5123,19 @@ async def _reserve_purchase_promo(db, *, quote_snapshot, workspace_id, invoice, 
         or (campaign.ends_at and campaign.ends_at <= now)
         or campaign.redeemed_count + campaign.reserved_count >= campaign.max_redemptions
     ):
-        raise PurchaseError("Промокод больше недоступен")
+        raise PurchaseError(
+            t("Промокод больше недоступен", "This promo code is no longer available")
+        )
     if campaign.cycle is not None and any(
         item.get("cycle") != campaign.cycle
         for item in quote_snapshot.get("storage_segments", [])
     ):
-        raise PurchaseError("Промокод не подходит ко всем оплачиваемым периодам")
+        raise PurchaseError(
+            t(
+                "Промокод не подходит ко всем оплачиваемым периодам",
+                "This promo code does not apply to all periods being purchased",
+            )
+        )
     redemption = await db.scalar(
         select(PromotionRedemption)
         .where(
@@ -4963,7 +5145,12 @@ async def _reserve_purchase_promo(db, *, quote_snapshot, workspace_id, invoice, 
         .with_for_update()
     )
     if redemption is not None and redemption.state not in {"released", "expired"}:
-        raise PurchaseError("Промокод уже использован или ожидает результата платежа")
+        raise PurchaseError(
+            t(
+                "Промокод уже использован или ожидает результата платежа",
+                "This promo code has already been used or is awaiting payment confirmation",
+            )
+        )
     if redemption is None:
         redemption = PromotionRedemption(workspace_id=workspace_id, campaign_id=campaign.id)
         db.add(redemption)
@@ -4990,13 +5177,20 @@ async def confirm_billing_purchase(
     purchase_consent: bool = Form(default=False),
 ):
     if db is None and return_to == "overview":
-        request.state.storage_preview_error = "Данные хранилища временно недоступны. Попробуйте позже."
+        request.state.storage_preview_error = t(
+            "Данные хранилища временно недоступны. Попробуйте позже.",
+            "Storage data is temporarily unavailable. Please try again later.",
+        )
         response = await billing_overview_page(request, tenant_scope, principal, db)
         response.status_code = 409
         return response
     if db is None:
         return await _purchase_error_page(
-            request, tenant_scope, principal, db, "Оплата временно недоступна"
+            request,
+            tenant_scope,
+            principal,
+            db,
+            t("Оплата временно недоступна", "Billing is temporarily unavailable"),
         )
     limited = await _billing_rate_limited_response(
         request, tenant_scope=tenant_scope, principal=principal, action="billing_checkout_start"
@@ -5015,9 +5209,13 @@ async def confirm_billing_purchase(
             db, tenant_scope=tenant_scope, principal=principal
         )
         if subscription is None:
-            raise PurchaseError("Изменять тариф может только владелец")
+            raise PurchaseError(
+                t("Изменять тариф может только владелец", "Only the workspace owner can change the plan")
+            )
         if not purchase_consent:
-            raise PurchaseError("Подтвердите сумму и условия покупки")
+            raise PurchaseError(
+                t("Подтвердите сумму и условия покупки", "Please confirm the amount and purchase terms")
+            )
         bound = await db.scalar(
             select(BillingPurchaseQuote)
             .where(
@@ -5032,7 +5230,9 @@ async def confirm_billing_purchase(
             "storage_schedule",
             "early_renewal",
         }:
-            raise PurchaseError("Расчет недоступен. Откройте новую покупку")
+            raise PurchaseError(
+                t("Расчет недоступен. Откройте новую покупку", "Quote is unavailable. Start a new purchase")
+            )
         if bound.purpose == "early_renewal":
             recovery_url = "/billing#billing-renewal-settings"
         else:
@@ -5068,10 +5268,15 @@ async def confirm_billing_purchase(
         )
         value = bound.snapshot
         if utc(datetime.fromisoformat(value["ends_at"])) <= now:
-            raise PurchaseError("Оплаченный период закончился. Откройте новый расчет")
+            raise PurchaseError(
+                t(
+                    "Оплаченный период закончился. Откройте новый расчет",
+                    "Your paid period has ended. Open a new quote",
+                )
+            )
         base = (await _approved_personal_catalog(db, now=now)).get(value["cycle"])
         if base is None:
-            raise PurchaseError("Цена временно недоступна")
+            raise PurchaseError(t("Цена временно недоступна", "Pricing is temporarily unavailable"))
         prices = await storage_catalog(db, now=now)
         if bound.purpose == "early_renewal":
             catalog, price = await compose_personal_catalog(
@@ -5080,18 +5285,24 @@ async def confirm_billing_purchase(
             if value.get("catalog_snapshot") != catalog.as_dict() or value.get(
                 "storage_price_snapshot"
             ) != storage_price_snapshot(price):
-                raise PurchaseError("Цена изменилась. Проверьте расчет заново")
+                raise PurchaseError(
+                    t("Цена изменилась. Проверьте расчет заново", "Pricing changed. Review the quote again")
+                )
         else:
             price = prices.get((value["target_capacity_bytes"], value["cycle"]))
             if (
                 value["next_storage_price"] != storage_price_snapshot(price)
                 or value["base_catalog_snapshot"] != base.as_dict()
             ):
-                raise PurchaseError("Цена изменилась. Проверьте расчет заново")
+                raise PurchaseError(
+                    t("Цена изменилась. Проверьте расчет заново", "Pricing changed. Review the quote again")
+                )
             for segment in value["storage_segments"]:
                 current_price = prices.get((segment["capacity_bytes"], segment["cycle"]))
                 if current_price is None or str(current_price.id) != segment["catalog_version_id"]:
-                    raise PurchaseError("Цена изменилась. Проверьте расчет заново")
+                    raise PurchaseError(
+                        t("Цена изменилась. Проверьте расчет заново", "Pricing changed. Review the quote again")
+                    )
         if bound.purpose == "early_renewal":
             await cancel_unsent_renewals(
                 db, workspace_id=tenant_scope.workspace_id, reason="early_renewal_selected"
@@ -5113,9 +5324,16 @@ async def confirm_billing_purchase(
             if blocked_invoice is not None:
                 return RedirectResponse(_checkout_status_location(blocked_invoice.safe_number), status_code=303)
             return await _purchase_error_page(
-                request, tenant_scope, principal, db,
-                "Проверяем предыдущую оплату. Повторно платить не нужно.",
-                action_url="/billing/history#billing-help", action_label="Уточнить результат",
+                request,
+                tenant_scope,
+                principal,
+                db,
+                t(
+                    "Проверяем предыдущую оплату. Повторно платить не нужно.",
+                    "We are verifying your previous payment. You do not need to pay again.",
+                ),
+                action_url="/billing/history#billing-help",
+                action_label=t("Уточнить результат", "Check status with support"),
             )
         accept_base_price(subscription, base.as_dict())
         accept_storage_price(
@@ -5149,8 +5367,13 @@ async def confirm_billing_purchase(
                     response.status_code = 409
                     return response
                 return await _purchase_error_page(
-                    request, tenant_scope, principal, db, str(exc),
-                    action_url="/billing/storage", action_label="Вернуться к выбору объема",
+                    request,
+                    tenant_scope,
+                    principal,
+                    db,
+                    str(exc),
+                    action_url="/billing/storage",
+                    action_label=t("Вернуться к выбору объема", "Back to storage selection"),
                 )
             await db.commit()
             return _control_result_redirect(return_to, section="storage", result="scheduled")
@@ -5162,16 +5385,25 @@ async def confirm_billing_purchase(
             )
             await db.rollback()
             if return_to == "overview":
-                request.state.storage_preview_error = "Подтвердите email для чека в аккаунте, затем вернитесь к покупке."
+                request.state.storage_preview_error = t(
+                    "Подтвердите email для чека в аккаунте, затем вернитесь к покупке.",
+                    "Verify your receipt email in Account settings, then return to complete your purchase.",
+                )
                 request.state.storage_package_count = storage_package_count(value["target_capacity_bytes"])
                 response = await billing_overview_page(request, tenant_scope, principal, db)
                 response.status_code = 409
                 return response
             return await _purchase_error_page(
-                request, tenant_scope, principal, db,
-                "Подтвердите email для чека в аккаунте, затем вернитесь к покупке.",
+                request,
+                tenant_scope,
+                principal,
+                db,
+                t(
+                    "Подтвердите email для чека в аккаунте, затем вернитесь к покупке.",
+                    "Verify your receipt email in Account settings, then return to complete your purchase.",
+                ),
                 action_url=_receipt_contact_action_url(request, next_path=next_path),
-                action_label="Подтвердить email",
+                action_label=t("Подтвердить email", "Verify email"),
             )
         provider_ref = None
         if bound.purpose == "early_renewal":
@@ -5194,7 +5426,7 @@ async def confirm_billing_purchase(
             )
             key = read_billing_encryption_key(settings.credential_encryption_key_file)
             if method is None or key is None or method.key_version != "billing-v1":
-                raise PurchaseError("Сохраненная карта недоступна")
+                raise PurchaseError(t("Сохраненная карта недоступна", "Saved card is unavailable"))
             provider_ref = open_provider_reference(method.encrypted_provider_ref, key)
         planned_fields = _planned_service_snapshot_fields(
             now=now, subscription=subscription, cycle=value["cycle"],
@@ -5252,7 +5484,7 @@ async def confirm_billing_purchase(
             "GRAF: хранение, всего "
             if bound.purpose == "storage_upgrade"
             else "GRAF Личный и хранение, всего "
-        ) + _capacity_label(value["target_capacity_bytes"])
+        ) + _capacity_label(value["target_capacity_bytes"], locale="ru-RU")
         receipt = build_receipt_payload(
             receipt_contact=receipt_contact,
             amount_minor=invoice.amount_minor,
@@ -5331,14 +5563,24 @@ async def confirm_billing_purchase(
                         _checkout_status_location(saved_invoice.safe_number), status_code=303
                     )
             return await _purchase_error_page(
-                request, tenant_scope, principal, db,
-                "Результат оплаты уточняется. Не начинайте новый платеж.",
-                action_url="/billing/history#billing-help", action_label="Уточнить результат",
+                request,
+                tenant_scope,
+                principal,
+                db,
+                t(
+                    "Результат оплаты уточняется. Не начинайте новый платеж.",
+                    "Payment outcome is being verified. Do not start a new payment.",
+                ),
+                action_url="/billing/history#billing-help",
+                action_label=t("Уточнить результат", "Check status with support"),
             )
         message = (
             str(exc)
             if isinstance(exc, (PurchaseError, PromoError))
-            else "Покупка не создана. Проверьте условия и повторите расчет"
+            else t(
+                "Покупка не создана. Проверьте условия и повторите расчет",
+                "Purchase was not created. Review the terms and request a new quote",
+            )
         )
         if return_to == "overview":
             request.state.storage_preview_error = message
@@ -5348,9 +5590,17 @@ async def confirm_billing_purchase(
             response.status_code = 409
             return response
         return await _purchase_error_page(
-            request, tenant_scope, principal, db, message,
+            request,
+            tenant_scope,
+            principal,
+            db,
+            message,
             action_url=recovery_url,
-            action_label="К тарифу и оплате" if recovery_url == "/billing" else "Проверить сумму заново",
+            action_label=(
+                t("К тарифу и оплате", "Back to plan & billing")
+                if recovery_url == "/billing"
+                else t("Проверить сумму заново", "Review amount again")
+            ),
         )
 
 
@@ -5368,7 +5618,11 @@ async def cancel_storage_selection(
         if return_to == "overview":
             return _control_result_redirect(return_to, section="storage", result="unavailable")
         return await _purchase_error_page(
-            request, tenant_scope, principal, db, "Управление временно недоступно"
+            request,
+            tenant_scope,
+            principal,
+            db,
+            t("Управление временно недоступно", "Storage controls are temporarily unavailable"),
         )
     await lock_storage_workspace(db, tenant_scope.workspace_id)
     subscription = await _billing_owner_subscription(
@@ -5393,14 +5647,24 @@ async def cancel_storage_selection(
             tenant_scope,
             principal,
             db,
-            "Сначала дождитесь результата предыдущего платежа в истории",
+            t(
+                "Сначала дождитесь результата предыдущего платежа в истории",
+                "Wait for your previous payment to resolve in Payment history first",
+            ),
         )
     if subscription.next_capacity_version != selection_version:
         await db.rollback()
         if return_to == "overview":
             return _control_result_redirect(return_to, section="storage", result="conflict")
         return await _purchase_error_page(
-            request, tenant_scope, principal, db, "Объем уже изменился. Проверьте текущий выбор"
+            request,
+            tenant_scope,
+            principal,
+            db,
+            t(
+                "Объем уже изменился. Проверьте текущий выбор",
+                "Storage capacity has already changed. Check your current selection",
+            ),
         )
     if subscription.next_capacity_bytes is None:
         return _control_result_redirect(return_to, section="storage", result="schedule_canceled")
@@ -5428,8 +5692,13 @@ async def cancel_storage_selection(
             response.status_code = 409
             return response
         return await _purchase_error_page(
-            request, tenant_scope, principal, db, str(exc),
-            action_url="/billing/storage", action_label="Вернуться к выбору объема",
+            request,
+            tenant_scope,
+            principal,
+            db,
+            str(exc),
+            action_url="/billing/storage",
+            action_label=t("Вернуться к выбору объема", "Back to storage selection"),
         )
     await db.commit()
     return _control_result_redirect(return_to, section="storage", result="schedule_canceled")
@@ -5564,23 +5833,50 @@ async def _next_renewal_projection(
     db, subscription, *, now, for_resume=False, after_price_confirmation=False, operations=None,
 ):
     if subscription is None or subscription.paid_through is None:
-        return "не запланировано", False
+        return t("не запланировано", "not scheduled"), False
     if operations is None:
         operations = await _period_renewals(db, subscription)
     if any(renewal_result_unresolved(item) for item in operations):
-        return "проверяем результат предыдущего списания; нового платежа не будет до завершения проверки", False
+        return (
+            t(
+                "проверяем результат предыдущего списания; нового платежа не будет до завершения проверки",
+                "checking the result of the previous charge; no new payment will be created until verification finishes",
+            ),
+            False,
+        )
     if not subscription.recurring_allowed and not for_resume:
-        return "не запланировано", False
+        return t("не запланировано", "not scheduled"), False
     if subscription.renewal_resolution == "price_changed" and not (for_resume or after_price_confirmation):
-        return "приостановлено: подтвердите новую цену тарифа и хранения", False
+        return (
+            t(
+                "приостановлено: подтвердите новую цену тарифа и хранения",
+                "paused: confirm the updated plan and storage price",
+            ),
+            False,
+        )
     if subscription.renewal_resolution == "method_required" and not for_resume:
-        return "приостановлено: проверьте способ оплаты", False
+        return (
+            t("приостановлено: проверьте способ оплаты", "paused: check your payment method"),
+            False,
+        )
     if subscription.renewal_resolution == "receipt_contact_required":
-        return "приостановлено: нужен адрес для чека из подтвержденной оплаты", False
+        return (
+            t(
+                "приостановлено: нужен адрес для чека из подтвержденной оплаты",
+                "paused: a receipt email from a confirmed payment is required",
+            ),
+            False,
+        )
     if subscription.renewal_resolution in {
         "acceptance_budget", "provider_unavailable", "catalog_not_approved", "provider_floor"
     } and not for_resume:
-        return "приостановлено: оплата временно недоступна", False
+        return (
+            t(
+                "приостановлено: оплата временно недоступна",
+                "paused: billing is temporarily unavailable",
+            ),
+            False,
+        )
     next_at = next_renewal_attempt(
         paid_through=subscription.paid_through,
         now=now,
@@ -5592,14 +5888,29 @@ async def _next_renewal_projection(
         unresolved=False,
     )
     if next_at is None:
-        return "попытки в этом периоде завершены; доступна ручная оплата", False
+        return (
+            t(
+                "попытки в этом периоде завершены; доступна ручная оплата",
+                "renewal attempts for this period have finished; manual payment is available",
+            ),
+            False,
+        )
     if next_at <= now:
         if after_price_confirmation:
-            return "после сохранения выбора, в ближайшее время", False
+            return (
+                t(
+                    "после сохранения выбора, в ближайшее время",
+                    "shortly after saving your selection",
+                ),
+                False,
+            )
         return (
-            "после подтверждения возобновления, в ближайшее время"
+            t(
+                "после подтверждения возобновления, в ближайшее время",
+                "shortly after confirming auto-renewal",
+            )
             if for_resume
-            else "в ближайшее время"
+            else t("в ближайшее время", "shortly")
         ), False
     return (
         _billing_datetime_label(next_at),
@@ -5620,7 +5931,9 @@ async def _next_renewal_label(
 
 async def _resume_renewal_snapshot(db, *, subscription, now, operations=None):
     if subscription.paid_through is None:
-        raise PurchaseError("Нет оплаченного периода для возобновления")
+        raise PurchaseError(
+            t("Нет оплаченного периода для возобновления", "No active paid period to resume")
+        )
     if operations is None:
         operations = await _period_renewals(db, subscription)
     if any(renewal_result_unresolved(item) for item in operations):
@@ -5630,10 +5943,17 @@ async def _resume_renewal_snapshot(db, *, subscription, now, operations=None):
         resolved_attempts={renewal_attempt_of(item) for item in operations if item.state in {"canceled", "succeeded"} and not renewal_canceled_without_payment(item)},
         unresolved=False,
     ) is None:
-        raise PurchaseError("Попытки автопродления недоступны. Проверьте историю и оплатите следующий период вручную")
+        raise PurchaseError(
+            t(
+                "Попытки автопродления недоступны. Проверьте историю и оплатите следующий период вручную",
+                "Automatic renewal attempts are unavailable. Check payment history and pay for the next period manually",
+            )
+        )
     base = (await _approved_personal_catalog(db, now=now)).get(subscription.cycle)
     if base is None:
-        raise PurchaseError("Цена продления временно недоступна")
+        raise PurchaseError(
+            t("Цена продления временно недоступна", "Renewal pricing is temporarily unavailable")
+        )
     catalog, storage_price = await compose_personal_catalog(
         db, base=base, subscription=subscription, now=now
     )
@@ -5647,7 +5967,9 @@ async def _resume_renewal_snapshot(db, *, subscription, now, operations=None):
         )
     )
     if method is None:
-        raise PurchaseError("Нужна подтвержденная сохраненная карта")
+        raise PurchaseError(
+            t("Нужна подтвержденная сохраненная карта", "A verified saved card is required")
+        )
     return {
         "catalog_snapshot": catalog.as_dict(),
         "storage_price_snapshot": storage_price_snapshot(storage_price),

@@ -25,6 +25,7 @@ from twobrain_rec_server.db.models import (
     SummaryTemplate,
     WorkspaceSubscription,
 )
+from twobrain_rec_server.domain.languages import current_ui_lang
 
 ONBOARDING_STATE_COOKIE_NAME = "graf_onboarding_ui"
 ONBOARDING_COOKIE_MAX_AGE_SECONDS = 180 * 24 * 3600
@@ -267,6 +268,100 @@ async def build_onboarding_quickstart_view(
 def build_demo_meeting_payload(*, embedded: bool) -> dict[str, Any]:
     """Синтетическая демо-встреча для первого знакомства с функциями GRAF."""
     prefix = "/desktop" if embedded else ""
+    if current_ui_lang() == "en":
+        return {
+            "title": "Product Team Standup",
+            "subtitle": "Today · 0:36 · Sample meeting (does not count toward limits)",
+            "duration_seconds": 36,
+            "duration_label": "0:36",
+            "audio_url": "/onboarding/demo-audio.wav",
+            "back_url": f"{prefix}/meetings",
+            "summaries_url": f"{prefix}/settings/summaries",
+            "state_action_url": f"{prefix}/onboarding/state",
+            "speakers": [
+                {"id": "spk_0", "initial": "A", "name": "Anna (PM)", "color_index": 1, "share": "38%", "segments": [[2, 10], [26, 33]]},
+                {"id": "spk_1", "initial": "D", "name": "Dmitry (Engineering)", "color_index": 2, "share": "34%", "segments": [[10, 19], [33, 36]]},
+                {"id": "spk_2", "initial": "O", "name": "Olga (Design)", "color_index": 3, "share": "28%", "segments": [[19, 26]]},
+            ],
+            "turns": [
+                {
+                    "id": "turn-1",
+                    "speaker_id": "spk_0",
+                    "speaker_name": "Anna (PM)",
+                    "color_index": 1,
+                    "start": 2,
+                    "timestamp": "00:02",
+                    "text": "Team, let's lock in the rollout plan for the new onboarding before the end of the week. The main goal is getting every new user through audio setup and their first call with zero friction.",
+                },
+                {
+                    "id": "turn-2",
+                    "speaker_id": "spk_1",
+                    "speaker_name": "Dmitry (Engineering)",
+                    "color_index": 2,
+                    "start": 10,
+                    "timestamp": "00:10",
+                    "text": "System-browser sign-in and automatic 7-day full-access activation are ready. Today we're finishing the live audio test on macOS and Windows without saving stray files.",
+                },
+                {
+                    "id": "turn-3",
+                    "speaker_id": "spk_2",
+                    "speaker_name": "Olga (Design)",
+                    "color_index": 3,
+                    "start": 19,
+                    "timestamp": "00:19",
+                    "text": "I prepared a compact floating helper card next to OS Settings—it stays clear of the permission toggles and brings the user straight back to GRAF as soon as access is enabled.",
+                },
+                {
+                    "id": "turn-4",
+                    "speaker_id": "spk_0",
+                    "speaker_name": "Anna (PM)",
+                    "color_index": 1,
+                    "start": 26,
+                    "timestamp": "00:26",
+                    "text": "Great. On Thursday we'll run a quick check on clean Mac and Windows machines, and I'll email this meeting's summary to the whole team right away.",
+                },
+            ],
+            "formats": [
+                {
+                    "id": "protocol",
+                    "label": "Auto",
+                    "summary": "The team aligned on the final scope of the new macOS and Windows onboarding: automatic trial activation, system-browser sign-in, live audio check, and the compact settings helper.",
+                    "decisions": [
+                        {"text": "Run release verification on clean Mac and Windows installs on Thursday.", "ts": 26, "ts_label": "00:26"},
+                        {"text": "Keep the floating helper card next to OS Settings without covering toggles.", "ts": 19, "ts_label": "00:19"},
+                    ],
+                    "actions": [
+                        {"owner": "Dmitry", "text": "Finish the local audio test on macOS and Windows without saving files.", "ts": 10, "ts_label": "00:10"},
+                        {"owner": "Anna", "text": "Send the meeting summary to the team and coordinate Thursday's check.", "ts": 26, "ts_label": "00:26"},
+                    ],
+                },
+                {
+                    "id": "topics",
+                    "label": "By topic",
+                    "summary": "Discussion covered three areas: launch goals, engineering readiness, and the visual design of the permissions step.",
+                    "decisions": [
+                        {"text": "Product target: take a new user from install to first recording in under 2 minutes.", "ts": 2, "ts_label": "00:02"},
+                        {"text": "Engineering baseline: system-browser sign-in and 7-day auto-trial are complete.", "ts": 10, "ts_label": "00:10"},
+                    ],
+                    "actions": [
+                        {"owner": "Olga", "text": "Hand off the floating helper card layout with the macOS drag-and-drop hint.", "ts": 19, "ts_label": "00:19"},
+                        {"owner": "Team", "text": "Walk through the full clean-install flow on Thursday.", "ts": 26, "ts_label": "00:26"},
+                    ],
+                },
+                {
+                    "id": "brief",
+                    "label": "Brief",
+                    "summary": "Sync on the new onboarding launch: engineering is nearly done, design is ready, release verification is set for Thursday.",
+                    "decisions": [
+                        {"text": "Focus on a direct path with no extra windows or blank post-login screens.", "ts": 2, "ts_label": "00:02"},
+                    ],
+                    "actions": [
+                        {"owner": "Dmitry", "text": "Wrap up the audio test today.", "ts": 10, "ts_label": "00:10"},
+                        {"owner": "Anna", "text": "Share the summary with participants.", "ts": 26, "ts_label": "00:26"},
+                    ],
+                },
+            ],
+        }
     return {
         "title": "Планерка команды продукта",
         "subtitle": "Сегодня · 0:36 · Пример встречи (не тратит лимиты)",

@@ -25,6 +25,7 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
     private var hasPushedDragCursor = false
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
+    private var renderedLocale = GrafL10n.currentLocale
 
     init(bundleURL: URL, appName: String) {
         self.bundleURL = bundleURL
@@ -40,9 +41,11 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
     }
 
     func update(bundleURL: URL, appName: String) {
-        guard self.bundleURL != bundleURL || self.appName != appName else { return }
+        let currentLocale = GrafL10n.currentLocale
+        guard self.bundleURL != bundleURL || self.appName != appName || self.renderedLocale != currentLocale else { return }
         self.bundleURL = bundleURL
         self.appName = appName
+        self.renderedLocale = currentLocale
         self.iconImage = NSWorkspace.shared.icon(forFile: bundleURL.path)
         needsDisplay = true
     }
@@ -56,7 +59,7 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
 
     override func accessibilityLabel() -> String? {
-        "Схватите \(appName) здесь и бросьте в верхний список системных настроек"
+        GrafL10n.format("onboarding.companion.dragA11y", ["app": appName])
     }
 
     static func makeDraggingPasteboardWriter(for bundleURL: URL) -> NSPasteboardWriting {
@@ -167,8 +170,8 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
 
         let textX: CGFloat = 68
         let textWidth = max(40, bounds.width - textX - 28)
-        let title = NSAttributedString(string: "Схватите \(appName) здесь", attributes: titleAttrs)
-        let subtitle = NSAttributedString(string: "и бросьте в верхний список", attributes: subtitleAttrs)
+        let title = NSAttributedString(string: GrafL10n.format("onboarding.companion.dragTitle", ["app": appName]), attributes: titleAttrs)
+        let subtitle = NSAttributedString(string: GrafL10n.tr("onboarding.companion.dragSubtitle"), attributes: subtitleAttrs)
         title.draw(in: NSRect(x: textX, y: bounds.height - 25, width: textWidth, height: 16))
         subtitle.draw(in: NSRect(x: textX, y: 10, width: textWidth, height: 14))
 
@@ -311,12 +314,12 @@ public final class DesktopPermissionCompanionController: ObservableObject {
 
     public static func helperText(for snapshot: PermissionCompanionSnapshot) -> String {
         if snapshot.step == .systemAudio {
-            return "\(snapshot.applicationName) уже есть в списке? Тогда просто включите тумблер справа от него."
+            return GrafL10n.format("onboarding.companion.helperSystemAudio", ["app": snapshot.applicationName])
         }
         if snapshot.state == .unknown {
-            return "Если \(snapshot.applicationName) еще нет в списке, нажмите «Запросить доступ» — macOS покажет окно разрешения."
+            return GrafL10n.format("onboarding.companion.helperMicUnknown", ["app": snapshot.applicationName])
         }
-        return "Найдите \(snapshot.applicationName) в списке и переведите переключатель вправо."
+        return GrafL10n.format("onboarding.companion.helperMicDenied", ["app": snapshot.applicationName])
     }
 
     public func present(
@@ -452,6 +455,7 @@ public final class DesktopPermissionCompanionController: ObservableObject {
 
 private struct DesktopPermissionCompanionCardView: View {
     @ObservedObject var controller: DesktopPermissionCompanionController
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     let onOpenSettings: () -> Void
     let onRetryRequest: () -> Void
     let onRevealInFinder: () -> Void
@@ -460,6 +464,7 @@ private struct DesktopPermissionCompanionCardView: View {
     let onClose: () -> Void
 
     var body: some View {
+        let _ = localeObserver.locale
         if let snapshot = controller.snapshot {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
@@ -478,22 +483,22 @@ private struct DesktopPermissionCompanionCardView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Скрыть подсказку")
+                    .accessibilityLabel(GrafL10n.tr("onboarding.companion.hideHintA11y"))
                 }
 
                 if snapshot.state == .granted {
-                    Text("Готово. Возвращаемся в \(snapshot.applicationName).")
+                    Text(GrafL10n.format("onboarding.companion.doneReturning", ["app": snapshot.applicationName]))
                         .font(.system(size: 12))
                         .foregroundStyle(DesktopDesignTokens.muted)
-                    Button("Вернуться в \(snapshot.applicationName)", action: onReturnToApp)
+                    Button(GrafL10n.format("onboarding.companion.returnToApp", ["app": snapshot.applicationName]), action: onReturnToApp)
                         .buttonStyle(DesktopWebButtonStyle(.primary))
                         .frame(maxWidth: .infinity)
                 } else if snapshot.state == .stale && snapshot.step == .systemAudio {
-                    Text("Доступ выдан. Перезапустите \(snapshot.applicationName), чтобы продолжить настройку звука.")
+                    Text(GrafL10n.format("onboarding.companion.staleRestart", ["app": snapshot.applicationName]))
                         .font(.system(size: 12))
                         .foregroundStyle(DesktopDesignTokens.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Перезапустить \(snapshot.applicationName)", action: onRestart)
+                    Button(GrafL10n.format("onboarding.restart", ["app": snapshot.applicationName]), action: onRestart)
                         .buttonStyle(DesktopWebButtonStyle(.primary))
                         .frame(maxWidth: .infinity)
                         .disabled(!snapshot.restartAvailable)
@@ -501,12 +506,12 @@ private struct DesktopPermissionCompanionCardView: View {
                     DesktopPermissionVisualGuideView(
                         step: snapshot.step,
                         applicationName: snapshot.applicationName,
-                        sourceLabel: "Отсюда"
+                        sourceLabel: GrafL10n.tr("onboarding.visualGuide.fromHere")
                     )
 
                     if snapshot.step == .systemAudio {
                         if !snapshot.inApplicationsFolder {
-                            Text("Переместите \(snapshot.applicationName) в папку «Программы», чтобы разрешение сохранилось.")
+                            Text(GrafL10n.format("onboarding.companion.moveToApplications", ["app": snapshot.applicationName]))
                                 .font(.system(size: 11))
                                 .foregroundStyle(DesktopDesignTokens.amber)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -528,7 +533,7 @@ private struct DesktopPermissionCompanionCardView: View {
                             .foregroundStyle(DesktopDesignTokens.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         if snapshot.state == .unknown {
-                            Button("Запросить доступ", action: onRetryRequest)
+                            Button(GrafL10n.tr("onboarding.companion.requestAccess"), action: onRetryRequest)
                                 .buttonStyle(DesktopWebButtonStyle(.primary))
                                 .frame(maxWidth: .infinity)
                         }
@@ -536,20 +541,20 @@ private struct DesktopPermissionCompanionCardView: View {
 
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Жду включения…")
+                        Text(GrafL10n.tr("onboarding.companion.waitingToggle"))
                             .font(.system(size: 12))
                             .foregroundStyle(DesktopDesignTokens.muted)
                         Spacer()
                         Menu {
-                            Button("Открыть настройки", action: onOpenSettings)
+                            Button(GrafL10n.tr("onboarding.openSettings"), action: onOpenSettings)
                             if DesktopPermissionCompanionController.showsRetryRequestMenuItem(for: snapshot) {
-                                Button("Повторить запрос", action: onRetryRequest)
+                                Button(GrafL10n.tr("onboarding.retryRequest"), action: onRetryRequest)
                             }
                             if snapshot.step == .systemAudio {
-                                Button("Показать в Finder", action: onRevealInFinder)
+                                Button(GrafL10n.tr("onboarding.companion.revealInFinder"), action: onRevealInFinder)
                             }
                         } label: {
-                            Text("Еще")
+                            Text(GrafL10n.tr("onboarding.companion.more"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(DesktopDesignTokens.muted)
                         }
@@ -571,14 +576,14 @@ private struct DesktopPermissionCompanionCardView: View {
 
     private func headerTitle(for snapshot: PermissionCompanionSnapshot) -> String {
         if snapshot.state == .granted {
-            return "Разрешение выдано"
+            return GrafL10n.tr("onboarding.companion.headerGranted")
         }
         if snapshot.state == .stale && snapshot.step == .systemAudio {
-            return "Доступ выдан"
+            return GrafL10n.tr("onboarding.wizard.accessGranted")
         }
         if snapshot.step == .microphone {
-            return "Включите микрофон для \(snapshot.applicationName)"
+            return GrafL10n.format("onboarding.companion.headerMic", ["app": snapshot.applicationName])
         }
-        return "Включите \(snapshot.applicationName) в настройках"
+        return GrafL10n.format("onboarding.companion.headerSystemAudio", ["app": snapshot.applicationName])
     }
 }

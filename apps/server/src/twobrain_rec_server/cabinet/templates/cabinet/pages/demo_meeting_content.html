@@ -2,18 +2,18 @@
 <main id="cabinet-main" class="main detail-page-main demo-meeting-page" tabindex="-1" data-demo-meeting>
   <div class="meeting-detail-header">
     <div class="meeting-detail-actions">
-      <a class="meeting-detail-back" href="{{ demo.back_url }}" aria-label="К списку встреч" title="К списку встреч">
+      <a class="meeting-detail-back" href="{{ demo.back_url }}" aria-label="{{ _('К списку встреч', 'Back to meetings') }}" title="{{ _('К списку встреч', 'Back to meetings') }}">
         <span aria-hidden="true">{{ icons.icon("chevron-left") }}</span>
       </a>
       <div class="action-row demo-meeting-top-actions">
         <form method="post" action="{{ demo.state_action_url }}">
           {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
           <input type="hidden" name="action" value="dismiss_demo">
-          <button class="button quiet" type="submit" data-demo-dismiss>Удалить пример</button>
+          <button class="button quiet" type="submit" data-demo-dismiss>{{ _("Удалить пример", "Delete sample") }}</button>
         </form>
         <button class="button primary demo-share-trigger" type="button" data-demo-share-open>
           <span aria-hidden="true">{{ icons.icon("lock") }}</span>
-          <span>Поделиться</span>
+          <span>{{ _("Поделиться", "Share") }}</span>
         </button>
       </div>
     </div>
@@ -28,24 +28,24 @@
     </div>
 
     <div class="meeting-detail-navigation">
-      <div class="tabs meeting-detail-tabs" role="tablist" aria-label="Содержимое примера встречи">
+      <div class="tabs meeting-detail-tabs" role="tablist" aria-label="{{ _('Содержимое примера встречи', 'Sample meeting contents') }}">
         <button
           type="button"
           class="tab active"
           role="tab"
           aria-selected="true"
           data-demo-tab="notes"
-        >{{ icons.icon("sparkles") }}<span>Итоги</span></button>
+        >{{ icons.icon("sparkles") }}<span>{{ _("Итоги", "AI Notes") }}</span></button>
         <button
           type="button"
           class="tab"
           role="tab"
           aria-selected="false"
           data-demo-tab="transcript"
-        >{{ icons.icon("audio") }}<span>Расшифровка</span></button>
+        >{{ icons.icon("audio") }}<span>{{ _("Расшифровка", "Transcript") }}</span></button>
       </div>
 
-      <div class="demo-format-switcher" role="tablist" aria-label="Формат итогов" data-demo-format-controls>
+      <div class="demo-format-switcher" role="tablist" aria-label="{{ _('Формат итогов', 'AI Notes template') }}" data-demo-format-controls>
         {% for fmt in demo.formats %}
         <button
           class="demo-format-tab{% if loop.first %} is-active{% endif %}"
@@ -58,10 +58,10 @@
       </div>
 
       <div class="meeting-detail-utility">
-        <span class="meeting-detail-lang" title="Язык встречи: RU">{{ icons.icon("globe") }}<span>RU</span></span>
+        <span class="meeting-detail-lang" title="{{ _('Язык встречи: RU', 'Meeting language: RU') }}">{{ icons.icon("globe") }}<span>RU</span></span>
         <button type="button" class="meeting-detail-copy" data-demo-copy>
           <span aria-hidden="true">{{ icons.icon("copy") }}</span>
-          <span data-demo-copy-label>Копировать</span>
+          <span data-demo-copy-label>{{ _("Копировать", "Copy") }}</span>
         </button>
       </div>
     </div>
@@ -72,12 +72,12 @@
       {% for fmt in demo.formats %}
       <div class="demo-format-panel" data-demo-format-panel="{{ fmt.id }}"{% if not loop.first %} hidden{% endif %}>
         <section class="demo-note-section">
-          <h2>Кратко</h2>
+          <h2>{{ _("Кратко", "Overview") }}</h2>
           <p class="demo-summary-lead">{{ fmt.summary }}</p>
         </section>
 
         <section class="demo-note-section">
-          <h2>Ключевые решения</h2>
+          <h2>{{ _("Ключевые решения", "Key decisions") }}</h2>
           <ul class="demo-note-list">
             {% for item in fmt.decisions %}
             <li>
@@ -89,7 +89,7 @@
         </section>
 
         <section class="demo-note-section">
-          <h2>Следующие шаги</h2>
+          <h2>{{ _("Следующие шаги", "Next steps") }}</h2>
           <ul class="demo-note-list">
             {% for item in fmt.actions %}
             <li>
@@ -113,15 +113,15 @@
               class="demo-speaker-name-btn"
               type="button"
               data-demo-speaker-edit="{{ turn.speaker_id }}"
-              title="Нажмите, чтобы переименовать спикера"
+              title="{{ _('Нажмите, чтобы переименовать спикера', 'Click to rename speaker') }}"
             ><span data-demo-speaker-label="{{ turn.speaker_id }}">{{ turn.speaker_name }}</span></button>
             <button class="demo-ts-link" type="button" data-demo-seek="{{ turn.start }}">{{ turn.timestamp }}</button>
           </div>
           <p>{{ turn.text }}</p>
           <form class="demo-inline-rename" data-demo-rename-form="{{ turn.speaker_id }}" hidden>
-            <input type="text" maxlength="60" aria-label="Имя спикера" data-demo-rename-input>
-            <button class="button primary" type="submit">Сохранить</button>
-            <button class="button quiet" type="button" data-demo-rename-cancel>Отмена</button>
+            <input type="text" maxlength="60" aria-label="{{ _('Имя спикера', 'Speaker name') }}" data-demo-rename-input>
+            <button class="button primary" type="submit">{{ _("Сохранить", "Save") }}</button>
+            <button class="button quiet" type="button" data-demo-rename-cancel>{{ _("Отмена", "Cancel") }}</button>
           </form>
         </li>
         {% endfor %}
@@ -129,11 +129,11 @@
     </section>
   </section>
 
-  <footer class="demo-player-dock" aria-label="Плеер примера встречи">
+  <footer class="demo-player-dock" aria-label="{{ _('Плеер примера встречи', 'Sample meeting player') }}">
     <div class="demo-player-top">
       <span class="demo-player-time" data-demo-player-time>00:00 / {{ demo.duration_label }}</span>
-      <button class="demo-play-btn" type="button" data-demo-play-toggle aria-label="Воспроизвести">Воспроизвести</button>
-      <div class="demo-speaker-avatars" aria-label="Спикеры встречи">
+      <button class="demo-play-btn" type="button" data-demo-play-toggle aria-label="{{ _('Воспроизвести', 'Play') }}">{{ _("Воспроизвести", "Play") }}</button>
+      <div class="demo-speaker-avatars" aria-label="{{ _('Спикеры встречи', 'Meeting speakers') }}">
         {% for spk in demo.speakers %}
         <button
           class="demo-speaker-avatar demo-speaker-dot--{{ spk.color_index }}"
@@ -152,7 +152,7 @@
         max="{{ demo.duration_seconds }}"
         value="0"
         step="1"
-        aria-label="Позиция воспроизведения"
+        aria-label="{{ _('Позиция воспроизведения', 'Playback position') }}"
         data-demo-player-range
       >
     </div>
@@ -161,17 +161,17 @@
 
   <dialog class="cabinet-dialog demo-share-dialog" data-demo-share-dialog aria-labelledby="demo-share-title">
     <div class="cabinet-dialog__head">
-      <h2 id="demo-share-title">Поделиться встречей</h2>
-      <button class="icon-button" type="button" data-demo-share-close aria-label="Закрыть">{{ icons.icon("x") }}</button>
+      <h2 id="demo-share-title">{{ _("Поделиться встречей", "Share meeting") }}</h2>
+      <button class="icon-button" type="button" data-demo-share-close aria-label="{{ _('Закрыть', 'Close') }}">{{ icons.icon("x") }}</button>
     </div>
     <div class="demo-share-list">
-      <div class="demo-share-row"><strong>Ссылка</strong> — откроется в браузере со сроком действия 7, 30 или 90 дней.</div>
-      <div class="demo-share-row"><strong>Почта</strong> — отправка участникам из календаря в один клик.</div>
-      <div class="demo-share-row"><strong>Автоотправка</strong> — включается в «Настройках → Итоги».</div>
+      <div class="demo-share-row"><strong>{{ _("Ссылка", "Link") }}</strong> — {{ _("откроется в браузере со сроком действия 7, 30 или 90 дней.", "opens in the browser with 7, 30, or 90-day expiration.") }}</div>
+      <div class="demo-share-row"><strong>{{ _("Почта", "Email") }}</strong> — {{ _("отправка участникам из календаря в один клик.", "send to calendar attendees in one click.") }}</div>
+      <div class="demo-share-row"><strong>{{ _("Автоотправка", "Auto-send") }}</strong> — {{ _("включается в «Настройках → Итоги».", "can be enabled in Settings → AI Notes.") }}</div>
     </div>
     <div class="cabinet-dialog__actions">
-      <a class="button quiet" href="{{ demo.summaries_url }}">Настройки итогов</a>
-      <button class="button primary" type="button" data-demo-share-close>Понятно</button>
+      <a class="button quiet" href="{{ demo.summaries_url }}">{{ _("Настройки итогов", "AI Notes settings") }}</a>
+      <button class="button primary" type="button" data-demo-share-close>{{ _("Понятно", "Got it") }}</button>
     </div>
   </dialog>
 </main>

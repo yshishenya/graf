@@ -11,9 +11,10 @@ public struct DesktopCalendarReminderService: Sendable {
     public static func pendingJoinPrompt(_ prompt: DesktopCalendarPrompt) -> DesktopCalendarPrompt {
         guard prompt.kind == .join else { return prompt }
         var pending = prompt
-        pending.message = "Открываем встречу…"
-        pending.primaryActionTitle = "Открываем…"
-        pending.accessibilityLabel = "Открываем встречу. Дождитесь результата."
+        pending.isJoinPending = true
+        pending.message = GrafL10n.tr("calendar.openingMeeting")
+        pending.primaryActionTitle = GrafL10n.tr("calendar.openingAction")
+        pending.accessibilityLabel = GrafL10n.tr("calendar.openingA11y")
         return pending
     }
 

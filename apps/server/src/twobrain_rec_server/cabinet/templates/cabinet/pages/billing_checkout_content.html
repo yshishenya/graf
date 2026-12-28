@@ -1,20 +1,20 @@
-{% import "cabinet/components/sections.html" as sections %}
+{% import "cabinet/components/sections.html" as sections with context %}
 {% set checkout_cycle = checkout_cycle|default("month") %}
 {% set checkout_result = checkout_result|default(None) %}
 {% set checkout_blocked = checkout_blocked|default(checkout_result == "pending") %}
 {% set checkout_available = billing_enabled and catalog_ready|default(True) and checkout_result != "account_unavailable" %}
-{% set selected_price_label = annual_price_label|default("Цена недоступна", true) if checkout_cycle == "year" else monthly_price_label|default("Цена недоступна", true) %}
+{% set selected_price_label = annual_price_label|default(_("Цена недоступна", "Price unavailable"), true) if checkout_cycle == "year" else monthly_price_label|default(_("Цена недоступна", "Price unavailable"), true) %}
 {% if checkout_preview|default(None) %}{% set selected_price_label = checkout_preview.payable_amount_label %}{% endif %}
 <main id="cabinet-main" class="cabinet-main billing-page billing-checkout-page" tabindex="-1">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content billing-page__content">
-      <header class="cabinet-topbar settings-page__topbar billing-page__header"><div class="page-title"><h1>Оплата тарифа</h1></div></header>
+      <header class="cabinet-topbar settings-page__topbar billing-page__header"><div class="page-title"><h1>{{ _("Оплата тарифа", "Plan checkout") }}</h1></div></header>
 
       <section class="billing-checkout-card" aria-labelledby="billing-checkout-title">
         <div class="billing-checkout-card__heading">
           <div><h2 id="billing-checkout-title">{{ plan.label }}</h2></div>
         </div>
-        <p class="muted">Без лимита по минутам и встречам · {{ catalog_storage_label|default("5 ГБ") }} для записей.</p>
+        <p class="muted">{{ _("Без лимита по минутам и встречам · {storage} для записей.", "Unlimited minutes & meetings · {storage} for recordings.", storage=catalog_storage_label|default(_("5 ГБ", "5 GB"))) }}</p>
 
         {% if checkout_available and not checkout_blocked %}
         <form id="billing-promo-preview" action="/billing/checkout/preview" method="post"
@@ -25,49 +25,49 @@
           <input type="hidden" name="cycle" value="{{ checkout_cycle }}">
           <input type="hidden" name="previous_promo_code" value="{{ checkout_promo_code|default('') }}">
         </form>
-        <nav class="billing-period-switch" aria-label="Период оплаты">
-          <button form="billing-promo-preview" type="submit" name="preview_action" value="month" formnovalidate{% if checkout_cycle == "month" %} aria-current="true"{% endif %}>Месяц<span>{{ monthly_price_label|default("Цена уточняется") }}</span></button>
-          <button form="billing-promo-preview" type="submit" name="preview_action" value="year" formnovalidate{% if checkout_cycle == "year" %} aria-current="true"{% endif %}>Год<span>{{ annual_price_label|default("Цена уточняется") }}</span>{% if annual_saving_label|default(None) %}<small>{{ annual_saving_label }}</small>{% endif %}</button>
+        <nav class="billing-period-switch" {% if current_lang() == 'en' %}aria-label="Billing cycle"{% else %}aria-label="Период оплаты"{% endif %}>
+          <button form="billing-promo-preview" type="submit" name="preview_action" value="month" formnovalidate{% if checkout_cycle == "month" %} aria-current="true"{% endif %}>{{ _("Месяц", "Monthly") }}<span>{{ monthly_price_label|default(_("Цена уточняется", "Checking price")) }}</span></button>
+          <button form="billing-promo-preview" type="submit" name="preview_action" value="year" formnovalidate{% if checkout_cycle == "year" %} aria-current="true"{% endif %}>{{ _("Год", "Annual") }}<span>{{ annual_price_label|default(_("Цена уточняется", "Checking price")) }}</span>{% if annual_saving_label|default(None) %}<small>{{ annual_saving_label }}</small>{% endif %}</button>
         </nav>
         {% endif %}
 
-        {% if not checkout_blocked and checkout_result == "quote_changed" %}<p class="notice notice--warning" role="alert">Расчет изменился или устарел. Проверьте сумму, срок и подтвердите покупку заново. Списания не было.</p>{% endif %}
-        {% if not checkout_blocked and checkout_result == "offer_changed" %}<p class="notice notice--warning" role="alert">Условия оплаты изменились. Проверьте итог и заново примите оферту. Новая оплата не создана.</p>{% endif %}
-        {% if checkout_blocked %}<div class="notice notice--warning" role="status" aria-live="polite"><p>Платеж уже создан. Повторно платить не нужно.</p>{% if checkout_continuation_url|default(None) %}<a class="button primary" href="{{ checkout_continuation_url|e }}">Продолжить этот платеж в ЮKassa</a>{% elif checkout_status_url|default(None) %}<a class="button primary" href="{{ checkout_status_url }}">Проверить статус</a>{% else %}<a class="button quiet" href="/billing/history">Открыть историю платежей</a>{% endif %}</div>
-        {% elif checkout_result == "promo_expired" %}<p class="notice notice--warning" role="status">Промокод больше не сохранен. Введите его и нажмите «Применить», чтобы снова проверить скидку.</p>
+        {% if not checkout_blocked and checkout_result == "quote_changed" %}<p class="notice notice--warning" role="alert">{{ _("Расчет изменился или устарел. Проверьте сумму, срок и подтвердите покупку заново. Списания не было.", "The quote changed or expired. Review the amount and period, then confirm again. You were not charged.") }}</p>{% endif %}
+        {% if not checkout_blocked and checkout_result == "offer_changed" %}<p class="notice notice--warning" role="alert">{{ _("Условия оплаты изменились. Проверьте итог и заново примите оферту. Новая оплата не создана.", "Payment terms have changed. Review the total and accept the Public Offer again. No new payment was created.") }}</p>{% endif %}
+        {% if checkout_blocked %}<div class="notice notice--warning" role="status" aria-live="polite"><p>{{ _("Платеж уже создан. Повторно платить не нужно.", "A payment has already been created. You do not need to pay again.") }}</p>{% if checkout_continuation_url|default(None) %}<a class="button primary" href="{{ checkout_continuation_url|e }}">{{ _("Продолжить этот платеж в ЮKassa", "Continue this payment") }}</a>{% elif checkout_status_url|default(None) %}<a class="button primary" href="{{ checkout_status_url }}">{{ _("Проверить статус", "Check status") }}</a>{% else %}<a class="button quiet" href="/billing/history">{{ _("Открыть историю платежей", "Open payment history") }}</a>{% endif %}</div>
+        {% elif checkout_result == "promo_expired" %}<p class="notice notice--warning" role="status">{{ _("Промокод больше не сохранен. Введите его и нажмите «Применить», чтобы снова проверить скидку.", "Your promo code is no longer saved. Enter it and click \"Apply\" to check the discount again.") }}</p>
         {% elif promo_preview_error|default(None) %}<p id="billing-checkout-error" role="alert" class="notice notice--error">{{ promo_preview_error }}</p>
-        {% elif checkout_result == "owner_only" %}<p class="notice notice--error" role="alert">Оплатить тариф может только владелец пространства.</p>
-        {% elif checkout_result == "offer_required" %}<p class="notice notice--warning" role="alert">Откройте и примите оферту перед оплатой.</p>
-        {% elif checkout_result == "catalog_not_approved" %}<p class="notice notice--warning" role="alert">Оплата временно недоступна. Попробуйте позже.</p>
-        {% elif checkout_result == "account_unavailable" %}<p class="notice notice--error" role="alert">Оплата для этого аккаунта сейчас недоступна. Обратитесь в поддержку.</p>
-        {% elif checkout_result == "unavailable" %}<p class="notice notice--warning" role="alert">Оплата временно недоступна. Повторите попытку позже.</p>
-        {% elif checkout_result == "promo_invalid" %}<p id="billing-checkout-error" role="alert" class="notice notice--error">Промокод недействителен, не подходит для выбранного периода или уже использован. Проверьте код и отправьте форму еще раз.</p>{% endif %}
+        {% elif checkout_result == "owner_only" %}<p class="notice notice--error" role="alert">{{ _("Оплатить тариф может только владелец пространства.", "Only the workspace owner can pay for a plan.") }}</p>
+        {% elif checkout_result == "offer_required" %}<p class="notice notice--warning" role="alert">{{ _("Откройте и примите оферту перед оплатой.", "Please review and accept the Public Offer before paying.") }}</p>
+        {% elif checkout_result == "catalog_not_approved" %}<p class="notice notice--warning" role="alert">{{ _("Оплата временно недоступна. Попробуйте позже.", "Billing is temporarily unavailable. Please try again later.") }}</p>
+        {% elif checkout_result == "account_unavailable" %}<p class="notice notice--error" role="alert">{{ _("Оплата для этого аккаунта сейчас недоступна. Обратитесь в поддержку.", "Billing is currently unavailable for this account. Please contact support.") }}</p>
+        {% elif checkout_result == "unavailable" %}<p class="notice notice--warning" role="alert">{{ _("Оплата временно недоступна. Повторите попытку позже.", "Billing is temporarily unavailable. Please try again later.") }}</p>
+        {% elif checkout_result == "promo_invalid" %}<p id="billing-checkout-error" role="alert" class="notice notice--error">{{ _("Промокод недействителен, не подходит для выбранного периода или уже использован. Проверьте код и отправьте форму еще раз.", "This promo code is invalid, not eligible for the selected billing cycle, or already used. Check the code and try again.") }}</p>{% endif %}
 
         {% if checkout_available and not checkout_blocked %}<dl class="billing-order-summary">
-          {% if checkout_period_label|default(None) %}<div><dt>Срок</dt><dd>{{ checkout_period_label }}</dd></div>{% endif %}
-          {% if checkout_has_discount|default(False) and checkout_preview|default(None) %}<div><dt>Разовая скидка</dt><dd>{{ checkout_preview.discount_label }}</dd></div>{% endif %}
-          <div class="billing-order-summary__total"><dt>К оплате сегодня</dt><dd><strong>{{ selected_price_label }}</strong></dd></div>
-          <div><dt data-billing-renewal-label>При автопродлении</dt><dd aria-live="polite" aria-atomic="true"><span data-billing-renewal-on>{% if checkout_preview|default(None) %}{{ checkout_preview.next_amount_label }} за {{ checkout_preview.cycle_label }}{% else %}{{ selected_price_label }} за {% if checkout_cycle == "year" %}год{% else %}месяц{% endif %}{% endif %}</span><span data-billing-renewal-off hidden>Отключено — автоматического списания не будет.</span></dd></div>
-          {% if checkout_next_attempt_label|default(None) %}<div data-billing-next-attempt><dt data-billing-next-label>Списание при автопродлении</dt><dd>{{ checkout_next_attempt_label }}</dd></div>{% endif %}
-          {% if receipt_contact_label|default(None) %}<div><dt>Чек отправится на</dt><dd>{{ receipt_contact_label }}</dd></div>{% endif %}
+          {% if checkout_period_label|default(None) %}<div><dt>{{ _("Срок", "Period") }}</dt><dd>{{ checkout_period_label }}</dd></div>{% endif %}
+          {% if checkout_has_discount|default(False) and checkout_preview|default(None) %}<div><dt>{{ _("Разовая скидка", "One-time discount") }}</dt><dd>{{ checkout_preview.discount_label }}</dd></div>{% endif %}
+          <div class="billing-order-summary__total"><dt>{{ _("К оплате сегодня", "Due today") }}</dt><dd><strong>{{ selected_price_label }}</strong></dd></div>
+          <div><dt data-billing-renewal-label>{{ _("При автопродлении", "On auto-renewal") }}</dt><dd aria-live="polite" aria-atomic="true"><span data-billing-renewal-on>{% if checkout_preview|default(None) %}{{ _("{amount} за {cycle}", "{amount} per {cycle}", amount=checkout_preview.next_amount_label, cycle=checkout_preview.cycle_label) }}{% else %}{{ _("{amount} за {cycle}", "{amount} per {cycle}", amount=selected_price_label, cycle=_("год", "year") if checkout_cycle == "year" else _("месяц", "month")) }}{% endif %}</span><span data-billing-renewal-off hidden>{{ _("Отключено — автоматического списания не будет.", "Off — you will not be charged automatically.") }}</span></dd></div>
+          {% if checkout_next_attempt_label|default(None) %}<div data-billing-next-attempt><dt data-billing-next-label>{{ _("Списание при автопродлении", "Auto-renewal charge") }}</dt><dd>{{ checkout_next_attempt_label }}</dd></div>{% endif %}
+          {% if receipt_contact_label|default(None) %}<div><dt>{{ _("Чек отправится на", "Receipt email") }}</dt><dd>{{ receipt_contact_label }}</dd></div>{% endif %}
         </dl>
-        {% if checkout_storage_price_label|default(None) %}<details class="billing-coupon"><summary>Состав цены</summary><dl class="billing-order-summary"><div><dt>Тариф · 5 ГБ включено</dt><dd>{{ checkout_base_price_label }}</dd></div><div><dt>Хранение до {{ catalog_storage_label }}</dt><dd>{{ checkout_storage_price_label }}</dd></div></dl></details>{% endif %}
+        {% if checkout_storage_price_label|default(None) %}<details class="billing-coupon"><summary>{{ _("Состав цены", "Price breakdown") }}</summary><dl class="billing-order-summary"><div><dt>{{ _("Тариф · 5 ГБ включено", "Plan · 5 GB included") }}</dt><dd>{{ checkout_base_price_label }}</dd></div><div><dt>{{ _("Хранение до {storage}", "Storage up to {storage}", storage=catalog_storage_label) }}</dt><dd>{{ checkout_storage_price_label }}</dd></div></dl></details>{% endif %}
         {% endif %}
 
         {% if checkout_available and not checkout_blocked %}
         <details class="billing-coupon"{% if checkout_result in ["promo_invalid", "promo_expired"] or promo_preview_error|default(None) or checkout_promo_code|default("") %} open{% endif %}>
-          <summary>Есть промокод?</summary>
+          <summary>{{ _("Есть промокод?", "Have a promo code?") }}</summary>
           <div class="billing-coupon__form">
-            <label for="billing-promo">Промокод</label>
+            <label for="billing-promo">{{ _("Промокод", "Promo code") }}</label>
             <input form="billing-promo-preview" id="billing-promo" name="promo_code" type="text" autocomplete="off" spellcheck="false" maxlength="48" value="{{ checkout_promo_code|default('') }}"{% if checkout_result == "promo_invalid" or promo_preview_error|default(None) %} aria-describedby="billing-checkout-error" aria-invalid="true"{% endif %}>
-            <button form="billing-promo-preview" class="button quiet" type="submit" name="preview_action" value="apply">Применить</button>
+            <button form="billing-promo-preview" class="button quiet" type="submit" name="preview_action" value="apply">{{ _("Применить", "Apply") }}</button>
           </div>
-          <p class="muted">Применяется одна скидка. Чтобы убрать промокод, очистите поле и нажмите «Применить».</p>
+          <p class="muted">{{ _("Применяется одна скидка. Чтобы убрать промокод, очистите поле и нажмите «Применить».", "Only one discount applies at a time. To remove a promo code, clear the field and click \"Apply\".") }}</p>
         </details>
         <p data-billing-preview-status role="status" aria-live="polite" aria-atomic="true" hidden></p>
-        <a data-billing-preview-recovery href="/billing/checkout?cycle={{ 'year' if checkout_cycle == 'year' else 'month' }}" hidden>Открыть оплату заново</a>
+        <a data-billing-preview-recovery href="/billing/checkout?cycle={{ 'year' if checkout_cycle == 'year' else 'month' }}" hidden>{{ _("Открыть оплату заново", "Reopen checkout") }}</a>
 
-        {% if not receipt_contact_ready|default(True) %}<p class="notice notice--warning" role="status">{{ receipt_contact_message|default("Подтвердите почту для чека.") }}</p><a class="button primary" href="{{ receipt_contact_action_url }}">Подтвердить почту</a>
+        {% if not receipt_contact_ready|default(True) %}<p class="notice notice--warning" role="status">{{ receipt_contact_message|default(_("Подтвердите почту для чека.", "Verify your email for receipts.")) }}</p><a class="button primary" href="{{ receipt_contact_action_url }}">{{ _("Подтвердить почту", "Verify email") }}</a>
         {% elif checkout_quote_id|default(None) and not promo_preview_error|default(None) %}
         <form action="/billing/checkout/start" method="post" class="billing-checkout-form">
           {{ sections.csrf_field(csrf_token|default(None)) }}
@@ -76,15 +76,15 @@
           <input type="hidden" name="offer_version" value="{{ offer_version_label|default('personal-2026-09-27') }}">
           <input type="hidden" name="promo_code" value="{{ checkout_promo_code|default('') }}">
           <input type="hidden" name="cycle" value="{{ checkout_cycle }}">
-          <label class="billing-consent"><input type="checkbox" name="offer_consent" value="true" required> <span>Принимаю <a href="/offer" target="_blank" rel="noopener">оферту</a>.</span></label>
-          <label class="billing-consent"><input type="checkbox" name="recurring_consent" value="true" checked> <span>Разрешаю автоматические списания. Отключить можно в разделе «Тариф и оплата».</span></label>
-          <button class="button primary billing-checkout-form__submit" data-billing-primary type="submit"><span>Оплатить <span class="billing-checkout-form__amount">{{ selected_price_label }}</span> в ЮKassa</span></button>
+          <label class="billing-consent"><input type="checkbox" name="offer_consent" value="true" required> <span>{% if current_lang() == 'en' %}I accept the <a href="/offer" target="_blank" rel="noopener">Public Offer</a>.{% else %}Принимаю <a href="/offer" target="_blank" rel="noopener">оферту</a>.{% endif %}</span></label>
+          <label class="billing-consent"><input type="checkbox" name="recurring_consent" value="true" checked> <span>{{ _("Разрешаю автоматические списания. Отключить можно в разделе «Тариф и оплата».", "I authorize automatic renewals. You can turn this off anytime in Plan & Billing.") }}</span></label>
+          <button class="button primary billing-checkout-form__submit" data-billing-primary type="submit"><span>{% if current_lang() == 'en' %}Pay <span class="billing-checkout-form__amount">{{ selected_price_label }}</span>{% else %}Оплатить <span class="billing-checkout-form__amount">{{ selected_price_label }}</span> в ЮKassa{% endif %}</span></button>
         </form>
         {% endif %}
-        {% elif not billing_enabled %}<p role="status">Оплата пока недоступна. Попробуйте позже.</p>
-        {% elif not catalog_ready|default(True) %}<p role="status">Оплата пока недоступна. Попробуйте позже.</p>{% endif %}
+        {% elif not billing_enabled %}<p role="status">{{ _("Оплата пока недоступна. Попробуйте позже.", "Billing is currently unavailable. Please try again later.") }}</p>
+        {% elif not catalog_ready|default(True) %}<p role="status">{{ _("Оплата пока недоступна. Попробуйте позже.", "Billing is currently unavailable. Please try again later.") }}</p>{% endif %}
       </section>
-      <div class="billing-page__footer"><a class="button quiet" href="/billing">К тарифу и оплате</a><a class="button quiet" href="/billing/history#billing-help">Нужна помощь с оплатой?</a></div>
+      <div class="billing-page__footer"><a class="button quiet" href="/billing">{{ _("К тарифу и оплате", "Back to plan & billing") }}</a><a class="button quiet" href="/billing/history#billing-help">{{ _("Нужна помощь с оплатой?", "Need help with billing?") }}</a></div>
     </div>
   </div>
 </main>

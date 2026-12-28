@@ -45,8 +45,8 @@ public struct SystemAudioPermissionGate: Sendable {
     ) -> SystemAudioPermissionPresentation {
         if microphone == .stale || systemAudio == .stale {
             return SystemAudioPermissionPresentation(
-                title: "Права нужно проверить заново",
-                message: "Повторите проверку прав перед записью.",
+                title: GrafL10n.tr("permissionGate.stale.title"),
+                message: GrafL10n.tr("permissionGate.stale.message"),
                 recoveryAction: .retryPermissionCheck
             )
         }
@@ -56,28 +56,28 @@ public struct SystemAudioPermissionGate: Sendable {
 
         if micMissing && systemMissing {
             return SystemAudioPermissionPresentation(
-                title: "Нужны права на запись",
-                message: "Разрешите доступ к микрофону и записи системного звука в настройках macOS, затем повторите запись.",
+                title: GrafL10n.tr("permissionGate.both.title"),
+                message: GrafL10n.tr("permissionGate.both.message"),
                 recoveryAction: .grantBoth
             )
         }
         if micMissing {
             return SystemAudioPermissionPresentation(
-                title: "Нужен доступ к микрофону",
-                message: "Разрешите доступ к микрофону в настройках macOS, затем повторите запись.",
+                title: GrafL10n.tr("permissionGate.mic.title"),
+                message: GrafL10n.tr("permissionGate.mic.message"),
                 recoveryAction: .grantMicrophone
             )
         }
         if systemMissing {
             return SystemAudioPermissionPresentation(
-                title: "Нужна запись системного звука",
-                message: "Разрешите запись системного звука в настройках macOS, затем повторите запись.",
+                title: GrafL10n.tr("permissionGate.systemAudio.title"),
+                message: GrafL10n.tr("permissionGate.systemAudio.message"),
                 recoveryAction: .grantSystemAudio
             )
         }
         return SystemAudioPermissionPresentation(
-            title: "Права нужно проверить заново",
-            message: "Повторите проверку прав перед записью.",
+            title: GrafL10n.tr("permissionGate.stale.title"),
+            message: GrafL10n.tr("permissionGate.stale.message"),
             recoveryAction: .retryPermissionCheck
         )
     }

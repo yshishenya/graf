@@ -1,6 +1,14 @@
 (() => {
   document.documentElement.dataset.cabinetJs = "ready";
 
+  const tr = (key, fallback, vars) => (globalThis.window?.grafT
+    ? globalThis.window.grafT(key, vars || null, fallback)
+    : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+  const isEnglishLocale = () => Boolean(globalThis.window?.GRAF_I18N?.isEnglish?.());
+  const trPlural = (count, ruForms, enForms) => (globalThis.window?.GRAF_I18N?.plural
+    ? globalThis.window.GRAF_I18N.plural(count, ruForms, enForms)
+    : plural(Math.abs(Math.trunc(Number(count) || 0)), ruForms[0], ruForms[1], ruForms[2]));
+
   // The native bootstrap supplies a presentation hint, never bridge authority.
   // No marker preserves the existing Mac copy, including older desktop clients.
   const platformText = (mac, windows) => window.GRAFDesktopPlatform === "windows" ? windows : mac;
@@ -189,9 +197,12 @@
     if (typeof item.generatedTitlePrefix === "string") {
       return `${item.generatedTitlePrefix}${formatMeetingListDate(item.startedAt)}`;
     }
-    if (!GENERATED_CAPTURE_TITLE_RE.test(rawTitle)) return rawTitle || "Запись";
+    if (!GENERATED_CAPTURE_TITLE_RE.test(rawTitle)) return rawTitle || tr("common.recording", "Запись");
     const date = formatMeetingListDate(item.startedAt);
-    return date === "Без даты" ? "Запись" : `Запись ${date}`;
+    const noDate = tr("common.no_date", "Без даты");
+    return date === noDate || date === "Без даты"
+      ? tr("common.recording", "Запись")
+      : tr("local.recording_dated", "Запись {date}", { date });
   };
   const meetingListSort = () => document.querySelector("#meeting-sort")?.value || "started_desc";
   const sortMeetingRows = (list) => {
@@ -229,7 +240,7 @@
     typeof value === "number" && Number.isFinite(value) && value >= 0
       ? window.GRAFTime.formatDuration(value) : "";
   const localRecordingDateLabel = (value) => value && Number.isFinite(Date.parse(value))
-    ? formatMeetingListDate(value) : platformText(formatMeetingListDate(value), 'На этом компьютере');
+    ? formatMeetingListDate(value) : platformText(formatMeetingListDate(value), tr("local.on_this_pc", "На этом компьютере"));
   const localRecordingMatches = (item) => {
     const access = document.querySelector("#meeting-access")?.value;
     const status = document.querySelector("#meeting-status")?.value;
@@ -250,7 +261,7 @@
       empty = document.createElement("p");
       empty.className = "empty-state";
       empty.dataset.deletionEmpty = "";
-      empty.textContent = "Записей пока нет.";
+      empty.textContent = tr("local.empty", "Записей пока нет.");
       host.append(empty);
     } else if (allRows().length) { empty?.remove(); }
     if (host) for (const state of host.querySelectorAll('.empty-state')) state.hidden = localRecordingState !== 'ready' || allRows().length > 0;
@@ -258,8 +269,11 @@
     if (count) {
       const incomplete = document.querySelector('[data-meeting-result-complete="false"]');
       const localState = localRecordingState === 'ready' ? '' : localRecordingState === 'checking'
-        ? ' · локальные записи проверяются' : ' · локальные записи недоступны';
-      count.textContent = `Найдено: ${incomplete ? "больше " : ""}${allRows().length}${localState}`;
+        ? tr("local.state_checking_suffix", " · локальные записи проверяются")
+        : tr("local.state_unavailable_suffix", " · локальные записи недоступны");
+      count.textContent = incomplete
+        ? tr("local.found_more", "Найдено: больше {count}{state}", { count: allRows().length, state: localState })
+        : tr("local.found", "Найдено: {count}{state}", { count: allRows().length, state: localState });
     }
   };
   let localRecordingRows = [];
@@ -367,7 +381,7 @@
       list = document.createElement("ol");
       list.className = "meeting-list";
       list.setAttribute("role", "list");
-      list.setAttribute("aria-label", "Встречи");
+      list.setAttribute("aria-label", tr("common.meetings", "Встречи"));
       list.dataset.grafLocalRecordingList = "";
       host.append(list);
     }
@@ -393,7 +407,7 @@
       checkbox.dataset.meetingSelect = "";
       checkbox.disabled = !item.canDelete;
       checkbox.checked = selectedMeetingIds.has(`local:${item.id}`);
-      checkbox.setAttribute("aria-label", `Выбрать запись ${localRecordingDisplayTitle(item)}`);
+      checkbox.setAttribute("aria-label", tr("local.select_recording", "Выбрать запись {title}", { title: localRecordingDisplayTitle(item) }));
       selection.append(checkbox);
       const icon = document.createElement("span");
       icon.className = "row-icon";
@@ -417,14 +431,14 @@
         title.dataset.meetingOpen = "";
         title.dataset.grafLocalRecordingAction = "open";
         title.dataset.grafLocalRecordingId = item.id;
-        title.setAttribute("aria-label", `Открыть локальную запись ${displayTitle}`);
+        title.setAttribute("aria-label", tr("local.open_recording", "Открыть локальную запись {title}", { title: displayTitle }));
       }
       const duration = document.createElement("span");
       duration.className = "meeting-duration muted";
       const sessionDuration = localRecordingDurationLabel(item.sessionDurationSeconds);
       duration.textContent = item.showsPartialDuration && savedDuration && sessionDuration && savedDuration !== sessionDuration
-        ? `Сохранено ${savedDuration} из ${sessionDuration}`
-        : savedDuration || "Длительность неизвестна";
+        ? tr("local.saved_partial_duration", "Сохранено {saved} из {total}", { saved: savedDuration, total: sessionDuration })
+        : savedDuration || tr("local.duration_unknown", "Длительность неизвестна");
       heading.append(title, duration);
       const meta = document.createElement("span");
       meta.className = "row-meta";
@@ -446,8 +460,8 @@
         const send = document.createElement("button");
         send.className = "button quiet upload-activity-action";
         send.type = "button";
-        send.textContent = "Отправить";
-        send.setAttribute("aria-label", `Отправить запись ${displayTitle}`);
+        send.textContent = tr("common.send", "Отправить");
+        send.setAttribute("aria-label", tr("local.send_recording", "Отправить запись {title}", { title: displayTitle }));
         send.dataset.grafLocalRecordingAction = "send";
         send.dataset.grafLocalRecordingId = item.id;
         actions.append(send);
@@ -460,7 +474,7 @@
         remove.className = "row-delete icon-button";
         remove.type = "button";
         remove.innerHTML = '<svg class="ui-icon" data-icon="trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
-        remove.setAttribute("aria-label", `Удалить локальную запись ${displayTitle}`);
+        remove.setAttribute("aria-label", tr("local.delete_recording", "Удалить локальную запись {title}", { title: displayTitle }));
         remove.dataset.rowDelete = "";
         remove.dataset.grafLocalRecordingId = item.id;
         deleteSlot.append(remove);
@@ -473,7 +487,9 @@
       const timeValue = meetingListSort().startsWith("updated") ? item.updatedAt : item.startedAt;
       if (timeValue && Number.isFinite(Date.parse(timeValue))) time.dateTime = timeValue;
       time.textContent = timeValue && Number.isFinite(Date.parse(timeValue))
-        ? `${meetingListSort().startsWith("updated") ? "Обновлено " : ""}${localRecordingDateLabel(timeValue)}`
+        ? (meetingListSort().startsWith("updated")
+          ? tr("local.updated_at", "Обновлено {date}", { date: localRecordingDateLabel(timeValue) })
+          : localRecordingDateLabel(timeValue))
         : localRecordingDateLabel(timeValue);
       const rowChildren = [leading, content];
       if (actions.childElementCount) rowChildren.push(actions);
@@ -513,7 +529,7 @@
           row.querySelectorAll("button, input").forEach(control => { control.disabled = true; });
           row.querySelectorAll("a").forEach(link => { link.removeAttribute("href"); link.setAttribute("aria-disabled", "true"); });
           const status = row.querySelector(".row-meta");
-          if (status) status.textContent = "Удаление ожидает подтверждения";
+          if (status) status.textContent = tr("local.deletion_pending_confirm", "Удаление ожидает подтверждения");
         }
       }
     }
@@ -529,7 +545,7 @@
       details.dataset.nativeDeletionStatus = "";
       details.className = "cabinet-fragment";
       const summary = document.createElement("summary");
-      summary.textContent = "Удаления";
+      summary.textContent = tr("common.deletions", "Удаления");
       details.append(summary, document.createElement("ul"));
       host.after(details);
     }
@@ -537,28 +553,48 @@
       list.replaceChildren();
     for (const item of localPending) {
       const row = document.createElement("li");
-      row.textContent = localRecordingDisplayTitle(item) + platformText(": очистка файлов на этом Mac еще не завершена. Повторим попытку автоматически.", ": очистка файлов на этом компьютере еще не завершена. Повторим попытку автоматически.");
+      row.textContent = platformText(
+        tr("local.cleanup_pending_mac", "{title}: очистка файлов на этом Mac еще не завершена. Повторим попытку автоматически.", { title: localRecordingDisplayTitle(item) }),
+        tr("local.cleanup_pending_pc", "{title}: очистка файлов на этом компьютере еще не завершена. Повторим попытку автоматически.", { title: localRecordingDisplayTitle(item) }),
+      );
       list.append(row);
     }
     for (const operation of operations.slice(-100).reverse()) {
       const row = document.createElement("li");
-      const labels = {queued:"Удаление ожидает подключения", sending:"Удаляем…", resolving:"Проверяем, принято ли удаление",
-        accepted:"Запись удалена из списка. Очистка проверяется отдельно.", verified:platformText("Данные этой записи очищены на этом Mac", "Данные этой записи очищены на этом компьютере"), rejected:"Нет права удалить запись"};
-      const waiting = {connection:"Ожидаем подключения для подтверждения удаления", authentication:"Войдите в исходный аккаунт для продолжения удаления",
-        rateLimit:"Сервер попросил подождать. Повторим запрос автоматически", serverUpdate:"Для завершения удаления требуется обновление сервера",
-        localCleanup:platformText("Запись удалена из списка. Не удалось очистить файлы на этом Mac; повторим попытку", "Запись удалена из списка. Не удалось очистить файлы на этом компьютере; повторим попытку")};
-      row.textContent = waiting[operation.waitReason] || labels[operation.phase] || "Состояние удаления неизвестно";
+      const labels = {
+        queued: tr("local.del_queued", "Удаление ожидает подключения"),
+        sending: tr("common.deleting", "Удаляем…"),
+        resolving: tr("local.del_resolving", "Проверяем, принято ли удаление"),
+        accepted: tr("local.del_accepted", "Запись удалена из списка. Очистка проверяется отдельно."),
+        verified: platformText(
+          tr("local.del_verified_mac", "Данные этой записи очищены на этом Mac"),
+          tr("local.del_verified_pc", "Данные этой записи очищены на этом компьютере"),
+        ),
+        rejected: tr("local.del_rejected", "Нет права удалить запись"),
+      };
+      const waiting = {
+        connection: tr("local.del_wait_connection", "Ожидаем подключения для подтверждения удаления"),
+        authentication: tr("local.del_wait_auth", "Войдите в исходный аккаунт для продолжения удаления"),
+        rateLimit: tr("local.del_wait_rate", "Сервер попросил подождать. Повторим запрос автоматически"),
+        serverUpdate: tr("local.del_wait_update", "Для завершения удаления требуется обновление сервера"),
+        localCleanup: platformText(
+          tr("local.del_wait_cleanup_mac", "Запись удалена из списка. Не удалось очистить файлы на этом Mac; повторим попытку"),
+          tr("local.del_wait_cleanup_pc", "Запись удалена из списка. Не удалось очистить файлы на этом компьютере; повторим попытку"),
+        ),
+      };
+      row.textContent = waiting[operation.waitReason] || labels[operation.phase] || tr("local.del_unknown", "Состояние удаления неизвестно");
       const meetingId = operation.receipt?.meeting_id;
       if (typeof meetingId === "string" && /^[0-9a-f-]{36}$/i.test(meetingId)) {
         const report = document.createElement("a");
         report.href = `/desktop/meetings/${meetingId}/deletion-report`;
-        report.textContent = " Состояние удаления";
+        report.textContent = " " + tr("local.del_status_link", "Состояние удаления");
         row.append(report);
       }
       list.append(row);
     }
   };
   const renderDetailLocalPlayback = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const detail = document.querySelector('main[data-meeting-id]');
     const existing = document.querySelector('[data-detail-local-playback]');
     const playback = detailPlayback(detail);
@@ -572,7 +608,7 @@
     button.dataset.detailLocalPlayback = '';
     button.dataset.grafLocalRecordingAction = 'open';
     button.dataset.grafLocalRecordingId = row.id;
-    button.textContent = platformText('Слушать запись с этого Mac', 'Слушать запись с этого компьютера');
+    button.textContent = platformText(tr("local.listen_mac", "Слушать запись с этого Mac"), tr("local.listen_pc", "Слушать запись с этого компьютера"));
     playback.append(button);
   };
   window.GRAFLocalRecordings = {
@@ -592,8 +628,8 @@
           document.querySelector('#meeting-list-region')?.after(inventoryState);
         }
         inventoryState.textContent = localRecordingState === 'checking'
-          ? 'Локальные записи проверяются. Показано последнее подтвержденное состояние.'
-          : 'Не удалось подтвердить список локальных записей. Это не означает, что записей нет. Используйте диагностику GRAF.';
+          ? tr("local.inventory_checking", "Локальные записи проверяются. Показано последнее подтвержденное состояние.")
+          : tr("local.inventory_unavailable", "Не удалось подтвердить список локальных записей. Это не означает, что записей нет. Используйте диагностику GRAF.");
       }
       const nextRows = Array.isArray(rows) ? rows : [];
       const previousRowsById = new Map(localRecordingRows.map(item => [item.id, item]));
@@ -632,7 +668,7 @@
         recovery = document.createElement("p");
         recovery.dataset.localAccountRecovery = "";
         recovery.setAttribute("role", "status");
-        recovery.textContent = "Некоторые локальные записи скрыты: их аккаунт не подтвержден. Войдите в исходный аккаунт и дождитесь подключения. Если записи не появились, используйте диагностику GRAF. Файлы сохранены.";
+        recovery.textContent = tr("local.account_recovery", "Некоторые локальные записи скрыты: их аккаунт не подтвержден. Войдите в исходный аккаунт и дождитесь подключения. Если записи не появились, используйте диагностику GRAF. Файлы сохранены.");
         document.querySelector("#meeting-list-region")?.after(recovery);
       }
       const rejected = operations.some(operation => operation.phase === "rejected" && nativeDeletionOperations.some(previous => previous.id === operation.id && previous.phase !== "rejected"));
@@ -715,7 +751,10 @@
     || row?.querySelector("[data-row-delete]:not(:disabled)") || null;
   const selectableRows = () => allRows().filter((row) => row.querySelector("[data-meeting-select]:not(:disabled)"));
   const selectedRows = () => selectableRows().filter((row) => row.querySelector("[data-meeting-select]")?.checked);
-  const deletingLabel = (value) => `Вы удаляете ${value} ${plural(value, "запись", "записи", "записей")}.`;
+  const deletingLabel = (value) => tr("local.deleting_count", "Вы удаляете {count} {unit}.", {
+    count: value,
+    unit: trPlural(value, ["запись", "записи", "записей"], ["recording", "recordings"]),
+  });
 
   const publishDeletionFeedback = (message, state = "warning") => {
     const target = document.querySelector("#delete-feedback-region");
@@ -763,6 +802,7 @@
   };
 
   const announceUploadProgress = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     pruneUploadProgressTracking();
     const announcer = document.querySelector("[data-upload-progress-announcer]");
     if (!announcer) return;
@@ -781,7 +821,7 @@
           activeMeetingIds.add(meetingId);
           const title = row.querySelector(".row-title")?.textContent?.trim()
             || announcedUploadProgressMetadata.get(meetingId)?.title
-            || "Встреча";
+            || tr("common.meeting", "Встреча");
           rememberUploadProgressMetadata(meetingId, title);
           const previousState = announcedUploadProgressBuckets.get(meetingId);
           if (Number.isFinite(previousState?.bucket)) {
@@ -794,7 +834,7 @@
       activeMeetingIds.add(meetingId);
       const title = row.querySelector(".row-title")?.textContent?.trim()
         || announcedUploadProgressMetadata.get(meetingId)?.title
-        || "Встреча";
+        || tr("common.meeting", "Встреча");
       rememberUploadProgressMetadata(meetingId, title);
       const bucket = Math.floor(Math.max(0, Math.min(99, percent)) / 10) * 10;
       const previousBucket = announcedUploadProgressBuckets.get(meetingId)?.bucket;
@@ -812,13 +852,13 @@
       if (row && status?.textContent?.trim()) {
         const title = row.querySelector(".row-title")?.textContent?.trim()
           || announcedUploadProgressMetadata.get(meetingId)?.title
-          || "Встреча";
+          || tr("common.meeting", "Встреча");
         messages.push(`${title}: ${status.textContent.trim()}`);
       } else if (row) {
         const title = row.querySelector(".row-title")?.textContent?.trim()
           || announcedUploadProgressMetadata.get(meetingId)?.title
-          || "Встреча";
-        messages.push(`${title}: Отправка завершена`);
+          || tr("common.meeting", "Встреча");
+        messages.push(tr("list.upload_completed", "{title}: Отправка завершена", { title }));
       }
       announcedUploadProgressBuckets.delete(meetingId);
       announcedUploadProgressMetadata.delete(meetingId);
@@ -838,8 +878,8 @@
     const announcementVersion = meetingResultCountAnnouncementVersion;
     const message = count || (meetingResultCountHadRefinement
       ? resultIsComplete
-        ? "Показаны все встречи"
-        : "Показана первая часть встреч без поиска и фильтров"
+        ? tr("list.showing_all", "Показаны все встречи")
+        : tr("list.showing_first_part", "Показана первая часть встреч без поиска и фильтров")
       : "");
     meetingResultCountHadRefinement = false;
     if (!message) return;
@@ -941,6 +981,7 @@
   };
 
   const updateSelection = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const list = currentList();
     const toolbar = document.querySelector("[data-selection-toolbar]");
     const countLabel = document.querySelector("[data-selection-count]");
@@ -959,18 +1000,22 @@
     }
     selectedMeetingIds.clear();
     rows.forEach((row) => selectedMeetingIds.add(recordingRowIdentity(row)));
-    countLabel.textContent = `Выбрано: ${rows.length}`;
+    countLabel.textContent = tr("list.selected_count", "Выбрано: {count}", { count: rows.length });
     toolbar.hidden = rows.length === 0;
     if (selectionToggle) {
       selectionToggle.checked = allSelected;
       selectionToggle.indeterminate = rows.length > 0 && !allSelected;
       selectionToggle.setAttribute(
         "aria-label",
-        allSelected ? "Снять выбор со всех видимых встреч" : "Выбрать все видимые встречи",
+        allSelected
+          ? tr("list.deselect_all_aria", "Снять выбор со всех видимых встреч")
+          : tr("list.select_all_aria", "Выбрать все видимые встречи"),
       );
     }
     if (selectionToggleLabel) {
-      selectionToggleLabel.textContent = allSelected ? "Снять выбор" : "Выбрать все";
+      selectionToggleLabel.textContent = allSelected
+        ? tr("list.deselect_all", "Снять выбор")
+        : tr("list.select_all", "Выбрать все");
     }
     allRows().forEach((row) => {
       const selected = row.querySelector("[data-meeting-select]")?.checked === true;
@@ -1022,28 +1067,31 @@
     if (!target) return;
     const copy = {
       offline: {
-        title: "Нет подключения",
-        description: platformText("Запись на Mac продолжает работать.", "Запись в Windows продолжает работать."),
-        action: "Повторить",
+        title: tr("list.recovery.offline_title", "Нет подключения"),
+        description: platformText(
+          tr("list.recovery.offline_desc_mac", "Запись на Mac продолжает работать."),
+          tr("list.recovery.offline_desc_win", "Запись в Windows продолжает работать."),
+        ),
+        action: tr("common.retry", "Повторить"),
       },
       service: {
-        title: "Не удалось загрузить встречи",
-        description: "Попробуйте еще раз.",
-        action: "Повторить",
+        title: tr("list.recovery.service_title", "Не удалось загрузить встречи"),
+        description: tr("list.recovery.service_desc", "Попробуйте еще раз."),
+        action: tr("common.retry", "Повторить"),
       },
       session: {
-        title: "Нужно войти снова",
-        description: "Сессия завершилась.",
-        action: "Войти",
+        title: tr("list.recovery.session_title", "Нужно войти снова"),
+        description: tr("list.recovery.session_desc", "Сессия завершилась."),
+        action: tr("common.sign_in", "Войти"),
       },
       workspace: {
-        title: "Нужно выбрать пространство",
-        description: "Доступ к выбранному пространству больше не подтвержден.",
-        action: "Войти и выбрать пространство",
+        title: tr("list.recovery.workspace_title", "Нужно выбрать пространство"),
+        description: tr("list.recovery.workspace_desc", "Доступ к выбранному пространству больше не подтвержден."),
+        action: tr("list.recovery.workspace_action", "Войти и выбрать пространство"),
       },
       access: {
-        title: "Нет доступа к встречам",
-        description: "Обратитесь к владельцу рабочего пространства.",
+        title: tr("list.recovery.access_title", "Нет доступа к встречам"),
+        description: tr("list.recovery.access_desc", "Обратитесь к владельцу рабочего пространства."),
         action: null,
       },
     }[kind];
@@ -1091,7 +1139,7 @@
       loading.setAttribute("role", "status");
       loading.setAttribute("aria-live", "polite");
       loading.hidden = true;
-      loading.textContent = "Загружаем встречи…";
+      loading.textContent = tr("list.loading", "Загружаем встречи…");
       current = document.createElement("div");
       current.setAttribute("data-list-current-content", "");
       target.replaceChildren(loading, current);
@@ -1103,10 +1151,16 @@
       && localRecordingRows.some(localRecordingIsRenderable)) {
       const localHost = document.createElement("section");
       localHost.className = "list-card cabinet-card";
-      localHost.setAttribute("aria-label", platformText("Записи на этом Mac", "Записи на этом компьютере"));
+      localHost.setAttribute("aria-label", platformText(
+        tr("list.local_heading_mac", "Записи на этом Mac"),
+        tr("list.local_heading_pc", "Записи на этом компьютере"),
+      ));
       const localNotice = document.createElement("p");
       localNotice.className = "muted";
-      localNotice.textContent = platformText("Запись сохранена на этом Mac и останется здесь до повторной проверки списка.", "Запись сохранена на этом компьютере и останется здесь до повторной проверки списка.");
+      localNotice.textContent = platformText(
+        tr("list.local_notice_mac", "Запись сохранена на этом Mac и останется здесь до повторной проверки списка."),
+        tr("list.local_notice_pc", "Запись сохранена на этом компьютере и останется здесь до повторной проверки списка."),
+      );
       localHost.append(localNotice);
       localHost.setAttribute("data-meeting-list", "");
       current.append(localHost);
@@ -1467,9 +1521,15 @@
     if (count) {
       const localCount = pendingDeleteSelection.filter(entry => entry.kind === "local" && entry.confirmedLocalOnly).length;
       count.textContent = deletingLabel(pendingDeleteSelection.length)
-        + (localCount ? `${platformText(" Только на этом Mac: ", " Только на этом компьютере: ")}${localCount}.`
-          + (localCount === pendingDeleteSelection.length ? " Эти записи еще не отправлялись на сервер." : "") : "")
-        + (localCount < pendingDeleteSelection.length ? ` На сервере или ожидают его подтверждения: ${pendingDeleteSelection.length - localCount}.` : "");
+        + (localCount
+          ? " " + platformText(
+              tr("list.delete_local_only_mac", "Только на этом Mac: {count}.", { count: localCount }),
+              tr("list.delete_local_only_pc", "Только на этом компьютере: {count}.", { count: localCount }),
+            ) + (localCount === pendingDeleteSelection.length ? " " + tr("list.delete_never_uploaded", "Эти записи еще не отправлялись на сервер.") : "")
+          : "")
+        + (localCount < pendingDeleteSelection.length
+          ? " " + tr("list.delete_on_server", "На сервере или ожидают его подтверждения: {count}.", { count: pendingDeleteSelection.length - localCount })
+          : "");
     }
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
@@ -1558,7 +1618,9 @@
     filterDisclosure?.classList.toggle("is-active", activeFilterCount > 0);
     const filterSummary = filterDisclosure?.querySelector("summary");
     const visibleFilterLabel = filterSummary?.querySelector(".cabinet-control-label");
-    const filterLabel = activeFilterCount > 0 ? `Фильтры: ${activeFilterCount}` : "Фильтры";
+    const filterLabel = activeFilterCount > 0
+      ? tr("list.filters_count", "Фильтры: {count}", { count: activeFilterCount })
+      : tr("list.filters", "Фильтры");
     if (filterSummary) filterSummary.setAttribute("aria-label", filterLabel);
     if (visibleFilterLabel) visibleFilterLabel.textContent = filterLabel;
     if (reset) reset.hidden = !(search?.value.trim() || activeFilterCount > 0);
@@ -1567,7 +1629,7 @@
       const visibleSortLabel = form?.querySelector("[data-sort-disclosure] .cabinet-control-label");
       if (visibleSortLabel) visibleSortLabel.textContent = sortLabel;
       form?.querySelector("[data-sort-disclosure] > summary")
-        ?.setAttribute("aria-label", `Сортировка: ${sortLabel}`);
+        ?.setAttribute("aria-label", tr("list.sort_aria", "Сортировка: {label}", { label: sortLabel }));
     }
   };
 
@@ -1713,7 +1775,7 @@
         if (error) error.hidden = true;
         document.querySelector("#delete-feedback-region")?.replaceChildren();
         confirm.disabled = true;
-        confirm.textContent = "Удаляем…";
+        confirm.textContent = tr("common.deleting", "Удаляем…");
         const selection = [...pendingDeleteSelection];
         const localOnlyScopeChanged = selection.some((entry) => {
           if (entry.kind !== "local" || !entry.confirmedLocalOnly) return false;
@@ -1722,8 +1784,8 @@
         });
         if (localOnlyScopeChanged) {
           confirm.disabled = false;
-          confirm.textContent = "Удалить";
-          const scopeMessage = "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.";
+          confirm.textContent = tr("common.delete", "Удалить");
+          const scopeMessage = tr("list.delete_scope_changed", "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.");
           closeDeleteDialog();
           announceDeletionResult(scopeMessage);
           publishDeletionFeedback(scopeMessage, "warning");
@@ -1736,31 +1798,35 @@
           && Boolean(window.webkit?.messageHandlers?.grafLocalRecording);
         if (selection.some(entry => entry.kind === "local") && !hasBridge) {
           confirm.disabled = false;
-          confirm.textContent = "Удалить";
-          if (error) { error.textContent = "Для удаления локальных записей обновите приложение GRAF."; error.hidden = false; }
+          confirm.textContent = tr("common.delete", "Удалить");
+          if (error) { error.textContent = tr("list.delete_update_app", "Для удаления локальных записей обновите приложение GRAF."); error.hidden = false; }
           return;
         }
         if (selection.some(entry => entry.confirmedLocalOnly) && bridgeVersion !== 2) {
           confirm.disabled = false;
-          confirm.textContent = "Удалить";
-          if (error) { error.textContent = "Для удаления локальных записей с проверкой области обновите приложение GRAF."; error.hidden = false; }
+          confirm.textContent = tr("common.delete", "Удалить");
+          if (error) { error.textContent = tr("list.delete_update_app_scope", "Для удаления локальных записей с проверкой области обновите приложение GRAF."); error.hidden = false; }
           return;
         }
         if (hasBridge) {
           if (selection.length > 100) {
             confirm.disabled = false;
-            confirm.textContent = "Удалить";
-            if (error) { error.textContent = "Выберите не более 100 записей."; error.hidden = false; }
+            confirm.textContent = tr("common.delete", "Удалить");
+            if (error) { error.textContent = tr("list.delete_max_100", "Выберите не более 100 записей."); error.hidden = false; }
             return;
           }
           const result = await requestNativeDeletion(selection);
           confirm.disabled = false;
-          confirm.textContent = "Удалить";
+          confirm.textContent = tr("common.delete", "Удалить");
           closeDeleteDialog();
           if (result.saved) {
-            const message = `Удалено из списка: ${result.accepted}. Ожидают подтверждения: ${result.pending}. Отклонено: ${result.rejected}.`;
+            const message = tr("list.delete_native_summary", "Удалено из списка: {accepted}. Ожидают подтверждения: {pending}. Отклонено: {rejected}.", {
+              accepted: result.accepted,
+              pending: result.pending,
+              rejected: result.rejected,
+            });
             announceDeletionResult(message);
-            if (result.pending || result.rejected) publishDeletionFeedback(message + " Состояние очистки доступно в разделе «Удаления».", "warning");
+            if (result.pending || result.rejected) publishDeletionFeedback(message + " " + tr("list.delete_cleanup_hint", "Состояние очистки доступно в разделе «Удаления»."), "warning");
             if (result.accepted === selection.length) {
               selection.forEach(entry => { selectedMeetingIds.delete(recordingRowIdentity(entry.row)); entry.row.remove(); });
             }
@@ -1770,14 +1836,14 @@
             }
             requestMeetingListRefresh({ restoreFocus: true });
           } else if (result.scopeChanged) {
-            const scopeMessage = "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.";
+            const scopeMessage = tr("list.delete_scope_changed", "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.");
             announceDeletionResult(scopeMessage);
             publishDeletionFeedback(scopeMessage, "warning");
             requestMeetingListRefresh({ restoreFocus: true });
           } else {
             publishDeletionFeedback(result.unknown
-              ? "Ответ приложения пока не получен. Проверьте раздел «Удаления» перед повторной попыткой."
-              : "Не удалось сохранить запрос удаления. Повторите попытку.", "error");
+              ? tr("list.delete_app_timeout", "Ответ приложения пока не получен. Проверьте раздел «Удаления» перед повторной попыткой.")
+              : tr("list.delete_save_failed", "Не удалось сохранить запрос удаления. Повторите попытку."), "error");
           }
           updateSelection();
           return;
@@ -1817,27 +1883,34 @@
           }
         }
         confirm.disabled = false;
-        confirm.textContent = "Удалить";
+        confirm.textContent = tr("common.delete", "Удалить");
         updateSelection();
         if (failedRows.length && error) {
           const failures = failedRows.length;
-          const failureMessage = `Не удалось удалить ${failures} ${plural(failures, "запись", "записи", "записей")}. Попробуйте еще раз.`;
+          const failureMessage = tr("list.delete_partial_failed", "Не удалось удалить {count} {unit}. Попробуйте еще раз.", {
+            count: failures,
+            unit: trPlural(failures, ["запись", "записи", "записей"], ["recording", "recordings"]),
+          });
           error.textContent = failureMessage;
           error.hidden = false;
           pendingDeleteRows = failedRows;
           pendingDeleteSelection = pendingDeleteSelection.filter(entry => failedRows.includes(entry.row));
-          confirm.textContent = "Повторить";
+          confirm.textContent = tr("common.retry", "Повторить");
           publishDeletionFeedback(failureMessage, "error");
           if (deletedCount + missingCount > 0) requestMeetingListRefresh();
           return;
         }
         if (deletedCount > 0) {
           const message = deletedCount === 1
-            ? "Запись удалена из списка."
-            : `Удалено ${deletedCount} ${plural(deletedCount, "запись", "записи", "записей")} из списка.`;
+            ? tr("list.delete_one_done", "Запись удалена из списка.")
+            : tr("list.delete_many_done", "{deleted_verb} {count} {unit} из списка.", {
+                deleted_verb: trPlural(deletedCount, ["Удалена", "Удалено", "Удалено"], ["Removed", "Removed"]),
+                count: deletedCount,
+                unit: trPlural(deletedCount, ["запись", "записи", "записей"], ["recording", "recordings"]),
+              });
           announceDeletionResult(message);
         } else if (missingCount > 0) {
-          announceDeletionResult("Встреча больше недоступна. Список обновлен.");
+          announceDeletionResult(tr("list.delete_missing_done", "Встреча больше недоступна. Список обновлен."));
         }
         const refreshFocusMeetingIds = [...deleteFocusFallbackIds];
         closeDeleteDialog({ restoreFocus: false });
@@ -2141,9 +2214,9 @@
     page.querySelectorAll("[data-billing-renewal-off]")
       .forEach(element => { element.hidden = enabled; });
     const label = page.querySelector("[data-billing-renewal-label]");
-    if (label) label.textContent = "Автопродление";
+    if (label) label.textContent = tr("billing.auto_renewal", "Автопродление");
     const nextLabel = page.querySelector("[data-billing-next-label]");
-    if (nextLabel) nextLabel.textContent = "Следующее списание";
+    if (nextLabel) nextLabel.textContent = tr("billing.next_charge", "Следующее списание");
   };
 
   const initBillingRenewalChoice = () => {
@@ -2198,9 +2271,9 @@
       status.hidden = false;
       status.setAttribute("role", "alert");
       status.textContent = [401, 403].includes(state.xhr.status) || state.invalidContext
-        ? "Сеанс или доступ изменился. Откройте оплату заново."
-        : state.xhr.status === 429 ? "Слишком много попыток. Повторите проверку позже."
-        : "Не удалось проверить сумму. Нажмите «Применить», чтобы повторить проверку.";
+        ? tr("billing.preview_session_changed", "Сеанс или доступ изменился. Откройте оплату заново.")
+        : state.xhr.status === 429 ? tr("billing.preview_rate_limited", "Слишком много попыток. Повторите проверку позже.")
+        : tr("billing.preview_failed", "Не удалось проверить сумму. Нажмите «Применить», чтобы повторить проверку.");
     }
     const recovery = state.page.querySelector("[data-billing-preview-recovery]");
     if (recovery) recovery.hidden = false;
@@ -2234,7 +2307,7 @@
     if (offer) offer.checked = false;
     state.controls.forEach(([control]) => { control.disabled = true; });
     const status = page.querySelector("[data-billing-preview-status]");
-    if (status) { status.hidden = false; status.setAttribute("role", "status"); status.textContent = "Проверяем сумму…"; }
+    if (status) { status.hidden = false; status.setAttribute("role", "status"); status.textContent = tr("billing.preview_checking", "Проверяем сумму…"); }
   });
   document.body.addEventListener("htmx:beforeSwap", (event) => {
     const state = event.detail?.xhr?.grafBillingPreview;
@@ -2268,7 +2341,7 @@
     const amount = page.querySelector(".billing-order-summary__total dd")?.textContent.trim();
     if (status && amount && !page.querySelector("#billing-checkout-error")) {
       status.hidden = false;
-      status.textContent = `Расчет обновлен. К оплате ${amount}.`;
+      status.textContent = tr("billing.preview_updated", "Расчет обновлен. К оплате {amount}.", { amount });
     }
   });
   ["htmx:afterRequest", "htmx:sendError", "htmx:timeout", "htmx:swapError"].forEach(name => {
@@ -2322,7 +2395,7 @@
       message.hidden = false;
       delete message.dataset.billingCooldown;
       message.removeAttribute("aria-live");
-      const endingMessage = "Подтверждение пока не получено. Проверьте оплату позже. Повторно платить не нужно.";
+      const endingMessage = tr("billing.status_pending_end", "Подтверждение пока не получено. Проверьте оплату позже. Повторно платить не нужно.");
       if (message.textContent !== endingMessage) message.textContent = endingMessage;
     }
     if (waiting) {
@@ -2334,7 +2407,7 @@
         // The unchanged financial result is announced by the main status region.
         // Keep repetitive cooldown feedback readable through aria-describedby.
         message.setAttribute("aria-live", "off");
-        message.textContent = "Следующая проверка станет доступна через несколько секунд.";
+        message.textContent = tr("billing.status_cooldown", "Следующая проверка станет доступна через несколько секунд.");
       }
       if (!document.hidden) ledger.controlTimer = window.setTimeout(() => updateBillingStatusControl(ledger), remaining);
     } else {
@@ -2363,9 +2436,9 @@
       message.removeAttribute("aria-live");
       message.setAttribute("role", "alert");
       message.textContent = state.invalidContext || [401, 403].includes(state.xhr.status)
-        ? "Сеанс или доступ изменился. Откройте результат оплаты заново."
-        : state.xhr.status === 429 ? "Слишком много проверок. Откройте результат оплаты позже."
-        : "Не удалось проверить оплату. Обновите результат. Повторно платить не нужно.";
+        ? tr("billing.status_session_changed", "Сеанс или доступ изменился. Откройте результат оплаты заново.")
+        : state.xhr.status === 429 ? tr("billing.status_rate_limited", "Слишком много проверок. Откройте результат оплаты позже.")
+        : tr("billing.status_failed", "Не удалось проверить оплату. Обновите результат. Повторно платить не нужно.");
     }
     page.querySelectorAll("form button").forEach(button => { button.disabled = true; });
     const recovery = page.querySelector("[data-billing-status-recovery]");
@@ -2392,7 +2465,7 @@
           message.hidden = false;
           message.removeAttribute("aria-live");
           message.setAttribute("role", "alert");
-          message.textContent = "Сеанс или доступ изменился. Откройте результат оплаты заново.";
+          message.textContent = tr("billing.status_session_changed", "Сеанс или доступ изменился. Откройте результат оплаты заново.");
         }
         const recovery = page.querySelector("[data-billing-status-recovery]");
         if (recovery) recovery.hidden = false;
@@ -2437,7 +2510,7 @@
           message.hidden = false;
           message.removeAttribute("aria-live");
           message.setAttribute("role", "alert");
-          message.textContent = "Сеанс или доступ изменился. Откройте результат оплаты заново.";
+          message.textContent = tr("billing.status_session_changed", "Сеанс или доступ изменился. Откройте результат оплаты заново.");
         }
       }
       const recovery = page.querySelector("[data-billing-status-recovery]");
@@ -2749,19 +2822,24 @@
   };
 
   const processingCountdownCopy = (seconds, source, nextAttemptAt = null, replacement = false) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (replacement && Number.isFinite(seconds) && processingTimestamp(nextAttemptAt) !== null) {
       const time = window.GRAFTime.format(nextAttemptAt, { showZone: true });
-      return `GRAF повторит попытку автоматически в ${time} (через ${processingCountdownDuration(seconds)}).`;
+      return tr("processing.countdown_replacement", "GRAF повторит попытку автоматически в {time} (через {duration}).", { time, duration: processingCountdownDuration(seconds) });
     }
-    const prefix = source === "server_fallback" ? "Примерно через" : "Следующая проверка через";
-    if (!Number.isFinite(seconds) || seconds <= 0) return "Следующая проверка доступна сейчас.";
+    const prefix = source === "server_fallback"
+      ? tr("processing.countdown_approx", "Примерно через")
+      : tr("processing.countdown_next", "Следующая проверка через");
+    if (!Number.isFinite(seconds) || seconds <= 0) return tr("processing.countdown_now", "Следующая проверка доступна сейчас.");
     if (seconds >= 3600) {
       const hours = Math.floor(seconds / 3600);
       const minutes = Math.floor((seconds % 3600) / 60);
-      return `${prefix} ${hours} ч${minutes ? ` ${minutes} мин` : ""}.`;
+      return minutes
+        ? tr("processing.countdown_hm", "{prefix} {hours} ч {minutes} мин.", { prefix, hours, minutes })
+        : tr("processing.countdown_h", "{prefix} {hours} ч.", { prefix, hours });
     }
-    if (seconds >= 60) return `${prefix} ${Math.floor(seconds / 60)} мин.`;
-    return `${prefix} ${seconds} сек.`;
+    if (seconds >= 60) return tr("processing.countdown_m", "{prefix} {minutes} мин.", { prefix, minutes: Math.floor(seconds / 60) });
+    return tr("processing.countdown_s", "{prefix} {seconds} сек.", { prefix, seconds });
   };
 
   const processingSummaryState = (projection) => {
@@ -2937,40 +3015,60 @@
     }
   };
 
-  const processingSummaryCopy = (state, hasStoredOutput = false, transcriptReady = false) => ({
-    available: ["Итоги готовы.", "success"],
-    partial: [
-      transcriptReady ? "Итоги доступны частично. Расшифровка остается доступной." : "Итоги доступны частично.",
-      "warning",
-    ],
-    queued: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    pending: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    processing: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    running: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    generating: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    blocked_dependency: ["Подготовка итогов задерживается. Продолжим автоматически.", "pending"],
-    submitted: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    failed: [transcriptReady ? "Не удалось подготовить итоги. Расшифровка сохранена." : "Не удалось подготовить итоги.", "failed"],
-    unavailable: [transcriptReady ? "Итоги пока недоступны. Расшифровка сохранена." : "Итоги пока недоступны.", "warning"],
-    not_requested: [
-      hasStoredOutput
-        ? "Сохраненные итоги доступны. Новые итоги еще не запрошены."
-        : transcriptReady
-        ? "Итоги еще не запрошены. Расшифровка остается доступной."
-        : "Итоги еще не запрошены.",
-      "warning",
-    ],
-  }[String(state || "").toLowerCase()] || null);
-
-  const processingTerminalReasonCopy = {
-    invalid_audio_payload: "Файл записи не является декодируемым аудио или поврежден.",
-    mediascribe_validation_failed: "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку.",
-    mediascribe_payload_too_large: "Файл записи превышает допустимый размер.",
-    mediascribe_auth_failed: "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера.",
-    mediascribe_malformed_response: "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку.",
+  const processingSummaryCopy = (state, hasStoredOutput = false, transcriptReady = false) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    const pendingCopy = tr("processing.summary_pending", "Итоги готовятся отдельно. Расшифровка может быть доступна раньше.");
+    return {
+      available: [tr("processing.summary_available", "Итоги готовы."), "success"],
+      partial: [
+        transcriptReady
+          ? tr("processing.summary_partial_with_transcript", "Итоги доступны частично. Расшифровка остается доступной.")
+          : tr("processing.summary_partial", "Итоги доступны частично."),
+        "warning",
+      ],
+      queued: [pendingCopy, "pending"],
+      pending: [pendingCopy, "pending"],
+      processing: [pendingCopy, "pending"],
+      running: [pendingCopy, "pending"],
+      generating: [pendingCopy, "pending"],
+      blocked_dependency: [tr("processing.summary_delayed", "Подготовка итогов задерживается. Продолжим автоматически."), "pending"],
+      submitted: [pendingCopy, "pending"],
+      failed: [
+        transcriptReady
+          ? tr("processing.summary_failed_with_transcript", "Не удалось подготовить итоги. Расшифровка сохранена.")
+          : tr("processing.summary_failed", "Не удалось подготовить итоги."),
+        "failed",
+      ],
+      unavailable: [
+        transcriptReady
+          ? tr("processing.summary_unavailable_with_transcript", "Итоги пока недоступны. Расшифровка сохранена.")
+          : tr("processing.summary_unavailable", "Итоги пока недоступны."),
+        "warning",
+      ],
+      not_requested: [
+        hasStoredOutput
+          ? tr("processing.summary_not_requested_stored", "Сохраненные итоги доступны. Новые итоги еще не запрошены.")
+          : transcriptReady
+          ? tr("processing.summary_not_requested_with_transcript", "Итоги еще не запрошены. Расшифровка остается доступной.")
+          : tr("processing.summary_not_requested", "Итоги еще не запрошены."),
+        "warning",
+      ],
+    }[String(state || "").toLowerCase()] || null;
   };
 
+  const processingTerminalReasonCopy = (() => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    return {
+      invalid_audio_payload: tr("processing.reason.invalid_audio_payload", "Файл записи не является декодируемым аудио или поврежден."),
+      mediascribe_validation_failed: tr("processing.reason.mediascribe_validation_failed", "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку."),
+      mediascribe_payload_too_large: tr("processing.reason.mediascribe_payload_too_large", "Файл записи превышает допустимый размер."),
+      mediascribe_auth_failed: tr("processing.reason.mediascribe_auth_failed", "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера."),
+      mediascribe_malformed_response: tr("processing.reason.mediascribe_malformed_response", "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку."),
+    };
+  })();
+
   const processingRecoveryCopy = (projection, transcriptReady, replacementPublished = false) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const retryClass = String(projection?.retry_class || "none");
     const reason = String(projection?.reason_code || "").toLowerCase();
     const reasonCopy = processingTerminalReasonCopy[reason] || "";
@@ -2983,12 +3081,12 @@
     if (replacement && processingTerminalFailure(projection)) {
       return {
         state: "terminal",
-        title: "Не удалось подготовить новую версию",
-        copy: "Текущая версия не изменилась.",
+        title: tr("processing.replacement_failed_title", "Не удалось подготовить новую версию"),
+        copy: tr("processing.replacement_failed_copy", "Текущая версия не изменилась."),
         canCheck: false,
         canStartNewAttempt: false,
         canReprocess: true,
-        reprocessLabel: "Попробовать снова",
+        reprocessLabel: tr("processing.try_again", "Попробовать снова"),
         showRefresh: false,
         showCountdown: false,
       };
@@ -2996,7 +3094,7 @@
     if (replacement && (!replacementPublished || inFlight || projectionState !== "processed")) {
       return {
         state: "active",
-        title: "Готовим новую версию",
+        title: tr("processing.replacement_active_title", "Готовим новую версию"),
         copy: "",
         canCheck: false,
         showRefresh: false,
@@ -3006,11 +3104,11 @@
     if (projection?.manual_action === "retry_preparation") {
       return {
         state: "retryable",
-        title: "Подготовка записи временно приостановлена",
-        copy: "GRAF повторит подготовку автоматически. Можно запустить попытку раньше — параллельная обработка не создастся.",
+        title: tr("processing.prep_paused_title", "Подготовка записи временно приостановлена"),
+        copy: tr("processing.prep_paused_copy", "GRAF повторит подготовку автоматически. Можно запустить попытку раньше — параллельная обработка не создастся."),
         canCheck: !inFlight,
-        checkLabel: "Повторить подготовку",
-        busyLabel: "Запускаем подготовку…",
+        checkLabel: tr("processing.retry_prep", "Повторить подготовку"),
+        busyLabel: tr("processing.starting_prep", "Запускаем подготовку…"),
         showRefresh: false,
         showCountdown: true,
       };
@@ -3019,12 +3117,14 @@
       const storageFull = reason === "storage_capacity_exceeded";
       return {
         state: "terminal",
-        title: storageFull ? "Недостаточно места для аудио" : "Не удалось подготовить запись",
+        title: storageFull
+          ? tr("processing.storage_full_title", "Недостаточно места для аудио")
+          : tr("processing.prep_failed_title", "Не удалось подготовить запись"),
         copy: storageFull
-          ? "Загрузите запись без сохранения аудио — расшифровка и итоги останутся доступны. Освободить или увеличить хранилище можно позже."
+          ? tr("processing.storage_full_copy", "Загрузите запись без сохранения аудио — расшифровка и итоги останутся доступны. Освободить или увеличить хранилище можно позже.")
           : reasonCopy
-          ? `${reasonCopy} Загрузите другую копию или файл в другом формате.`
-          : "Этот файл не удалось обработать. Загрузите другую копию или файл в другом формате.",
+          ? `${reasonCopy} ${tr("processing.upload_another_hint", "Загрузите другую копию или файл в другом формате.")}`
+          : tr("processing.upload_another_copy", "Этот файл не удалось обработать. Загрузите другую копию или файл в другом формате."),
         canCheck: false,
         canStartNewAttempt: false,
         canUploadAnother: true,
@@ -3040,10 +3140,12 @@
       ].includes(reason);
       return {
         state: "terminal",
-        title: accessFailure ? "Сервис расшифровки временно недоступен" : "Нужна помощь с обработкой",
+        title: accessFailure
+          ? tr("processing.asr_unavailable_title", "Сервис расшифровки временно недоступен")
+          : tr("processing.need_help_title", "Нужна помощь с обработкой"),
         copy: reasonCopy || (accessFailure
-          ? "GRAF не может продолжить из-за настройки доступа к сервису расшифровки. Запись сохранена; вернитесь позже или к списку встреч."
-          : "Автоматическое продолжение недоступно. Запись сохранена; обновите статус позже или вернитесь к списку встреч."),
+          ? tr("processing.asr_unavailable_copy", "GRAF не может продолжить из-за настройки доступа к сервису расшифровки. Запись сохранена; вернитесь позже или к списку встреч.")
+          : tr("processing.need_help_copy", "Автоматическое продолжение недоступно. Запись сохранена; обновите статус позже или вернитесь к списку встреч.")),
         canCheck: false,
         canStartNewAttempt: false,
         showRefresh: true,
@@ -3055,8 +3157,8 @@
     ) {
       return {
         state: "terminal",
-        title: "Лимит расшифровки исчерпан",
-        copy: "Для этой записи не хватило доступного времени расшифровки. После обновления лимита запустите обработку заново.",
+        title: tr("processing.quota_exhausted_title", "Лимит расшифровки исчерпан"),
+        copy: tr("processing.quota_exhausted_copy", "Для этой записи не хватило доступного времени расшифровки. После обновления лимита запустите обработку заново."),
         canCheck: false,
         canStartNewAttempt: processingNewAttemptAllowed(projection),
         showRefresh: false,
@@ -3065,8 +3167,8 @@
     if (projectionState === "canceled") {
       return {
         state: "terminal",
-        title: "Обработка отменена",
-        copy: "Обработка этой записи остановлена. Вернитесь к списку встреч, чтобы продолжить работу.",
+        title: tr("processing.canceled_title", "Обработка отменена"),
+        copy: tr("processing.canceled_copy", "Обработка этой записи остановлена. Вернитесь к списку встреч, чтобы продолжить работу."),
         canCheck: false,
         canStartNewAttempt: false,
         showRefresh: false,
@@ -3075,8 +3177,8 @@
     if (projectionState === "blocked" || (projectionState === "failed_terminal" && retryClass !== "terminal")) {
       return {
         state: "terminal",
-        title: "Обработка остановлена",
-        copy: reasonCopy || "Автоматическое продолжение недоступно. Обновите страницу или вернитесь к списку встреч.",
+        title: tr("processing.stopped_title", "Обработка остановлена"),
+        copy: reasonCopy || tr("processing.stopped_copy", "Автоматическое продолжение недоступно. Обновите страницу или вернитесь к списку встреч."),
         canCheck: false,
         canStartNewAttempt: false,
         showRefresh: true,
@@ -3085,8 +3187,8 @@
     if (retryClass === "unknown_outcome") {
       return {
         state: "unknown",
-        title: "Проверяем исходную попытку",
-        copy: "Не удалось подтвердить отправку, поэтому GRAF проверяет исходную попытку и не создает дубликат.",
+        title: tr("processing.unknown_title", "Проверяем исходную попытку"),
+        copy: tr("processing.unknown_copy", "Не удалось подтвердить отправку, поэтому GRAF проверяет исходную попытку и не создает дубликат."),
         canCheck: projection?.manual_action === "check_now" && !inFlight,
         showRefresh: projection?.manual_action !== "check_now",
         showCountdown: projection?.next_attempt_at != null,
@@ -3096,8 +3198,8 @@
       if (reason === "no_recognizable_speech") {
         return {
           state: "terminal",
-          title: "Речь не распознана",
-          copy: "В записи не найдено распознаваемой речи. Доступные результаты сохранены; при необходимости можно начать обработку заново.",
+          title: tr("processing.no_speech_title", "Речь не распознана"),
+          copy: tr("processing.no_speech_retry_copy", "В записи не найдено распознаваемой речи. Доступные результаты сохранены; при необходимости можно начать обработку заново."),
           canCheck: false,
           canStartNewAttempt: processingNewAttemptAllowed(projection),
           showRefresh: true,
@@ -3106,12 +3208,12 @@
       const canStartNewAttempt = processingNewAttemptAllowed(projection);
       return {
         state: "terminal",
-        title: "Обработка завершилась без результата",
+        title: tr("processing.no_result_title", "Обработка завершилась без результата"),
         copy: reasonCopy
-          ? `${reasonCopy}${canStartNewAttempt ? " Если нужно, начните обработку заново кнопкой ниже." : ""}`
+          ? `${reasonCopy}${canStartNewAttempt ? ` ${tr("processing.start_over_button_hint", "Если нужно, начните обработку заново кнопкой ниже.")}` : ""}`
           : canStartNewAttempt
-          ? "Доступные результаты сохранены. Если нужно, начните обработку заново кнопкой ниже."
-          : "Автоматический перезапуск недоступен. Обновите страницу позже или вернитесь к списку встреч.",
+          ? tr("processing.no_result_retry_copy", "Доступные результаты сохранены. Если нужно, начните обработку заново кнопкой ниже.")
+          : tr("processing.no_result_auto_unavailable", "Автоматический перезапуск недоступен. Обновите страницу позже или вернитесь к списку встреч."),
         canCheck: false,
         canStartNewAttempt,
         showRefresh: true,
@@ -3121,8 +3223,8 @@
       if (inFlight) {
         return {
           state: "active",
-          title: "Обработка продолжается",
-          copy: "GRAF уже проверяет запись. Дождитесь результата или обновите страницу позже.",
+          title: tr("processing.in_progress_title", "Обработка продолжается"),
+          copy: tr("processing.in_progress_checking_copy", "GRAF уже проверяет запись. Дождитесь результата или обновите страницу позже."),
           canCheck: false,
           canStartNewAttempt: false,
           showRefresh: false,
@@ -3132,8 +3234,8 @@
       if (["processing_retry_deadline_exceeded", "mediascribe_poll_limit_exceeded"].includes(reason)) {
         return {
           state: "retryable",
-          title: "Результат еще не подтвержден",
-          copy: reasonCopy || "Сервис расшифровки не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную.",
+          title: tr("processing.unconfirmed_title", "Результат еще не подтвержден"),
+          copy: reasonCopy || tr("processing.unconfirmed_copy", "Сервис расшифровки не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную."),
           canCheck: projection?.manual_action === "check_now" && !inFlight,
           canStartNewAttempt: false,
           showRefresh: true,
@@ -3144,8 +3246,8 @@
       if (!canCheck) {
         return {
           state: "terminal",
-          title: "Обработка требует внимания",
-          copy: "GRAF не может безопасно повторить эту операцию автоматически. Обновите страницу позже или вернитесь к списку встреч.",
+          title: tr("processing.needs_attention_title", "Обработка требует внимания"),
+          copy: tr("processing.needs_attention_copy", "GRAF не может безопасно повторить эту операцию автоматически. Обновите страницу позже или вернитесь к списку встреч."),
           canCheck: false,
           canStartNewAttempt: false,
           showRefresh: true,
@@ -3154,8 +3256,8 @@
       }
       return {
         state: "retryable",
-        title: "Обработка временно приостановлена",
-        copy: "Запись сохранена. GRAF попробует проверить ее автоматически.",
+        title: tr("processing.paused_title", "Обработка временно приостановлена"),
+        copy: tr("processing.paused_copy", "Запись сохранена. GRAF попробует проверить ее автоматически."),
         canCheck,
         canStartNewAttempt: false,
         showRefresh: projection?.manual_action !== "check_now",
@@ -3165,8 +3267,8 @@
     if (inFlight) {
       return {
         state: "active",
-        title: "Обработка продолжается",
-        copy: "GRAF проверяет запись. Спикеры и итог могут появиться по отдельности.",
+        title: tr("processing.in_progress_title", "Обработка продолжается"),
+        copy: tr("processing.in_progress_speakers_copy", "GRAF проверяет запись. Спикеры и итог могут появиться по отдельности."),
         canCheck: false,
         showRefresh: false,
       };
@@ -3174,18 +3276,18 @@
     if (transcriptReady) return null;
     if (reason === "no_recognizable_speech") {
       return {
-          state: "terminal",
-          title: "Речь не распознана",
-          copy: "В записи не найдено распознаваемой речи. Доступные результаты сохранены.",
-          canCheck: false,
-          canStartNewAttempt: processingNewAttemptAllowed(projection),
-          showRefresh: true,
-        };
+        state: "terminal",
+        title: tr("processing.no_speech_title", "Речь не распознана"),
+        copy: tr("processing.no_speech_copy", "В записи не найдено распознаваемой речи. Доступные результаты сохранены."),
+        canCheck: false,
+        canStartNewAttempt: processingNewAttemptAllowed(projection),
+        showRefresh: true,
+      };
     }
     return {
       state: "active",
-      title: "Обработка записи",
-      copy: "Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится.",
+      title: tr("processing.active_title", "Обработка записи"),
+      copy: tr("processing.active_speakers_copy", "Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится."),
       canCheck: false,
       canStartNewAttempt: false,
       showRefresh: false,
@@ -3531,6 +3633,7 @@
   };
 
   const renderProcessingProjection = (detail, projection) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (!processingProjectionMatchesDetail(detail, projection) || processingProjectionIsStale(detail, projection)) return false;
     const updatedAt = processingTimestamp(projection?.updated_at);
     if (updatedAt !== null) detail.dataset.processingProjectionUpdatedAt = projection.updated_at;
@@ -3563,10 +3666,12 @@
     if (statusLabel) {
       statusLabel.textContent = retryClass === "terminal"
         || ["failed_terminal", "blocked", "canceled"].includes(projectionState)
-        ? "Нужна помощь"
+        ? tr("processing.badge_need_help", "Нужна помощь")
         : ["processing_retry_deadline_exceeded", "mediascribe_poll_limit_exceeded"].includes(reason)
-        ? "Нужна проверка"
-        : transcriptReady && projectionState === "processed" ? "Готово" : "Обрабатывается";
+        ? tr("processing.badge_need_check", "Нужна проверка")
+        : transcriptReady && projectionState === "processed"
+        ? tr("processing.badge_ready", "Готово")
+        : tr("processing.badge_processing", "Обрабатывается");
     }
     const transcriptState = processingArtifactState(projection, "transcript");
     const transcriptVisible = transcriptReady;
@@ -3607,12 +3712,21 @@
     const sourceState = String(projection?.state || "").toLowerCase() === "not_submitted"
       ? "active"
       : "ready";
-    updateProcessingStage(detail, "source", sourceState, sourceState === "ready" ? "Сохранено" : "Ожидаем отправку");
+    updateProcessingStage(
+      detail,
+      "source",
+      sourceState,
+      sourceState === "ready" ? tr("common.saved", "Сохранено") : tr("processing.stage_awaiting_send", "Ожидаем отправку"),
+    );
     updateProcessingStage(
       detail,
       "transcript",
       transcriptReady ? "ready" : ["failed", "unavailable"].includes(transcriptState) ? "unavailable" : "active",
-      transcriptReady ? "Готово" : ["failed", "unavailable"].includes(transcriptState) ? "Недоступно" : "Готовится",
+      transcriptReady
+        ? tr("processing.stage_ready", "Готово")
+        : ["failed", "unavailable"].includes(transcriptState)
+        ? tr("processing.stage_unavailable", "Недоступно")
+        : tr("processing.stage_preparing_singular", "Готовится"),
     );
     const diarizationState = processingArtifactState(projection, "diarization");
     updateProcessingStage(
@@ -3622,8 +3736,10 @@
         ? "ready"
         : ["failed", "unavailable"].includes(diarizationState) ? "unavailable" : "active",
       processingArtifactVisible(projection, "diarization")
-        ? "Готово"
-        : ["failed", "unavailable"].includes(diarizationState) ? "Недоступно" : "Определяются",
+        ? tr("processing.stage_ready", "Готово")
+        : ["failed", "unavailable"].includes(diarizationState)
+        ? tr("processing.stage_unavailable", "Недоступно")
+        : tr("processing.stage_diarizing", "Определяются"),
     );
     const summaryState = processingSummaryState(projection);
     const summaryCopy = processingSummaryCopy(
@@ -3643,10 +3759,10 @@
       ["available", "partial"].includes(summaryState) ? "ready"
         : ["failed", "unavailable"].includes(summaryState) ? "unavailable"
         : "active",
-      summaryState === "available" ? "Готово"
-        : summaryState === "partial" ? "Доступно частично"
-        : ["failed", "unavailable"].includes(summaryState) ? "Недоступно"
-        : summaryState === "not_requested" ? "Не запрошены" : "Готовятся",
+      summaryState === "available" ? tr("processing.stage_ready", "Готово")
+        : summaryState === "partial" ? tr("processing.stage_partial", "Доступно частично")
+        : ["failed", "unavailable"].includes(summaryState) ? tr("processing.stage_unavailable", "Недоступно")
+        : summaryState === "not_requested" ? tr("processing.stage_not_requested", "Не запрошены") : tr("processing.stage_preparing_plural", "Готовятся"),
     );
 
     const recovery = detail.querySelector("[data-processing-recovery]");
@@ -3666,7 +3782,7 @@
     });
     const title = recovery.querySelector("[data-processing-recovery-title]");
     const message = recovery.querySelector("[data-processing-recovery-copy]");
-    if (title) title.textContent = copy?.title || "Обработка завершена";
+    if (title) title.textContent = copy?.title || tr("processing.complete_title", "Обработка завершена");
     if (message) message.textContent = copy?.copy || "";
     const countdownSeconds = processingRecoveryActionRequest !== null || copy?.showCountdown !== true
       ? null
@@ -3689,14 +3805,16 @@
       check.disabled = busy || !copy?.canCheck;
       check.setAttribute("aria-busy", busy && busyAction === "check" ? "true" : "false");
       check.textContent = busy && busyAction === "check"
-        ? copy?.busyLabel || "Проверяем…"
-        : copy?.checkLabel || "Проверить обработку";
+        ? copy?.busyLabel || tr("processing.checking", "Проверяем…")
+        : copy?.checkLabel || tr("processing.check_action", "Проверить обработку");
     }
     if (newAttempt) {
       newAttempt.hidden = !copy?.canStartNewAttempt && !(busy && busyAction === "new_attempt");
       newAttempt.disabled = busy || !copy?.canStartNewAttempt;
       newAttempt.setAttribute("aria-busy", busy && busyAction === "new_attempt" ? "true" : "false");
-      newAttempt.textContent = busy && busyAction === "new_attempt" ? "Запускаем…" : "Начать обработку заново";
+      newAttempt.textContent = busy && busyAction === "new_attempt"
+        ? tr("processing.starting", "Запускаем…")
+        : tr("processing.start_over", "Начать обработку заново");
     }
     if (reprocess) {
       const canReprocess = copy?.canReprocess === true
@@ -3704,7 +3822,7 @@
       reprocess.hidden = !canReprocess && !(busy && busyAction === "reprocess");
       reprocess.disabled = busy || !canReprocess;
       reprocess.setAttribute("aria-busy", busy && busyAction === "reprocess" ? "true" : "false");
-      reprocess.textContent = copy?.reprocessLabel || "Повторно обработать запись";
+      reprocess.textContent = copy?.reprocessLabel || tr("processing.reprocess_action", "Повторно обработать запись");
     }
     if (uploadAnother) {
       uploadAnother.hidden = !copy?.canUploadAnother;
@@ -3712,18 +3830,18 @@
         ? uploadAnother.dataset.noArchiveHref
         : uploadAnother.dataset.defaultHref;
       uploadAnother.textContent = copy?.uploadWithoutArchive
-        ? "Загрузить без сохранения аудио"
-        : "Загрузить другой файл";
+        ? tr("processing.upload_without_audio", "Загрузить без сохранения аудио")
+        : tr("processing.upload_another_file", "Загрузить другой файл");
     }
     if (refresh) refresh.hidden = !copy?.showRefresh;
     const summaryAnnouncement = summaryCopy?.[0] || "";
     const announcement = replacementActive
-      ? "Готовим новую версию."
+      ? tr("processing.announce_replacement_active", "Готовим новую версию.")
       : replacementAttempt && terminalProcessing
-      ? "Не удалось подготовить новую версию. Текущая версия не изменилась."
+      ? tr("processing.announce_replacement_failed", "Не удалось подготовить новую версию. Текущая версия не изменилась.")
       : transcriptReady
-      ? `Расшифровка и спикеры готовы.${summaryAnnouncement ? ` ${summaryAnnouncement}` : ""}`
-      : `${copy?.title || "Обработка записи"}. ${copy?.copy || ""}`;
+      ? `${tr("processing.announce_transcript_ready", "Расшифровка и спикеры готовы.")}${summaryAnnouncement ? ` ${summaryAnnouncement}` : ""}`
+      : `${copy?.title || tr("processing.active_title", "Обработка записи")}. ${copy?.copy || ""}`;
     const signature = replacementActive
       ? "replacement-active"
       : [
@@ -3767,6 +3885,7 @@
   };
 
   const setProcessingRecoveryBusy = (detail, busy, action = "check") => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const recovery = detail.querySelector("[data-processing-recovery]");
     if (!recovery) return;
     recovery.setAttribute("aria-busy", busy ? "true" : "false");
@@ -3781,56 +3900,67 @@
       check.setAttribute("aria-busy", busy && action === "check" ? "true" : "false");
       const preparing = detail.dataset.processingManualAction === "retry_preparation";
       check.textContent = busy && action === "check"
-        ? preparing ? "Запускаем подготовку…" : "Проверяем…"
-        : preparing ? "Повторить подготовку" : "Проверить обработку";
+        ? preparing ? tr("processing.starting_prep", "Запускаем подготовку…") : tr("processing.checking", "Проверяем…")
+        : preparing ? tr("processing.retry_prep", "Повторить подготовку") : tr("processing.check_action", "Проверить обработку");
     }
     if (newAttempt) {
       if (busy && action === "new_attempt") newAttempt.hidden = false;
       newAttempt.disabled = busy;
       newAttempt.setAttribute("aria-busy", busy && action === "new_attempt" ? "true" : "false");
-      newAttempt.textContent = busy && action === "new_attempt" ? "Запускаем…" : "Начать обработку заново";
+      newAttempt.textContent = busy && action === "new_attempt"
+        ? tr("processing.starting", "Запускаем…")
+        : tr("processing.start_over", "Начать обработку заново");
     }
     if (reprocess) {
       if (busy && action === "reprocess") reprocess.hidden = false;
       reprocess.disabled = busy;
       reprocess.setAttribute("aria-busy", busy && action === "reprocess" ? "true" : "false");
-      reprocess.textContent = "Повторно обработать запись";
+      reprocess.textContent = tr("processing.reprocess_action", "Повторно обработать запись");
     }
   };
 
   const processingRecoveryActionFailureCopy = (status, manualAction) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const preparation = manualAction === "retry_preparation";
     if (status === 401 || status === 403) {
       return [
-        preparation ? "Не удалось повторить подготовку" : "Не удалось проверить обработку",
-        "Сессия больше не подтверждена. Обновите страницу и войдите снова.",
+        preparation
+          ? tr("processing.prep_retry_failed_title", "Не удалось повторить подготовку")
+          : tr("processing.check_failed_title", "Не удалось проверить обработку"),
+        tr("processing.session_unconfirmed", "Сессия больше не подтверждена. Обновите страницу и войдите снова."),
       ];
     }
     if (status >= 500) {
       return [
-        preparation ? "Подготовка временно недоступна" : "Сервис обработки временно недоступен",
         preparation
-          ? "Новая попытка подготовки не запущена. Попробуйте еще раз позже."
-          : "Проверка не запущена. Попробуйте еще раз позже или обновите страницу.",
+          ? tr("processing.prep_unavailable_title", "Подготовка временно недоступна")
+          : tr("processing.service_unavailable_title", "Сервис обработки временно недоступен"),
+        preparation
+          ? tr("processing.prep_not_started_later", "Новая попытка подготовки не запущена. Попробуйте еще раз позже.")
+          : tr("processing.check_not_started_later", "Проверка не запущена. Попробуйте еще раз позже или обновите страницу."),
       ];
     }
     return [
-      preparation ? "Не удалось повторить подготовку" : "Не удалось проверить обработку",
       preparation
-        ? "Новая попытка не запущена. Нажмите «Повторить подготовку» еще раз позже."
-        : "Проверка не завершилась. Нажмите «Проверить обработку» еще раз или обновите страницу.",
+        ? tr("processing.prep_retry_failed_title", "Не удалось повторить подготовку")
+        : tr("processing.check_failed_title", "Не удалось проверить обработку"),
+      preparation
+        ? tr("processing.prep_retry_hint", "Новая попытка не запущена. Нажмите «Повторить подготовку» еще раз позже.")
+        : tr("processing.check_retry_hint", "Проверка не завершилась. Нажмите «Проверить обработку» еще раз или обновите страницу."),
     ];
   };
 
   const renderProcessingRecoveryFailure = (
     detail,
     {
-      title = "Не удалось обновить статус обработки",
+      title = null,
       message = null,
       signature = "status-fetch-failed",
       failedAction = "check",
     } = {},
   ) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    const resolvedTitle = title ?? tr("processing.status_update_failed", "Не удалось обновить статус обработки");
     resetProcessingRecoveryCountdown(detail);
     stopProcessingRecoveryPolling();
     const recovery = detail.querySelector("[data-processing-recovery]");
@@ -3851,11 +3981,11 @@
     recovery.setAttribute("aria-busy", "false");
     const titleNode = recovery.querySelector("[data-processing-recovery-title]");
     const messageNode = recovery.querySelector("[data-processing-recovery-copy]");
-    if (titleNode) titleNode.textContent = title;
+    if (titleNode) titleNode.textContent = resolvedTitle;
     const resolvedMessage = message || (
       transcriptWasVisible
-        ? "Проверка временно недоступна. Расшифровка и спикеры остаются доступны; попробуйте проверить статус еще раз позже."
-        : "Обновите страницу или нажмите «Проверить обработку» еще раз. Расшифровка появится после подтверждения готовности спикеров."
+        ? tr("processing.status_check_temp_unavailable", "Проверка временно недоступна. Расшифровка и спикеры остаются доступны; попробуйте проверить статус еще раз позже.")
+        : tr("processing.status_check_refresh_hint", "Обновите страницу или нажмите «Проверить обработку» еще раз. Расшифровка появится после подтверждения готовности спикеров.")
     );
     if (messageNode) messageNode.textContent = resolvedMessage;
     const check = recovery.querySelector("[data-processing-check]");
@@ -3864,8 +3994,8 @@
       check.disabled = failedAction !== "check";
       check.setAttribute("aria-busy", "false");
       check.textContent = detail.dataset.processingManualAction === "retry_preparation"
-        ? "Повторить подготовку"
-        : "Проверить обработку";
+        ? tr("processing.retry_prep", "Повторить подготовку")
+        : tr("processing.check_action", "Проверить обработку");
     }
     const newAttempt = recovery.querySelector("[data-processing-new-attempt]");
     if (newAttempt) {
@@ -3879,7 +4009,7 @@
       newAttempt.hidden = !canStartNewAttempt;
       newAttempt.disabled = false;
       newAttempt.setAttribute("aria-busy", "false");
-      newAttempt.textContent = "Начать обработку заново";
+      newAttempt.textContent = tr("processing.start_over", "Начать обработку заново");
     }
     const uploadAnother = recovery.querySelector("[data-processing-upload-another]");
     if (uploadAnother) {
@@ -3887,7 +4017,7 @@
     }
     const refresh = recovery.querySelector("[data-processing-refresh]");
     if (refresh) refresh.hidden = false;
-    announceProcessingChange(detail, `${title}. ${resolvedMessage}`, signature);
+    announceProcessingChange(detail, `${resolvedTitle}. ${resolvedMessage}`, signature);
   };
 
   const abortProcessingRecoveryStatusRequest = () => {
@@ -3993,7 +4123,7 @@
     const countdown = recovery.querySelector("[data-processing-countdown]");
     if (countdown) countdown.hidden = true;
     setProcessingRecoveryBusy(detail, true);
-    announceProcessingChange(detail, "Проверяем статус обработки.", `manual-check-${generation}`);
+    announceProcessingChange(detail, tr("processing.checking_status", "Проверяем статус обработки."), `manual-check-${generation}`);
     const checkUrl = detail.dataset.processingCheckUrl
       || `/api/v1/meetings/${encodeURIComponent(detail.dataset.meetingId || "")}/processing/check`;
     if (!csrfToken || !detail.dataset.meetingId || !checkUrl) {
@@ -4003,7 +4133,7 @@
       );
       renderProcessingRecoveryFailure(detail, {
         title,
-        message: "Сессия не подтверждена. Обновите страницу и войдите снова.",
+        message: tr("processing.session_not_confirmed", "Сессия не подтверждена. Обновите страницу и войдите снова."),
         signature: `manual-check-failed-${generation}`,
       });
       scheduleProcessingStatusRetry(generation, 1000);
@@ -4078,13 +4208,13 @@
     stopProcessingRecoveryPolling();
     abortProcessingRecoveryStatusRequest();
     setProcessingRecoveryBusy(detail, true, "new_attempt");
-    announceProcessingChange(detail, "Запускаем новую обработку записи.", `new-attempt-${generation}`);
+    announceProcessingChange(detail, tr("processing.starting_new_attempt", "Запускаем новую обработку записи."), `new-attempt-${generation}`);
     const attemptUrl = detail.dataset.processingAttemptUrl
       || `/api/v1/meetings/${encodeURIComponent(detail.dataset.meetingId || "")}/processing/attempt`;
     if (!csrfToken || !detail.dataset.meetingId || !attemptUrl) {
       renderProcessingRecoveryFailure(detail, {
-        title: "Не удалось начать обработку заново",
-        message: "Сессия не подтверждена. Обновите страницу и войдите снова.",
+        title: tr("processing.new_attempt_failed_title", "Не удалось начать обработку заново"),
+        message: tr("processing.session_not_confirmed", "Сессия не подтверждена. Обновите страницу и войдите снова."),
         signature: `new-attempt-failed-${generation}`,
         failedAction: "new_attempt",
       });
@@ -4116,8 +4246,8 @@
           if (payload?.code === "processing_quota_exceeded") {
             processingRecoveryActionRequest = null;
             renderProcessingRecoveryFailure(detail, {
-              title: "Лимит расшифровки еще не обновился",
-              message: "Новая попытка не запущена. Дождитесь обновления лимита и нажмите «Начать обработку заново» еще раз.",
+              title: tr("processing.quota_not_refreshed_title", "Лимит расшифровки еще не обновился"),
+              message: tr("processing.quota_not_refreshed_copy", "Новая попытка не запущена. Дождитесь обновления лимита и нажмите «Начать обработку заново» еще раз."),
               signature: `new-attempt-quota-${generation}`,
               failedAction: "new_attempt",
             });
@@ -4139,10 +4269,10 @@
       if (generation !== processingRecoveryGeneration || processingRecoveryActionRequest !== request) return;
       processingRecoveryActionRequest = null;
       renderProcessingRecoveryFailure(detail, {
-        title: "Не удалось начать обработку заново",
+        title: tr("processing.new_attempt_failed_title", "Не удалось начать обработку заново"),
         message: Number(error?.status || 0) === 409
-          ? "Новая попытка сейчас недоступна. Обновите страницу, чтобы увидеть актуальный статус."
-          : "Новая попытка не запущена. Обновите страницу и попробуйте еще раз позже.",
+          ? tr("processing.new_attempt_unavailable_copy", "Новая попытка сейчас недоступна. Обновите страницу, чтобы увидеть актуальный статус.")
+          : tr("processing.new_attempt_retry_later_copy", "Новая попытка не запущена. Обновите страницу и попробуйте еще раз позже."),
         signature: `new-attempt-failed-${generation}`,
         failedAction: "new_attempt",
       });
@@ -4177,7 +4307,9 @@
     form?.setAttribute("aria-busy", busy ? "true" : "false");
     if (submit) {
       submit.disabled = busy;
-      submit.textContent = busy ? "Готовим…" : "Подготовить";
+      submit.textContent = busy
+        ? tr("processing.reprocess_busy", "Готовим…")
+        : tr("processing.reprocess_submit", "Подготовить");
     }
     dialog.querySelectorAll("[data-processing-reprocess-cancel]").forEach((button) => {
       button.disabled = busy;
@@ -4204,7 +4336,7 @@
     ) {
       setProcessingReprocessError(
         dialog,
-        "Не удалось подтвердить актуальную версию встречи. Обновите страницу и попробуйте снова.",
+        tr("processing.reprocess_version_unconfirmed", "Не удалось подтвердить актуальную версию встречи. Обновите страницу и попробуйте снова."),
       );
       return;
     }
@@ -4215,6 +4347,15 @@
     setProcessingRecoveryBusy(detail, true, "reprocess");
     setProcessingReprocessDialogBusy(dialog, true);
     setProcessingReprocessError(dialog);
+    const languageSelect = dialog.querySelector("[data-reprocess-language]")
+      || detail.querySelector("[data-reprocess-language]")
+      || document.querySelector("[data-reprocess-language]");
+    const reprocessLanguage = languageSelect?.value?.trim() || "";
+    const requestBody = {
+      expected_workflow_id: detail.dataset.processingWorkflowId,
+      expected_media_revision_id: detail.dataset.mediaRevisionId,
+    };
+    if (reprocessLanguage) requestBody.language = reprocessLanguage;
     const request = fetch(reprocessUrl, {
       method: "POST",
       credentials: "same-origin",
@@ -4224,10 +4365,7 @@
         "Content-Type": "application/json",
         "X-CSRF-Token": csrfToken,
       },
-      body: JSON.stringify({
-        expected_workflow_id: detail.dataset.processingWorkflowId,
-        expected_media_revision_id: detail.dataset.mediaRevisionId,
-      }),
+      body: JSON.stringify(requestBody),
     });
     processingRecoveryActionRequest = request;
     let recoveryHandled = false;
@@ -4260,10 +4398,10 @@
       setProcessingReprocessError(
         dialog,
         Number(error?.status || 0) === 409
-          ? "Страница встречи устарела. Закройте окно, обновите статус и подтвердите запуск снова."
+          ? tr("processing.reprocess_stale", "Страница встречи устарела. Закройте окно, обновите статус и подтвердите запуск снова.")
           : Number(error?.status || 0) === 401 || Number(error?.status || 0) === 403
-          ? "Сессия больше не подтверждена. Обновите страницу и войдите снова."
-          : "Повторная обработка не запущена. Попробуйте еще раз позже.",
+          ? tr("processing.session_unconfirmed", "Сессия больше не подтверждена. Обновите страницу и войдите снова.")
+          : tr("processing.reprocess_failed", "Повторная обработка не запущена. Попробуйте еще раз позже."),
       );
       submit?.focus({ preventScroll: true });
       scheduleProcessingStatusRetry(generation);
@@ -4362,6 +4500,7 @@
   };
 
   const renderProcessingListProjection = (row, projection, generation) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const rowMeetingId = String(row?.dataset.meetingId || "");
     if (
       !row?.isConnected
@@ -4387,23 +4526,24 @@
     }
     const replacement = Number(projection?.attempt_ordinal ?? 0) > 1
       && projection?.content_available === true;
+    const summaryListLabel = summaryState === "available"
+      ? tr("processing.list_summary_ready", "итоги готовы")
+      : summaryState === "partial"
+      ? tr("processing.list_summary_partial", "итоги доступны частично")
+      : processingSummaryPending(summaryState)
+      ? tr("processing.list_summary_preparing", "итоги готовятся")
+      : tr("processing.list_summary_unavailable", "итоги недоступны");
     const text = replacement && !processingTerminalFailure(projection)
-      ? "Готовится новая версия"
+      ? tr("processing.list_replacement_active", "Готовится новая версия")
       : retryClass === "retryable"
-      ? "Обработка временно приостановлена"
+      ? tr("processing.paused_title", "Обработка временно приостановлена")
       : retryClass === "unknown_outcome"
-      ? "Проверяем исходную попытку"
+      ? tr("processing.unknown_title", "Проверяем исходную попытку")
       : retryClass === "terminal"
-      ? "Требует внимания"
+      ? tr("processing.list_needs_attention", "Требует внимания")
       : transcriptReady
-      ? summaryState === "available"
-        ? "Расшифровка готова · итоги готовы"
-        : summaryState === "partial"
-        ? "Расшифровка готова · итоги доступны частично"
-        : processingSummaryPending(summaryState)
-        ? "Расшифровка готова · итоги…"
-        : "Расшифровка готова · итоги недоступны"
-      : "Расшифровка…";
+      ? tr("processing.list_transcript_ready", "Расшифровка готова · {summary}", { summary: summaryListLabel })
+      : tr("processing.list_transcribing", "Расшифровка…");
     const liveState = replacement && !processingTerminalFailure(projection)
       ? "active"
       : retryClass === "retryable"
@@ -4427,7 +4567,7 @@
     processingListProjectionStates.set(row.dataset.meetingId || "", { signature, projection });
     if (previous && previous !== signature) {
       const announcer = document.querySelector("[data-processing-list-announcer]");
-      if (announcer) announcer.textContent = "Статусы обработки встреч обновлены.";
+      if (announcer) announcer.textContent = tr("processing.list_updated", "Статусы обработки встреч обновлены.");
     }
   };
 
@@ -4498,6 +4638,7 @@
   };
 
   const initSummaryFormats = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     document.querySelectorAll("[data-summary-format-controls]").forEach((controls) => {
       if (controls.dataset.summaryFormatReady === "true") return;
       const button = controls.querySelector("[data-summary-format-button]");
@@ -4582,8 +4723,17 @@
       const setBusy = (busy) => {
         if (busy) close({ restoreFocus: false });
         button.disabled = busy;
-        if (refreshButton) refreshButton.disabled = busy;
+        controls.querySelectorAll("[data-summary-refresh-button], [data-summary-output-language]").forEach((control) => {
+          control.disabled = busy;
+        });
         controls.setAttribute("aria-busy", busy ? "true" : "false");
+      };
+      const selectedOutputLanguage = (trigger = null) => {
+        const buttonLang = trigger?.dataset?.outputLanguage?.trim?.() || "";
+        if (buttonLang) return buttonLang;
+        const select = controls.querySelector("[data-summary-output-language]")
+          || document.querySelector("[data-summary-output-language]");
+        return select?.value?.trim?.() || "";
       };
       const reloadAfterSummaryChange = (template = activeTemplate) => {
         const templateKey = typeof template === "string" ? template : template?.key;
@@ -4617,62 +4767,62 @@
         });
       };
       const candidateErrorCopy = (code) => ({
-        summary_transcript_too_large: "Расшифровка слишком большая для этого действия.",
-        summary_transcript_unavailable: "Расшифровка пока недоступна. Обновите страницу и попробуйте снова.",
-        summary_source_unavailable: "Источник итогов пока недоступен. Обновите страницу и попробуйте снова.",
-        transcript_unavailable: "Расшифровка пока недоступна. Обновите страницу и попробуйте снова.",
-        source_unavailable: "Источник итогов пока недоступен. Обновите страницу и попробуйте снова.",
-        summary_transcript_snapshot_invalid: "Расшифровка изменилась. Обновите страницу и попробуйте снова.",
-        summary_transcript_changed: "Расшифровка изменилась. Обновите страницу и запросите новый вариант.",
-        outcome_transcript_changed: "Расшифровка изменилась. Обновите страницу и запросите новый вариант.",
-        summary_dependency_unavailable: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
-        summary_generation_unavailable: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
-        summary_generation_deferred: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
-        summary_generation_retries_exhausted: "Не удалось завершить подготовку с нескольких попыток. Текущие итоги сохранены.",
-        summary_generation_ambiguous: "Не удалось подтвердить ответ модели. Обновите статус и повторите позже.",
-        summary_generation_blocked: "Это действие сейчас недоступно для выбранных итогов. Обновите страницу.",
-        summary_prompt_resolution_conflict: "Настройки формата изменились. Обновите страницу и попробуйте снова.",
-        summary_prompt_invalid: "Настройки выбранного формата недоступны. Выберите другой формат.",
-        summary_prompt_revoked: "Настройки выбранного формата обновились или недоступны. Выберите формат еще раз.",
-        summary_prompt_snapshot_corrupt: "Настройки выбранного формата недоступны. Выберите другой формат.",
-        summary_prompt_not_selected: "Не удалось определить настройки формата. Выберите формат еще раз.",
-        prompt_invalid: "Настройки выбранного формата недоступны. Выберите другой формат.",
-        summary_generation_in_progress: "Другой вариант уже готовится. Обновите статус через несколько секунд.",
-        generation_in_progress: "Другой вариант уже готовится. Обновите статус через несколько секунд.",
-        generation_call_not_completed: "Ответ модели не был сохранен полностью. Обновите статус.",
-        generation_call_content_incomplete: "Ответ модели не был сохранен полностью. Обновите статус.",
-        generation_call_content_hash_mismatch: "Не удалось проверить сохраненный ответ. Обновите статус.",
-        content_unavailable: "Ответ модели не был сохранен полностью. Обновите статус.",
-        input_too_large: "Расшифровка слишком большая для генерации итогов. Расшифровка и текущие итоги сохранены.",
-        summary_revision_conflict: "Итоги уже изменились. Обновите страницу.",
-        revision_changed: "Итоги уже изменились. Обновите страницу.",
-        summary_result_invalid: "Модель вернула неподтвержденный результат. Можно попробовать другой вариант.",
-        result_invalid: "Модель вернула неподтвержденный результат. Можно попробовать другой вариант.",
-        source_changed: "Расшифровка изменилась. Обновите страницу и запросите новый вариант.",
-        template_unavailable: "Этот формат больше недоступен. Выберите другой формат.",
-        summary_type_not_found: "Выбранный формат не найден. Выберите другой активный формат.",
-        summary_type_unavailable: "Выбранный формат больше недоступен. Выберите другой активный формат.",
-        summary_type_retired: "Этот формат больше не поддерживается. Выберите другой активный формат.",
-        provider_outcome_unknown: "Не удалось подтвердить ответ модели. Проверьте статус и повторите позже.",
-        temporary_unavailable: "Сервис временно недоступен. Текущие итоги сохранены.",
-        prompt_unavailable: "Настройки формата временно недоступны. Текущие итоги сохранены.",
-        provider_unavailable: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
-        summary_request_unavailable: "Не удалось связаться с сервисом итогов. Текущие итоги сохранены.",
-        summary_poll_unavailable: "Не удалось обновить статус нового варианта. Текущие итоги сохранены.",
-        summary_candidate_not_found: "Новый вариант больше недоступен. Обновите страницу.",
-        summary_generation_forbidden: "У вас больше нет доступа к созданию итогов.",
-        generation_failed: "Не удалось проверить новый вариант. Обновите страницу.",
-        meeting_deleting: "Встреча удаляется. Новый вариант создать нельзя.",
-        meeting_deleted: "Встреча удалена.",
-        cancelled: "Подготовка нового варианта отменена.",
-        dismissed: "Вариант закрыт. Текущие итоги сохранены.",
-        meeting_deletion_active: "Встреча удаляется. Новый вариант больше недоступен.",
-        summary_candidate_expired: "Вариант устарел. Текущие итоги сохранены.",
-        summary_same_format_noop: "Этот формат уже выбран. Нажмите «Обновить итоги», чтобы создать новый вариант.",
-        summary_template_unavailable: "Выбранный формат больше недоступен. Выберите другой активный формат.",
-        summary_refresh_intent_missing: "Не удалось подтвердить обновление. Выберите «Обновить итоги» еще раз.",
-        summary_source_revision_stale: "Расшифровка изменилась. Текущие итоги сохранены."
-      }[code] || "Не удалось подготовить новый вариант. Текущие итоги сохранены.");
+        summary_transcript_too_large: tr("summary.err.transcript_too_large", "Расшифровка слишком большая для этого действия."),
+        summary_transcript_unavailable: tr("summary.err.transcript_unavailable", "Расшифровка пока недоступна. Обновите страницу и попробуйте снова."),
+        summary_source_unavailable: tr("summary.err.source_unavailable", "Источник итогов пока недоступен. Обновите страницу и попробуйте снова."),
+        transcript_unavailable: tr("summary.err.transcript_unavailable", "Расшифровка пока недоступна. Обновите страницу и попробуйте снова."),
+        source_unavailable: tr("summary.err.source_unavailable", "Источник итогов пока недоступен. Обновите страницу и попробуйте снова."),
+        summary_transcript_snapshot_invalid: tr("summary.err.transcript_snapshot_invalid", "Расшифровка изменилась. Обновите страницу и попробуйте снова."),
+        summary_transcript_changed: tr("summary.err.transcript_changed", "Расшифровка изменилась. Обновите страницу и запросите новый вариант."),
+        outcome_transcript_changed: tr("summary.err.transcript_changed", "Расшифровка изменилась. Обновите страницу и запросите новый вариант."),
+        summary_dependency_unavailable: tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."),
+        summary_generation_unavailable: tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."),
+        summary_generation_deferred: tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."),
+        summary_generation_retries_exhausted: tr("summary.err.retries_exhausted", "Не удалось завершить подготовку с нескольких попыток. Текущие итоги сохранены."),
+        summary_generation_ambiguous: tr("summary.err.ambiguous", "Не удалось подтвердить ответ модели. Обновите статус и повторите позже."),
+        summary_generation_blocked: tr("summary.err.blocked", "Это действие сейчас недоступно для выбранных итогов. Обновите страницу."),
+        summary_prompt_resolution_conflict: tr("summary.err.prompt_conflict", "Настройки формата изменились. Обновите страницу и попробуйте снова."),
+        summary_prompt_invalid: tr("summary.err.prompt_invalid", "Настройки выбранного формата недоступны. Выберите другой формат."),
+        summary_prompt_revoked: tr("summary.err.prompt_revoked", "Настройки выбранного формата обновились или недоступны. Выберите формат еще раз."),
+        summary_prompt_snapshot_corrupt: tr("summary.err.prompt_invalid", "Настройки выбранного формата недоступны. Выберите другой формат."),
+        summary_prompt_not_selected: tr("summary.err.prompt_not_selected", "Не удалось определить настройки формата. Выберите формат еще раз."),
+        prompt_invalid: tr("summary.err.prompt_invalid", "Настройки выбранного формата недоступны. Выберите другой формат."),
+        summary_generation_in_progress: tr("summary.err.in_progress", "Другой вариант уже готовится. Обновите статус через несколько секунд."),
+        generation_in_progress: tr("summary.err.in_progress", "Другой вариант уже готовится. Обновите статус через несколько секунд."),
+        generation_call_not_completed: tr("summary.err.call_incomplete", "Ответ модели не был сохранен полностью. Обновите статус."),
+        generation_call_content_incomplete: tr("summary.err.call_incomplete", "Ответ модели не был сохранен полностью. Обновите статус."),
+        generation_call_content_hash_mismatch: tr("summary.err.hash_mismatch", "Не удалось проверить сохраненный ответ. Обновите статус."),
+        content_unavailable: tr("summary.err.call_incomplete", "Ответ модели не был сохранен полностью. Обновите статус."),
+        input_too_large: tr("summary.err.input_too_large", "Расшифровка слишком большая для генерации итогов. Расшифровка и текущие итоги сохранены."),
+        summary_revision_conflict: tr("summary.err.revision_conflict", "Итоги уже изменились. Обновите страницу."),
+        revision_changed: tr("summary.err.revision_conflict", "Итоги уже изменились. Обновите страницу."),
+        summary_result_invalid: tr("summary.err.result_invalid", "Модель вернула неподтвержденный результат. Можно попробовать другой вариант."),
+        result_invalid: tr("summary.err.result_invalid", "Модель вернула неподтвержденный результат. Можно попробовать другой вариант."),
+        source_changed: tr("summary.err.transcript_changed", "Расшифровка изменилась. Обновите страницу и запросите новый вариант."),
+        template_unavailable: tr("summary.err.template_unavailable", "Этот формат больше недоступен. Выберите другой формат."),
+        summary_type_not_found: tr("summary.err.type_not_found", "Выбранный формат не найден. Выберите другой активный формат."),
+        summary_type_unavailable: tr("summary.err.type_unavailable", "Выбранный формат больше недоступен. Выберите другой активный формат."),
+        summary_type_retired: tr("summary.err.type_retired", "Этот формат больше не поддерживается. Выберите другой активный формат."),
+        provider_outcome_unknown: tr("summary.err.provider_unknown", "Не удалось подтвердить ответ модели. Проверьте статус и повторите позже."),
+        temporary_unavailable: tr("summary.err.temporary_unavailable", "Сервис временно недоступен. Текущие итоги сохранены."),
+        prompt_unavailable: tr("summary.err.prompt_unavailable", "Настройки формата временно недоступны. Текущие итоги сохранены."),
+        provider_unavailable: tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."),
+        summary_request_unavailable: tr("summary.err.request_unavailable", "Не удалось связаться с сервисом итогов. Текущие итоги сохранены."),
+        summary_poll_unavailable: tr("summary.err.poll_unavailable", "Не удалось обновить статус нового варианта. Текущие итоги сохранены."),
+        summary_candidate_not_found: tr("summary.err.candidate_not_found", "Новый вариант больше недоступен. Обновите страницу."),
+        summary_generation_forbidden: tr("summary.err.forbidden", "У вас больше нет доступа к созданию итогов."),
+        generation_failed: tr("summary.err.generation_failed", "Не удалось проверить новый вариант. Обновите страницу."),
+        meeting_deleting: tr("summary.err.meeting_deleting", "Встреча удаляется. Новый вариант создать нельзя."),
+        meeting_deleted: tr("summary.err.meeting_deleted", "Встреча удалена."),
+        cancelled: tr("summary.err.cancelled", "Подготовка нового варианта отменена."),
+        dismissed: tr("summary.err.dismissed", "Вариант закрыт. Текущие итоги сохранены."),
+        meeting_deletion_active: tr("summary.err.meeting_deletion_active", "Встреча удаляется. Новый вариант больше недоступен."),
+        summary_candidate_expired: tr("summary.err.candidate_expired", "Вариант устарел. Текущие итоги сохранены."),
+        summary_same_format_noop: tr("summary.err.same_format_noop", "Этот формат уже выбран. Нажмите «Обновить итоги», чтобы создать новый вариант."),
+        summary_template_unavailable: tr("summary.err.type_unavailable", "Выбранный формат больше недоступен. Выберите другой активный формат."),
+        summary_refresh_intent_missing: tr("summary.err.refresh_intent_missing", "Не удалось подтвердить обновление. Выберите «Обновить итоги» еще раз."),
+        summary_source_revision_stale: tr("summary.err.source_revision_stale", "Расшифровка изменилась. Текущие итоги сохранены.")
+      }[code] || tr("summary.err.generic", "Не удалось подготовить новый вариант. Текущие итоги сохранены."));
       const retryCandidateAction = (candidate = {}) => {
         if (typeof candidate === "string") {
           if ([
@@ -4683,17 +4833,17 @@
             "summary_same_format_noop", "summary_source_revision_stale",
             "summary_generation_in_progress"
           ].includes(candidate)) {
-            return { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
+            return { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true };
           }
           if (candidate === "summary_template_unavailable") {
-            return { text: "Выбрать формат", action: openFormatPicker, primary: true };
+            return { text: tr("summary.action.choose_format", "Выбрать формат"), action: openFormatPicker, primary: true };
           }
-          return { text: "Обновить итоги", action: requestCurrentRefresh, primary: true };
+          return { text: tr("summary.action.refresh_notes", "Обновить итоги"), action: () => requestCurrentRefresh(), primary: true };
         }
         if (candidate.next_action === "new_candidate") {
           const template = templateFromCandidate(candidate) || activeTemplate;
           return {
-            text: "Создать новый вариант",
+            text: tr("summary.action.create_new_variant", "Создать новый вариант"),
             action: () => template && requestCandidate(template, {
               requestIntent: "manual_refresh",
               requestIntentId: newRequestIntentId()
@@ -4704,7 +4854,7 @@
         if (candidate.retryable) {
           const template = templateFromCandidate(candidate) || activeTemplate;
           return {
-            text: "Попробовать еще раз",
+            text: tr("summary.action.try_again", "Попробовать еще раз"),
             action: () => template && requestCandidate(template, {
               requestIntent: "manual_refresh",
               requestIntentId: newRequestIntentId()
@@ -4713,7 +4863,7 @@
           };
         }
         if (candidate.next_action === "refresh" || candidate.next_action === "refresh_status") {
-          return { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
+          return { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true };
         }
         return null;
       };
@@ -4724,7 +4874,7 @@
           || [408, 425, 429].includes(error?.status);
         if (transientTransportFailure) {
           return {
-            text: "Попробовать еще раз",
+            text: tr("summary.action.try_again", "Попробовать еще раз"),
             action: () => template && requestCandidate(template, {
               requestIntent: "manual_refresh",
               requestIntentId: newRequestIntentId()
@@ -4756,7 +4906,7 @@
           "summary_candidate_not_found",
           "summary_generation_forbidden"
         ].includes(code)) {
-          return { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
+          return { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true };
         }
         if ([
           "summary_dependency_unavailable",
@@ -4776,7 +4926,7 @@
           "litellm_retryable_response"
         ].includes(code)) {
           return {
-            text: "Попробовать еще раз",
+            text: tr("summary.action.try_again", "Попробовать еще раз"),
             action: () => template && requestCandidate(template, {
               requestIntent: "manual_refresh",
               requestIntentId: newRequestIntentId()
@@ -4818,7 +4968,7 @@
         pollDeadline = Date.now() + 5 * 60 * 1000;
         pollDelay = 1500;
         setBusy(true);
-        showStatus("Проверяем новую версию. Текущие итоги остаются доступны.");
+        showStatus(tr("summary.status.checking_version", "Проверяем новую версию. Текущие итоги остаются доступны."));
         schedulePoll(candidate, generation);
       };
       const mutate = async (url, method, body) => {
@@ -4870,10 +5020,12 @@
           if (pendingLabel) {
             pendingLabel.hidden = false;
             pendingLabel.textContent = activeTemplate?.name
-              ? `Готовим вариант: ${activeTemplate.name}`
-              : "Готовим новый вариант";
+              ? tr("summary.pending_named", "Готовим вариант: {name}", { name: activeTemplate.name })
+              : tr("summary.pending_generic", "Готовим новый вариант");
           }
-          showStatus(`Готовим формат «${candidate.format_name || activeTemplate?.name || "итогов"}». Текущие итоги остаются доступны.`);
+          showStatus(tr("summary.status.preparing_format", "Готовим формат «{name}». Текущие итоги остаются доступны.", {
+            name: candidate.format_name || activeTemplate?.name || tr("summary.notes_genitive", "итогов"),
+          }));
           return;
         }
         window.clearTimeout(pollingTimer);
@@ -4883,73 +5035,76 @@
         if (pendingLabel) pendingLabel.hidden = true;
         if (candidate.state === "ready") {
           showStatus(
-            `Новая версия «${candidate.format_name || activeTemplate?.name || "итогов"}» проверена. Обновите экран, чтобы увидеть результат.`,
+            tr("summary.status.ready_reload", "Новая версия «{name}» проверена. Обновите экран, чтобы увидеть результат.", {
+              name: candidate.format_name || activeTemplate?.name || tr("summary.notes_genitive", "итогов"),
+            }),
             "ready",
-            [{ text: "Обновить экран", action: reloadAfterSummaryChange, primary: true }],
+            [{ text: tr("summary.action.refresh_view", "Обновить экран"), action: reloadAfterSummaryChange, primary: true }],
           );
           return;
         }
         if (candidate.state === "accepted") {
-          showStatus("Итоги обновлены. Обновляем экран.", "ready");
+          showStatus(tr("summary.status.accepted", "Итоги обновлены. Обновляем экран."), "ready");
           window.setTimeout(reloadAfterSummaryChange, 0);
           return;
         }
         if (candidate.state === "expired") {
           const retry = retryCandidateAction(candidate) || {
-            text: "Обновить страницу", action: () => window.location.reload(), primary: true
+            text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
           };
-          showStatus("Новая версия устарела. Текущие итоги сохранены — запустите обновление еще раз.", "failed", [
+          showStatus(tr("summary.status.expired", "Новая версия устарела. Текущие итоги сохранены — запустите обновление еще раз."), "failed", [
             retry
           ]);
           return;
         }
         if (candidate.state === "stale") {
           const retry = retryCandidateAction(candidate) || {
-            text: "Обновить страницу", action: () => window.location.reload(), primary: true
+            text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
           };
-          showStatus("Расшифровка изменилась, поэтому новая версия закрыта. Текущие итоги сохранены.", "failed", [
+          showStatus(tr("summary.status.stale", "Расшифровка изменилась, поэтому новая версия закрыта. Текущие итоги сохранены."), "failed", [
             retry
           ]);
           return;
         }
         if (candidate.state === "blocked") {
           const retry = retryCandidateAction(candidate) || {
-            text: "Обновить страницу", action: () => window.location.reload(), primary: true
+            text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
           };
-          showStatus("Сервис генерации временно недоступен. Текущие итоги сохранены.", "failed", [
+          showStatus(tr("summary.err.service_unavailable", "Сервис генерации временно недоступен. Текущие итоги сохранены."), "failed", [
             retry
           ]);
           return;
         }
         if (candidate.state === "closed") {
           const retry = retryCandidateAction(candidate) || {
-            text: "Обновить страницу", action: () => window.location.reload(), primary: true
+            text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
           };
-          showStatus("Вариант закрыт, текущие итоги сохранены.", "failed", [
+          showStatus(tr("summary.status.closed", "Вариант закрыт, текущие итоги сохранены."), "failed", [
             retry
           ]);
           return;
         }
         const retry = retryCandidateAction(candidate) || {
-          text: "Обновить страницу", action: () => window.location.reload(), primary: true
+          text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true
         };
-        showStatus("Не удалось подготовить новый вариант. Текущие итоги сохранены.", "failed", [retry]);
+        showStatus(tr("summary.err.generic", "Не удалось подготовить новый вариант. Текущие итоги сохранены."), "failed", [retry]);
         return true;
       };
       const schedulePoll = (candidate, generation = candidateRequestGeneration) => {
+        const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
         if (generation !== candidateRequestGeneration || !controls.isConnected) return;
         window.clearTimeout(pollingTimer);
         pollingTimer = null;
         if (document.hidden) {
           setBusy(false);
-          showStatus("Проверка приостановлена в фоне. Она продолжится при возвращении.", "generating", [
-            { text: "Продолжить", action: () => resumeCandidatePolling(candidate, generation), primary: true }
+          showStatus(tr("summary.status.paused_background", "Проверка приостановлена в фоне. Она продолжится при возвращении."), "generating", [
+            { text: tr("common.continue", "Продолжить"), action: () => resumeCandidatePolling(candidate, generation), primary: true }
           ]);
           return;
         }
         if (pollAttempts >= 40 || (pollDeadline && Date.now() >= pollDeadline)) {
           pollDelay = 15000;
-          showStatus("Подготовка занимает больше обычного. Продолжим проверять автоматически.", "slow");
+          showStatus(tr("summary.status.slow", "Подготовка занимает больше обычного. Продолжим проверять автоматически."), "slow");
         }
         pollingTimer = window.setTimeout(() => {
           pollingTimer = null;
@@ -4961,8 +5116,8 @@
         if (document.hidden) {
           pollingTimer = null;
           setBusy(false);
-          showStatus("Проверка приостановлена в фоне. Она продолжится при возвращении.", "generating", [
-            { text: "Продолжить", action: () => resumeCandidatePolling(candidate, generation), primary: true }
+          showStatus(tr("summary.status.paused_background", "Проверка приостановлена в фоне. Она продолжится при возвращении."), "generating", [
+            { text: tr("common.continue", "Продолжить"), action: () => resumeCandidatePolling(candidate, generation), primary: true }
           ]);
           return;
         }
@@ -5003,14 +5158,14 @@
             || [408, 425, 429].includes(error?.status);
           const retry = transientPollFailure
             ? {
-                text: "Проверить снова",
+                text: tr("summary.action.check_again", "Проверить снова"),
                 action: () => resumeCandidatePolling(candidate, generation),
                 primary: true
               }
             : retryTerminalCandidateAction(code);
           showStatus(
             transientPollFailure
-              ? "Не удалось обновить новый вариант. Текущие итоги сохранены."
+              ? tr("summary.status.poll_failed", "Не удалось обновить новый вариант. Текущие итоги сохранены.")
               : candidateErrorCopy(code),
             "failed",
             retry ? [retry] : []
@@ -5023,7 +5178,8 @@
       };
       const requestCandidate = async (template, {
         requestIntent = "manual_format",
-        requestIntentId = null
+        requestIntentId = null,
+        outputLanguage = null
       } = {}) => {
         if (!template || !meetingId) return;
         const generation = ++candidateRequestGeneration;
@@ -5033,18 +5189,20 @@
         activeRequestIntentId = requestIntentId;
         const currentTemplateKey = controls.dataset.currentTemplateKey || "";
         const currentTemplateVersion = Number(controls.dataset.currentTemplateVersion || "1");
+        const resolvedOutputLanguage = outputLanguage || selectedOutputLanguage();
         if (
           requestIntent === "manual_format"
+          && (!resolvedOutputLanguage || resolvedOutputLanguage === "auto")
           && template.key === currentTemplateKey
           && template.version === currentTemplateVersion
         ) {
           candidateRequestInFlightGeneration = null;
           setBusy(false);
           showStatus(
-            "Этот формат уже выбран. Нажмите «Обновить итоги», чтобы создать новый вариант.",
+            tr("summary.err.same_format_noop", "Этот формат уже выбран. Нажмите «Обновить итоги», чтобы создать новый вариант."),
             "ready",
             [{
-              text: "Обновить итоги",
+              text: tr("summary.action.refresh_notes", "Обновить итоги"),
               action: () => requestCurrentRefresh(),
               primary: true
             }]
@@ -5054,9 +5212,9 @@
         setBusy(true);
         if (pendingLabel) {
           pendingLabel.hidden = false;
-          pendingLabel.textContent = `Готовим вариант: ${template.name}`;
+          pendingLabel.textContent = tr("summary.pending_named", "Готовим вариант: {name}", { name: template.name });
         }
-        showStatus(`Готовим формат «${template.name}». Текущие итоги остаются доступны.`);
+        showStatus(tr("summary.status.preparing_format", "Готовим формат «{name}». Текущие итоги остаются доступны.", { name: template.name }));
         try {
           const expectedCurrentOutcomeSetId = await currentOutcomeSetIdForTemplate(template);
           const body = {
@@ -5067,6 +5225,7 @@
             request_intent: requestIntent
           };
           if (requestIntentId) body.request_intent_id = requestIntentId;
+          if (resolvedOutputLanguage) body.output_language = resolvedOutputLanguage;
           const candidate = await mutate(
             `/api/v1/cabinet/meetings/${meetingId}/summary-candidates`,
             "POST",
@@ -5089,7 +5248,7 @@
           const retry = code === "summary_template_unavailable"
             ? retryCandidateAction(code)
             : candidateErrorAction(code, activeTemplate, error)
-              || { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
+              || { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true };
           showStatus(candidateErrorCopy(code), "failed", [retry]);
         } finally {
           if (generation === candidateRequestGeneration) candidateRequestInFlightGeneration = null;
@@ -5098,7 +5257,7 @@
       const currentTemplate = async () => {
         const key = controls.dataset.currentTemplateKey || "";
         const version = Number(controls.dataset.currentTemplateVersion || "1");
-        const name = controls.dataset.currentTemplateName || "итогов";
+        const name = controls.dataset.currentTemplateName || tr("summary.notes_genitive", "итогов");
         const local = options().find((option) => option.dataset.templateKey === key);
         if (local) return templateFrom(local);
         try {
@@ -5144,6 +5303,7 @@
         return payload.current_outcome_set_id || null;
       };
        const pollSummaryRefresh = async (template, generation) => {
+        const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
         if (generation !== candidateRequestGeneration || !controls.isConnected) return;
         if (document.hidden) {
           pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), 15000);
@@ -5170,7 +5330,7 @@
           const retryWaiting = ["blocked", "deferred"].includes(state)
             && Boolean(payload.attempt?.poll_after_ms);
           if (["preparing", "updating"].includes(state) || retryWaiting) {
-            showStatus("Обновляем итоги. Текущие итоги остаются доступны.");
+            showStatus(tr("summary.status.refreshing", "Обновляем итоги. Текущие итоги остаются доступны."));
             pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), Date.now() > pollDeadline ? 15000 : 3000);
             return;
           }
@@ -5178,17 +5338,17 @@
           candidateRequestInFlightGeneration = null;
           setBusy(false);
           if (payload.current_outcome_set_id && payload.current_outcome_set_id !== refreshBaselineOutcomeSetId && state === "idle") {
-            showStatus("Итоги обновлены. Обновляем экран.", "ready");
+            showStatus(tr("summary.status.accepted", "Итоги обновлены. Обновляем экран."), "ready");
             window.setTimeout(() => reloadAfterSummaryChange(template), 0);
           } else {
-            showStatus("Обновление не завершено. Текущие итоги сохранены.", "failed", [
-              { text: "Обновить страницу", action: () => window.location.reload(), primary: true }
+            showStatus(tr("summary.status.refresh_incomplete", "Обновление не завершено. Текущие итоги сохранены."), "failed", [
+              { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true }
             ]);
           }
         } catch (error) {
           if (isMeetingDetailRecoveredError(error) || generation !== candidateRequestGeneration || !controls.isConnected) return;
           if (error instanceof TypeError || !error.status || error.status >= 500 || [408, 425, 429].includes(error.status)) {
-            showStatus("Связь временно недоступна. Продолжим проверять автоматически.", "slow");
+            showStatus(tr("summary.status.offline_retry", "Связь временно недоступна. Продолжим проверять автоматически."), "slow");
             pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), 15000);
             return;
           }
@@ -5197,38 +5357,41 @@
           setBusy(false);
           const code = error instanceof Error ? error.message : "summary_poll_unavailable";
           showStatus(candidateErrorCopy(code), "failed", [
-            { text: "Обновить страницу", action: () => window.location.reload(), primary: true }
+            { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true }
           ]);
         }
       };
-      const requestSummaryRefresh = async (template, requestIntentId, generation) => {
+      const requestSummaryRefresh = async (template, requestIntentId, generation, outputLanguage = "") => {
         if (!template?.key || generation !== candidateRequestGeneration) return;
         activeTemplate = template;
         activeRequestIntent = "manual_refresh";
         activeRequestIntentId = requestIntentId;
         setBusy(true);
-        showStatus("Обновляем итоги. Текущие итоги остаются доступны.");
+        showStatus(tr("summary.status.refreshing", "Обновляем итоги. Текущие итоги остаются доступны."));
         try {
           refreshBaselineOutcomeSetId = await currentOutcomeSetIdForTemplate(template);
           if (generation !== candidateRequestGeneration || !controls.isConnected) return;
+          const resolvedOutputLanguage = outputLanguage || selectedOutputLanguage();
+          const refreshBody = {
+            schema_version: 1,
+            idempotency_key: requestIntentId,
+            expected_current_outcome_set_id: refreshBaselineOutcomeSetId,
+            template_id: template.id || null,
+            template_version: template.version,
+            generation_options: resolvedOutputLanguage ? { output_language: resolvedOutputLanguage } : {}
+          };
+          if (resolvedOutputLanguage) refreshBody.output_language = resolvedOutputLanguage;
           const payload = await mutate(
             `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}/refresh`,
             "POST",
-            {
-              schema_version: 1,
-              idempotency_key: requestIntentId,
-              expected_current_outcome_set_id: refreshBaselineOutcomeSetId,
-              template_id: template.id || null,
-              template_version: template.version,
-              generation_options: {}
-            }
+            refreshBody
           );
           if (generation !== candidateRequestGeneration) return;
           currentOutcomeSetId = payload.current_outcome_set_id || currentOutcomeSetId;
           pollAttempts = 0;
           pollDeadline = Date.now() + 5 * 60 * 1000;
           pollDelay = 1200;
-          showStatus("Обновляем итоги. Текущие итоги остаются доступны.");
+          showStatus(tr("summary.status.refreshing", "Обновляем итоги. Текущие итоги остаются доступны."));
           pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), pollDelay);
         } catch (error) {
           if (isMeetingDetailRecoveredError(error) || generation !== candidateRequestGeneration) return;
@@ -5236,14 +5399,15 @@
           candidateRequestInFlightGeneration = null;
           const code = error instanceof Error ? error.message : "summary_request_unavailable";
           showStatus(candidateErrorCopy(code), "failed", [
-            { text: "Обновить страницу", action: () => window.location.reload(), primary: true }
+            { text: tr("common.refresh_page", "Обновить страницу"), action: () => window.location.reload(), primary: true }
           ]);
         }
        };
-      const requestCurrentRefresh = async () => {
+      const requestCurrentRefresh = async (trigger = null) => {
         // Invalidate an in-flight history load before resolving the current template.
         const refreshGeneration = ++candidateRequestGeneration;
         candidateRequestInFlightGeneration = refreshGeneration;
+        const outputLanguage = selectedOutputLanguage(trigger instanceof Element ? trigger : null);
         const template = await currentTemplate();
         if (refreshGeneration !== candidateRequestGeneration) return;
         if (!template.key) {
@@ -5251,7 +5415,7 @@
           openFormatPicker();
           return;
         }
-        await requestSummaryRefresh(template, newRequestIntentId(), refreshGeneration);
+        await requestSummaryRefresh(template, newRequestIntentId(), refreshGeneration, outputLanguage);
       };
       const newRequestIntentId = () => typeof window.crypto?.randomUUID === "function"
           ? window.crypto.randomUUID()
@@ -5269,37 +5433,46 @@
               const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
               return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
             })();
-      const requestTemplateVariant = async (template) => {
+      const requestTemplateVariant = async (template, outputLanguage = "") => {
         if (!template?.key || !meetingId) return;
         const generation = ++candidateRequestGeneration;
         candidateRequestInFlightGeneration = generation;
         setBusy(true);
+        const resolvedOutputLanguage = outputLanguage || selectedOutputLanguage();
         try {
-          const response = await fetch(
-            `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}`,
-            { credentials: "same-origin", cache: "no-store" }
-          );
-          if (generation !== candidateRequestGeneration || !controls.isConnected) return;
-          if (response.ok) {
-            const payload = await response.json().catch(() => ({}));
+          if (!resolvedOutputLanguage || resolvedOutputLanguage === "auto") {
+            const response = await fetch(
+              `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}`,
+              { credentials: "same-origin", cache: "no-store" }
+            );
             if (generation !== candidateRequestGeneration || !controls.isConnected) return;
-            if (
-              payload?.current_outcome_set_id
-              && (!payload?.catalog_entry || payload.catalog_entry.result_state === "ready")
-            ) {
-              activeTemplate = template;
-              if (candidateRequestInFlightGeneration === generation) candidateRequestInFlightGeneration = null;
-              setBusy(false);
-              reloadAfterSummaryChange(template);
-              return;
+            if (response.ok) {
+              const payload = await response.json().catch(() => ({}));
+              if (generation !== candidateRequestGeneration || !controls.isConnected) return;
+              if (
+                payload?.current_outcome_set_id
+                && (!payload?.catalog_entry || payload.catalog_entry.result_state === "ready")
+              ) {
+                activeTemplate = template;
+                if (candidateRequestInFlightGeneration === generation) candidateRequestInFlightGeneration = null;
+                setBusy(false);
+                reloadAfterSummaryChange(template);
+                return;
+              }
             }
           }
         } catch (_error) {
           if (generation !== candidateRequestGeneration || !controls.isConnected) return;
         }
-        await requestCandidate(template, { requestIntent: "manual_format" });
+        await requestCandidate(template, { requestIntent: "manual_format", outputLanguage: resolvedOutputLanguage });
       };
-      refreshButton?.addEventListener("click", requestCurrentRefresh);
+      const refreshButtons = controls.querySelectorAll("[data-summary-refresh-button]");
+      refreshButtons.forEach((btn) => {
+        btn.addEventListener("click", () => requestCurrentRefresh(btn));
+      });
+      if (!refreshButtons.length && refreshButton) {
+        refreshButton.addEventListener("click", () => requestCurrentRefresh(refreshButton));
+      }
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden && pollingTimer === null && candidateRequestInFlightGeneration === null) {
           const stored = window.sessionStorage.getItem(candidateStorageKey);
@@ -5339,10 +5512,10 @@
       const showCurrentFormatAction = (template) => {
         activeTemplate = template;
         showStatus(
-          "Этот формат уже выбран. Если хотите обновить итоги, создайте новый вариант.",
+          tr("summary.status.already_selected", "Этот формат уже выбран. Если хотите обновить итоги, создайте новый вариант."),
           "ready",
           [{
-            text: "Создать новый вариант",
+            text: tr("summary.action.create_new_variant", "Создать новый вариант"),
             action: () => requestCurrentRefresh(),
             primary: true
           }]
@@ -5358,7 +5531,7 @@
         const option = document.createElement("button");
         const safeName = typeof template.name === "string" && template.name.trim()
           ? template.name.trim()
-          : "Личный формат";
+          : tr("summary.personal_format", "Личный формат");
         option.type = "button";
         option.tabIndex = -1;
         option.setAttribute("role", "option");
@@ -5369,7 +5542,7 @@
         option.dataset.templateVersion = String(Number(template.version) || 1);
         option.dataset.templateName = safeName;
         option.dataset.templatePurpose = typeof template.purpose === "string" && template.purpose.trim()
-          ? template.purpose.trim() : "Личный формат итогов";
+          ? template.purpose.trim() : tr("summary.personal_format_purpose", "Личный формат итогов");
         const icon = document.createElement("span");
         icon.className = "summary-format-icon";
         icon.setAttribute("aria-hidden", "true");
@@ -5404,7 +5577,7 @@
         if (!personalHost || personalLoading || personalLoaded) return;
         personalLoading = true;
         if (loadStatus) {
-          loadStatus.textContent = "Загружаем личные форматы…";
+          loadStatus.textContent = tr("summary.loading_personal", "Загружаем личные форматы…");
           loadStatus.hidden = false;
         }
         try {
@@ -5419,7 +5592,7 @@
           if (loadStatus) { loadStatus.textContent = ""; loadStatus.hidden = true; }
         } catch (_error) {
           if (!controls.isConnected || !loadStatus) return;
-          loadStatus.textContent = "Личные форматы не загрузились. Откройте «Все форматы» еще раз или перейдите в настройки.";
+          loadStatus.textContent = tr("summary.personal_load_failed_picker", "Личные форматы не загрузились. Откройте «Все форматы» еще раз или перейдите в настройки.");
           loadStatus.hidden = !back || back.hidden;
         } finally {
           personalLoading = false;
@@ -5478,11 +5651,12 @@
         if (!option || option.disabled || button.disabled || option.closest("[hidden]")) return;
         close();
         const template = templateFrom(option);
-        if (isCurrentFormat(template)) {
+        const optionLang = selectedOutputLanguage(option);
+        if (isCurrentFormat(template) && (!optionLang || optionLang === "auto")) {
           showCurrentFormatAction(template);
           return;
         }
-        requestTemplateVariant(template);
+        requestTemplateVariant(template, optionLang);
       });
       popover.addEventListener("pointerdown", (event) => {
         const target = event.target.closest?.("button, a");
@@ -5496,7 +5670,7 @@
       const describeOption = (event) => {
         const option = event.target.closest?.("[data-summary-format-option]");
         if (!option || !description) return;
-        description.textContent = option.dataset.templatePurpose || "Личный формат итогов";
+        description.textContent = option.dataset.templatePurpose || tr("summary.personal_format_purpose", "Личный формат итогов");
         if (event.type === "focusin") {
           options().forEach((item) => { item.tabIndex = item === option ? 0 : -1; });
         }
@@ -5533,15 +5707,15 @@
         pollDeadline = Number(resumed.pollDeadline || (Date.now() + 5 * 60 * 1000));
         pollDelay = Number(resumed.pollDelay || 1500);
         setBusy(true);
-        showStatus("Проверяем новую версию. Текущие итоги остаются доступны.");
+        showStatus(tr("summary.status.checking_version", "Проверяем новую версию. Текущие итоги остаются доступны."));
         pollCandidate({ poll_url: resumed.poll_url });
         return true;
       };
       const initialCandidateLoadGeneration = candidateRequestGeneration;
       const showCandidateHistoryFailure = () => showStatus(
-        "Не удалось проверить сохраненные варианты. Текущие итоги доступны.",
+        tr("summary.status.history_failed", "Не удалось проверить сохраненные варианты. Текущие итоги доступны."),
         "attention",
-        [{ text: "Повторить", action: () => window.location.reload(), primary: true }]
+        [{ text: tr("common.retry", "Повторить"), action: () => window.location.reload(), primary: true }]
       );
       fetch(`/api/v1/cabinet/meetings/${meetingId}/summary-candidates`, {
         credentials: "same-origin",
@@ -5589,6 +5763,7 @@
   };
 
   const initSummaryTemplateSettings = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     document.querySelectorAll("[data-summary-template-settings]").forEach((settings) => {
       if (settings.dataset.summaryTemplateReady === "true") return;
       settings.dataset.summaryTemplateReady = "true";
@@ -5613,7 +5788,7 @@
       };
       const showSaveStatus = (element, queue, state, message) => {
         if(!element)return; element.hidden=!message;element.textContent=message;
-        if(["error","conflict"].includes(state)){const retry=document.createElement("button");retry.type="button";retry.className="button quiet";retry.textContent=state==="conflict"?"Применить мой выбор":"Повторить";retry.onclick=()=>queue.retry(state==="conflict");element.append(" ",retry);window.GRAFSettings.offerRemote(element,queue,state);}
+        if(["error","conflict"].includes(state)){const retry=document.createElement("button");retry.type="button";retry.className="button quiet";retry.textContent=state==="conflict"?tr("autosave.apply_mine","Применить мой выбор"):tr("common.retry","Повторить");retry.onclick=()=>queue.retry(state==="conflict");element.append(" ",retry);window.GRAFSettings.offerRemote(element,queue,state);}
       };
       let returnFocus = null;
       let returnFocusTemplateId = null;
@@ -5682,9 +5857,13 @@
         const purpose = form.elements.namedItem("purpose");
         const language = form.elements.namedItem("output_language");
         const detail = form.elements.namedItem("detail_level");
-        if (title) title.textContent = editingTemplate ? "Изменить формат" : "Новый формат";
+        if (title) title.textContent = editingTemplate
+          ? tr("summary.template.edit_title", "Изменить формат")
+          : tr("summary.template.new_title", "Новый формат");
         if (template) {
-          if (name) name.value = editingTemplate ? template.name : `${template.name} — копия`.slice(0, 80);
+          if (name) name.value = editingTemplate
+            ? template.name
+            : tr("summary.template.copy_suffix", "{name} — копия", { name: template.name }).slice(0, 80);
           if (purpose) purpose.value = template.purpose;
           if (language) language.value = template.output_language || "ru";
           if (detail) detail.value = template.detail_level || "standard";
@@ -5693,7 +5872,9 @@
         }
         const submit=form.querySelector('[data-summary-template-submit]');
         submit.hidden=!!editingTemplate;
-        form.querySelector('[data-summary-template-dialog-cancel]').textContent=editingTemplate ? 'Готово' : 'Отмена';
+        form.querySelector('[data-summary-template-dialog-cancel]').textContent=editingTemplate
+          ? tr("common.done", "Готово")
+          : tr("common.cancel", "Отмена");
         editorQueue?.dispose?.();
         editorQueue=null;
         if(editingTemplate) {
@@ -5724,10 +5905,10 @@
         name?.focus({ preventScroll: true });
       };
       const templateErrorCopy = (code) => ({
-        summary_template_conflict: "Формат уже изменился. Обновите список и повторите.",
-        summary_template_limit: "Достигнут лимит личных форматов.",
-        summary_template_not_found: "Формат больше недоступен."
-      }[code] || "Не удалось сохранить формат. Проверьте поля и попробуйте снова.");
+        summary_template_conflict: tr("summary.template.err_conflict", "Формат уже изменился. Обновите список и повторите."),
+        summary_template_limit: tr("summary.template.err_limit", "Достигнут лимит личных форматов."),
+        summary_template_not_found: tr("summary.template.err_not_found", "Формат больше недоступен.")
+      }[code] || tr("summary.template.err_generic", "Не удалось сохранить формат. Проверьте поля и попробуйте снова."));
       const mutateTemplate = async (template, action) => {
         try {
           const summaries = list ? Array.from(list.querySelectorAll("summary[data-template-actions-id]")) : [];
@@ -5737,16 +5918,16 @@
           const neighborId = currentIdx >= 0
             ? (summaries[currentIdx + 1]?.dataset.templateActionsId || summaries[currentIdx - 1]?.dataset.templateActionsId || "")
             : "";
-          setStatus("Сохраняем…");
+          setStatus(tr("common.saving", "Сохраняем…"));
           if (action === "duplicate") {
             await request(`${endpoint}/${template.template_id}/duplicate`, "POST");
           } else if (action === "archive") {
             await request(`${endpoint}/${template.template_id}/archive`, "POST");
           } else if (action === "delete") {
             const confirmed = await askToConfirm({
-              title: "Удалить формат?",
-              message: `Формат «${template.name}» будет удален. Старые итоги встреч сохранятся.`,
-              confirmLabel: "Удалить",
+              title: tr("summary.template.delete_title", "Удалить формат?"),
+              message: tr("summary.template.delete_message", "Формат «{name}» будет удален. Старые итоги встреч сохранятся.", { name: template.name }),
+              confirmLabel: tr("common.delete", "Удалить"),
               tone: "danger"
             });
             if (!confirmed) { setStatus(""); return; }
@@ -5761,7 +5942,13 @@
               || createButton;
             restoreNode?.focus({ preventScroll: true });
           }
-          setStatus(action === "duplicate" ? "Копия создана." : action === "archive" ? "Формат скрыт." : "Формат удален.");
+          setStatus(
+            action === "duplicate"
+              ? tr("summary.template.duplicated", "Копия создана.")
+              : action === "archive"
+              ? tr("summary.template.archived", "Формат скрыт.")
+              : tr("summary.template.deleted", "Формат удален.")
+          );
         } catch (requestError) {
           setStatus(templateErrorCopy(requestError instanceof Error ? requestError.message : ""));
         }
@@ -5829,7 +6016,7 @@
           const scope = document.createElement("span");
           scope.className = "summary-template-row__scope";
           const scopeText = document.createElement("span");
-          scopeText.textContent = "Личный";
+          scopeText.textContent = tr("summary.template.scope_personal", "Личный");
           scope.append(menuIconSvg("lock"), scopeText);
 
           const end = document.createElement("span");
@@ -5839,7 +6026,7 @@
           defaultBadge.dataset.summaryDefaultBadge = "";
           defaultBadge.hidden = !defaultSelect || defaultSelect.value !== template.template_key;
           const badgeLabel = document.createElement("span");
-          badgeLabel.textContent = "По умолчанию";
+          badgeLabel.textContent = tr("summary.template.badge_default", "По умолчанию");
           defaultBadge.append(menuIconSvg("default"), badgeLabel);
 
           const actions = document.createElement("details");
@@ -5849,16 +6036,16 @@
             summary.dataset.templateActionsId = String(template.template_id);
           }
           summary.textContent = "⋯";
-          summary.setAttribute("aria-label", `Действия с форматом «${template.name}»`);
+          summary.setAttribute("aria-label", tr("summary.template.actions_aria", "Действия с форматом «{name}»", { name: template.name }));
           const menu = document.createElement("div");
           menu.className = "summary-template-actions__menu";
           actions.append(summary, menu);
           [
-            ["Изменить", "edit", () => openEditor(summary, template), false, false],
-            ["Копировать", "copy", () => mutateTemplate(template, "duplicate"), false, false],
-            ["Сделать по умолчанию", "default", () => setTemplateAsDefault(template.template_key), false, true],
-            ["Скрыть", "hide", () => mutateTemplate(template, "archive"), false, false],
-            ["Удалить", "delete", () => mutateTemplate(template, "delete"), true, false]
+            [tr("common.edit", "Изменить"), "edit", () => openEditor(summary, template), false, false],
+            [tr("common.duplicate", "Копировать"), "copy", () => mutateTemplate(template, "duplicate"), false, false],
+            [tr("summary.template.set_default", "Сделать по умолчанию"), "default", () => setTemplateAsDefault(template.template_key), false, true],
+            [tr("common.hide", "Скрыть"), "hide", () => mutateTemplate(template, "archive"), false, false],
+            [tr("common.delete", "Удалить"), "delete", () => mutateTemplate(template, "delete"), true, false]
           ].forEach(([text, iconKind, handler, isDanger, isSetDefault]) => {
             if (isDanger) {
               const sep = document.createElement("div");
@@ -5929,7 +6116,7 @@
             personal.forEach((template) => {
               const option = document.createElement("option");
               option.value = template.template_key;
-              option.textContent = `${template.name} — личный`;
+              option.textContent = tr("summary.template.personal_option", "{name} — личный", { name: template.name });
               option.dataset.personalTemplate = "";
               option.dataset.templateId = template.template_id;
               option.dataset.templateVersion = String(template.version);
@@ -5956,21 +6143,21 @@
           if (defaultHelp) {
             defaultHelp.textContent = payload.can_manage_default
               ? ""
-              : "Изменить может владелец пространства.";
+              : tr("summary.template.owner_only", "Изменить может владелец пространства.");
           }
         } catch (_error) {
-          setStatus("Личные форматы не загрузились. Повторите попытку.");
+          setStatus(tr("summary.template.load_failed_retry", "Личные форматы не загрузились. Повторите попытку."));
           if (list) {
             list.replaceChildren();
             const message = document.createElement("p");
             message.className = "muted";
-            message.textContent = "Не удалось загрузить личные форматы.";
+            message.textContent = tr("summary.template.load_failed", "Не удалось загрузить личные форматы.");
             const retry = document.createElement("button");
             retry.type = "button";
             retry.className = "button quiet";
-            retry.textContent = "Повторить";
+            retry.textContent = tr("common.retry", "Повторить");
             retry.addEventListener("click", () => {
-              setStatus("Загружаем личные форматы…");
+              setStatus(tr("summary.loading_personal", "Загружаем личные форматы…"));
               loadTemplates();
             });
             list.append(message, retry);
@@ -6055,7 +6242,7 @@
         const data = new FormData(form);
         const sections = data.getAll("sections");
         if (!sections.length) {
-          setError("Выберите хотя бы один раздел.");
+          setError(tr("summary.template.sections_required", "Выберите хотя бы один раздел."));
           return;
         }
         const payload = {
@@ -6076,7 +6263,9 @@
           );
           await closeDialog();
           await loadTemplates();
-          setStatus(editingTemplate ? "Формат обновлен." : "Формат создан.");
+          setStatus(editingTemplate
+            ? tr("summary.template.updated", "Формат обновлен.")
+            : tr("summary.template.created", "Формат создан."));
         } catch (requestError) {
           setError(templateErrorCopy(requestError instanceof Error ? requestError.message : ""));
         } finally {
@@ -6211,6 +6400,7 @@
   };
 
   const reportPlaybackFailure = (player) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const shell = player?.closest?.("[data-playback-shell]");
     const playbackError = shell?.querySelector("[data-playback-error]");
     if (playbackError) playbackError.hidden = false;
@@ -6220,7 +6410,7 @@
     const pauseIcon = toggle.querySelector("[data-playback-pause-icon]");
     if (playIcon) playIcon.hidden = false;
     if (pauseIcon) pauseIcon.hidden = true;
-    toggle.setAttribute("aria-label", "Воспроизвести");
+    toggle.setAttribute("aria-label", tr("detail.playback_play", "Воспроизвести"));
   };
 
   const scrollTranscriptTurnIntoView = (turn, behavior = "auto") => {
@@ -6241,6 +6431,7 @@
   };
 
   const initSharedLinkPosition = ({ seek = true } = {}) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const sharedMain = document.querySelector("[data-share-media-version]");
     if (sharedMain === sharedLinkContext?.detail) return;
     const pendingSeek = Boolean(sharedLinkMetadata
@@ -6277,9 +6468,9 @@
           notice.className = "public-reader__notice";
           notice.dataset.sharedVersionNotice = "";
           notice.setAttribute("role", "status");
-          notice.append(document.createTextNode("Запись обновилась. Старая позиция не применена. "));
+          notice.append(document.createTextNode(tr("detail.shared_version_updated", "Запись обновилась. Старая позиция не применена.") + " "));
           const refresh = document.createElement("a");
-          refresh.textContent = "Открыть новую запись с начала";
+          refresh.textContent = tr("detail.shared_open_from_start", "Открыть новую запись с начала");
           const target = new URL(url);
           target.searchParams.delete("media_version");
           target.hash = "recording";
@@ -6331,6 +6522,7 @@
   };
 
   const initSourceNavigation = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (document.body.dataset.sourceNavigationReady === "true") return;
     document.body.dataset.sourceNavigationReady = "true";
     let sourceReturnTarget = null;
@@ -6396,7 +6588,7 @@
         scrollTranscriptTurnIntoView(target);
         target.focus({ preventScroll: true });
         const live = document.querySelector("[data-playback-live-status]");
-        if (live) live.textContent = `Открыт источник ${formatTime(seconds)} в расшифровке.`;
+        if (live) live.textContent = tr("detail.source_opened", "Открыт источник {time} в расшифровке.", { time: formatTime(seconds) });
       });
     });
     const sourceId = new URLSearchParams(window.location.hash.slice(1)).get("graf-source");
@@ -6406,7 +6598,7 @@
       );
       const live = document.querySelector("[data-playback-live-status]");
       if (!target) {
-        if (live) live.textContent = "Источник этой версии недоступен в текущей расшифровке.";
+        if (live) live.textContent = tr("detail.source_unavailable", "Источник этой версии недоступен в текущей расшифровке.");
         return;
       }
       // Exact segment identity only: a newer transcript must not resolve by guessed time.
@@ -6424,7 +6616,7 @@
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
         scrollTranscriptTurnIntoView(target);
         target.focus({ preventScroll: true });
-        if (live) live.textContent = `Открыт источник ${formatTime(Number(target.dataset.startSeconds))} в расшифровке.`;
+        if (live) live.textContent = tr("detail.source_opened", "Открыт источник {time} в расшифровке.", { time: formatTime(Number(target.dataset.startSeconds)) });
       }));
     }
   };
@@ -6438,6 +6630,7 @@
   };
 
   const initSpeakerTimelineResize = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (document.body.dataset.speakerTimelineResizeViewportReady !== "true") {
       document.body.dataset.speakerTimelineResizeViewportReady = "true";
       window.addEventListener("resize", resizeSpeakerTimelines, { passive: true });
@@ -6506,7 +6699,7 @@
           handle.setAttribute("aria-valuemin", String(minimumHeight));
           handle.setAttribute("aria-valuemax", String(minimumHeight));
           handle.setAttribute("aria-valuenow", String(minimumHeight));
-          handle.setAttribute("aria-valuetext", "Стандартная высота");
+          handle.setAttribute("aria-valuetext", tr("detail.timeline_default_height", "Стандартная высота"));
           shell.dataset.speakerTimelineExpandable = "false";
           delete shell.dataset.speakerTimelineHeight;
           return;
@@ -6520,8 +6713,8 @@
         handle.setAttribute(
           "aria-valuetext",
           currentHeight <= minimumHeight
-            ? "Стандартная высота"
-            : `${Math.round(currentHeight)} пикселей из ${Math.round(maxHeight)}`,
+            ? tr("detail.timeline_default_height", "Стандартная высота")
+            : tr("detail.timeline_height_of", "{current} пикселей из {max}", { current: Math.round(currentHeight), max: Math.round(maxHeight) }),
         );
         shell.dataset.speakerTimelineExpandable = "true";
         shell.dataset.speakerTimelineHeight = String(currentHeight);
@@ -6589,7 +6782,7 @@
         shell.inert = true;
         setHandleHidden(true);
         collapse.setAttribute("aria-expanded", "false");
-        collapse.setAttribute("aria-label", "Показать дорожки");
+        collapse.setAttribute("aria-label", tr("detail.timeline_show", "Показать дорожки"));
       } else {
         setHandleHidden(contentHeight() <= minimumHeight + 1);
       }
@@ -6598,7 +6791,10 @@
         shell.inert = collapsed;
         setHandleHidden(collapsed || contentHeight() <= minimumHeight + 1);
         collapse.setAttribute("aria-expanded", String(!collapsed));
-        collapse.setAttribute("aria-label", collapsed ? "Показать дорожки" : "Скрыть дорожки");
+        collapse.setAttribute(
+          "aria-label",
+          collapsed ? tr("detail.timeline_show", "Показать дорожки") : tr("detail.timeline_hide", "Скрыть дорожки"),
+        );
       });
     });
   };
@@ -6616,6 +6812,7 @@
   };
 
   const initPlayback = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     document.querySelectorAll("[data-playback-shell]").forEach((shell) => {
       window.GRAFPlaybackComments?.init(shell);
       if (shell.dataset.playbackReady === "true") {
@@ -6649,7 +6846,7 @@
         const pauseIcon = toggle?.querySelector("[data-playback-pause-icon]");
         if (playIcon) playIcon.hidden = playing;
         if (pauseIcon) pauseIcon.hidden = !playing;
-        toggle?.setAttribute("aria-label", playing ? "Приостановить" : "Воспроизвести");
+        toggle?.setAttribute("aria-label", playing ? tr("detail.playback_pause", "Приостановить") : tr("detail.playback_play", "Воспроизвести"));
       };
       const playbackDuration = () => Number.isFinite(player.duration) && player.duration > 0
         ? player.duration : Number.parseFloat(progress?.max || "0") || 0;
@@ -6696,7 +6893,7 @@
         const interval = allowedIntervals.find(([, end]) => player.currentTime < end);
         if (!interval) {
           player.pause();
-          if (live) live.textContent = "Речь выбранных спикеров закончилась.";
+          if (live) live.textContent = tr("detail.playback_selected_ended", "Речь выбранных спикеров закончилась.");
           return false;
         }
         if (player.currentTime < interval[0]) player.currentTime = interval[0];
@@ -6737,7 +6934,9 @@
           ? turns.find((turn) => Number(turn.dataset.startSeconds) > player.currentTime)
           : turns.filter((turn) => Number(turn.dataset.startSeconds) < player.currentTime).at(-1);
         if (target) seekTo(Number(target.dataset.startSeconds), { autoplay, sourceIds: target.dataset.sourceSegments });
-        else if (live) live.textContent = direction > 0 ? "Следующей реплики нет." : "Предыдущей реплики нет.";
+        else if (live) live.textContent = direction > 0
+          ? tr("detail.playback_no_next", "Следующей реплики нет.")
+          : tr("detail.playback_no_prev", "Предыдущей реплики нет.");
       };
       const syncSelection = () => {
         allowedIntervals = mergePlaybackIntervals(lanes().filter((lane) => selectedSpeakers.has(lane.dataset.speakerKey))
@@ -6748,7 +6947,9 @@
         shell.querySelectorAll("[data-listen-speaker]").forEach((input) => { input.checked = selectedSpeakers.has(input.dataset.listenSpeaker); });
         const count = shell.querySelector("[data-listen-count]");
         if (count) { count.hidden = !selectedSpeakers.size; count.textContent = String(selectedSpeakers.size); }
-        if (live) live.textContent = selectedSpeakers.size ? `Выбрано спикеров: ${selectedSpeakers.size}. Остальные пропускаются.` : "Прослушиваются все спикеры.";
+        if (live) live.textContent = selectedSpeakers.size
+          ? tr("detail.playback_selected_speakers", "Выбрано спикеров: {count}. Остальные пропускаются.", { count: selectedSpeakers.size })
+          : tr("detail.playback_all_speakers", "Прослушиваются все спикеры.");
       };
       const menus = [
         [speedToggle, shell.querySelector("[data-playback-speed-menu]")],
@@ -6799,7 +7000,8 @@
       const intervalTime = (seconds) => {
         const milliseconds = Math.round(Number(seconds) * 1000);
         const fraction = milliseconds % 1000;
-        return formatTime(Math.floor(milliseconds / 1000)) + (fraction ? `,${String(fraction).padStart(3, "0")}` : "");
+        const sep = globalThis.window?.GRAF_I18N?.isEnglish?.() ? "." : ",";
+        return formatTime(Math.floor(milliseconds / 1000)) + (fraction ? `${sep}${String(fraction).padStart(3, "0")}` : "");
       };
       const seekInterval = (segment) => seekTo(Number(segment.dataset.startSeconds), { sourceIds: segment.dataset.sourceSegments });
       shell.addEventListener("click", (event) => {
@@ -6904,14 +7106,15 @@
   };
 
   const initCalendarSettings = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     document.querySelectorAll("[data-calendar-local-datetime], [data-calendar-local-time]").forEach((element) => {
       element.textContent = window.GRAFTime.format(element.getAttribute("datetime"));
     });
     const mutationCopy = {
-      connect: "Проверяем доступ…",
-      selection: "Сохраняем выбор…",
-      sync: "Синхронизируем календарь…",
-      disconnect: "Отключаем календарь…",
+      connect: tr("calendar.checking_access", "Проверяем доступ…"),
+      selection: tr("calendar.saving_selection", "Сохраняем выбор…"),
+      sync: tr("calendar.syncing", "Синхронизируем календарь…"),
+      disconnect: tr("calendar.disconnecting", "Отключаем календарь…"),
     };
     const initCalendarMutation = (form) => {
       if (!(form instanceof HTMLFormElement) || form.dataset.calendarMutationReady === "true") return;
@@ -6926,7 +7129,7 @@
       const showSelectionLimit = () => {
         if (!status) return;
         status.dataset.preserveMessage = "true";
-        status.textContent = `Можно выбрать до ${selectionLimit} календарей.`;
+        status.textContent = tr("calendar.selection_limit", "Можно выбрать до {limit} календарей.", { limit: selectionLimit });
         status.hidden = false;
       };
       form.addEventListener("submit", async (event) => {
@@ -6943,10 +7146,10 @@
         if (submit) {
           submit.disabled = true;
           submit.dataset.originalLabel = submit.textContent || "";
-          submit.textContent = mutationCopy[kind] || "Выполняем…";
+          submit.textContent = mutationCopy[kind] || tr("calendar.submitting", "Выполняем…");
         }
         if (status) {
-          status.textContent = mutationCopy[kind] || "Выполняем…";
+          status.textContent = mutationCopy[kind] || tr("calendar.submitting", "Выполняем…");
           status.hidden = false;
         }
         if (kind === "sync") {
@@ -6971,17 +7174,17 @@
             if (!response.ok || (response.redirected && !new URL(response.url).pathname.endsWith("/settings/integrations/calendar"))) throw new Error("calendar_sync_failed");
             const result = new DOMParser().parseFromString(await response.text(), "text/html");
             if (status) status.textContent = result.querySelector(".calendar-notice")?.textContent?.trim()
-              || "Синхронизация запрошена. Состояние обновится автоматически.";
+              || tr("calendar.sync_requested", "Синхронизация запрошена. Состояние обновится автоматически.");
             form.dataset.syncPending = "true";
           } catch (_) {
-            if (status) status.textContent = "Не удалось запросить синхронизацию. Повторите попытку.";
+            if (status) status.textContent = tr("calendar.sync_failed", "Не удалось запросить синхронизацию. Повторите попытку.");
           } finally {
             window.clearTimeout(timeout);
             form.dataset.state = "idle";
             form.removeAttribute("aria-busy");
             if (submit) {
               submit.disabled = false;
-              submit.textContent = submit.dataset.originalLabel || "Синхронизировать";
+              submit.textContent = submit.dataset.originalLabel || tr("calendar.sync_button", "Синхронизировать");
             }
             void refreshCalendarDisplay();
           }
@@ -6989,7 +7192,7 @@
       });
       form.addEventListener("invalid", () => {
         if (!status) return;
-        status.textContent = "Проверьте обязательные поля.";
+        status.textContent = tr("calendar.check_required", "Проверьте обязательные поля.");
         status.hidden = false;
       }, true);
       form.addEventListener("input", () => {
@@ -7096,6 +7299,7 @@
   // Only server-rendered display regions are replaced. Forms and dialogs retain
   // their DOM identity, entered values and focus while a provider is syncing.
   const refreshCalendarDisplay = async () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (calendarRefreshInFlight || document.hidden || !navigator.onLine) return;
     if (!document.querySelector("[data-calendar-live]")) return;
     calendarRefreshInFlight = true;
@@ -7177,8 +7381,8 @@
           if (sync.form?.dataset.syncPending === "true" && !["queued", "syncing"].includes(replacement.dataset.syncState)) {
             const status = sync.form.querySelector("[data-calendar-mutation-status]");
             if (status) status.textContent = replacement.dataset.syncState === "synced"
-              ? "Календарь обновлен."
-              : replacement.querySelector(".calendar-source-card__states")?.textContent?.trim() || "Проверьте состояние подключения.";
+              ? tr("calendar.updated", "Календарь обновлен.")
+              : replacement.querySelector(".calendar-source-card__states")?.textContent?.trim() || tr("calendar.check_connection", "Проверьте состояние подключения.");
             delete sync.form.dataset.syncPending;
             domChanged = true;
           }
@@ -7212,7 +7416,7 @@
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => { status.hidden = true; });
     } catch (_) {
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => {
-        status.textContent = "Не удалось обновить календарь. Проверьте соединение или вход в GRAF. Повторим автоматически.";
+        status.textContent = tr("calendar.refresh_failed", "Не удалось обновить календарь. Проверьте соединение или вход в GRAF. Повторим автоматически.");
         status.hidden = false;
       });
     } finally {
@@ -7243,6 +7447,7 @@
   const settingsCombos = new WeakMap();
   const normalizeSettingSearch = value => value.toLowerCase().normalize('NFKC').replace(/[−–]/g, '-').replace(/\s+/g, ' ').trim();
   const createSettingsCombobox = (source, getOptions, onChoose, filterInput = false) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (settingsCombos.has(source)) return settingsCombos.get(source);
     const wrapper = document.createElement('span');
     wrapper.className = 'settings-combobox';
@@ -7258,7 +7463,7 @@
         const copy = label.cloneNode(true);
         copy.querySelectorAll('select, input, .settings-combobox').forEach(control => control.remove());
         return copy.textContent.trim();
-      }).join(' ') || 'Выберите вариант');
+      }).join(' ') || tr('settings.choose_option', 'Выберите вариант'));
       for (const attr of ['aria-labelledby', 'aria-describedby']) {
         if (source.hasAttribute(attr)) input.setAttribute(attr, source.getAttribute(attr));
       }
@@ -7276,7 +7481,7 @@
     const toggle = document.createElement('button');
     toggle.type = 'button'; toggle.tabIndex = -1;
     toggle.className = 'settings-combobox__toggle';
-    toggle.setAttribute('aria-label', 'Показать варианты');
+    toggle.setAttribute('aria-label', tr('settings.show_options', 'Показать варианты'));
     const toggleIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     toggleIcon.setAttribute('class', 'ui-icon');
     toggleIcon.setAttribute('viewBox', '0 0 24 24');
@@ -7347,7 +7552,7 @@
         item.addEventListener('click', event => { event.preventDefault(); choose(index); });
         list.append(item);
       });
-      status.textContent = matches.length ? '' : 'Совпадений нет. Измените запрос.';
+      status.textContent = matches.length ? '' : tr('settings.no_matches', 'Совпадений нет. Измените запрос.');
       status.hidden = matches.length > 0;
       popup.scrollTop = 0;
     };
@@ -7480,6 +7685,7 @@
 
   // Native settings use the same draft/confirmation queue as server preferences.
   const nativeSettingsQueue = (root, handler, nonce, snapshotValues, render, status, retry) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     let queue = null, snapshot = null, loading = null, queueIdentity = null;
     status.id ||= `${handler}-status`;
     root.querySelectorAll('input, select').forEach(input=>input.setAttribute('aria-describedby',status.id));
@@ -7515,7 +7721,7 @@
               if(nonce()!==queueNonce)return;
               render({...snapshot, ... (handler==='grafRecordingSettings'?{targets:snapshot.targets.map(t=>({...t,rule:draft[t.id]}))}:{preferences:draft})});
               root.dataset.state=state;status.textContent=message;retry.hidden=!['error','conflict'].includes(state);window.GRAFSettings.offerRemote(status,queue,state);
-              retry.textContent=state==='conflict'?'Применить мой выбор':'Повторить';
+              retry.textContent=state==='conflict'?tr('autosave.apply_mine','Применить мой выбор'):tr('common.retry','Повторить');
             },
             async save(fields,all){
               if(nonce()!==queueNonce)throw new Error('scope');
@@ -7532,7 +7738,7 @@
             async load(){if(nonce()!==queueNonce)throw new Error('scope');const current=await post();if(current.error)throw new Error('unavailable');return {values:snapshotValues(current)};}
           });
           queue.refresh(values);render(current);status.textContent=current.error||'';retry.hidden=!current.error;
-        }catch(_){if(nonce()===owner){status.textContent=platformText('Не удалось загрузить настройки этого Mac.', 'Не удалось загрузить настройки этого компьютера.');retry.hidden=false;}}
+        }catch(_){if(nonce()===owner){status.textContent=platformText(tr('settings.native_load_failed_mac','Не удалось загрузить настройки этого Mac.'), tr('settings.native_load_failed_pc','Не удалось загрузить настройки этого компьютера.'));retry.hidden=false;}}
         finally{if(nonce()===owner)loading=null;}
       })();await loading;
     };
@@ -7540,7 +7746,7 @@
     return {load,disconnect,edit:values=>queue?.edit(values),async action(action){
       if(queue?.pending()&&!await queue.flush())return;
       try{const current=await post(action);render(current);status.textContent=current.error||current.message||'';}
-      catch(_){status.textContent='Не удалось выполнить действие. Повторите попытку.';}
+      catch(_){status.textContent=tr('settings.native_action_failed','Не удалось выполнить действие. Повторите попытку.');}
     }};
   };
 
@@ -7569,7 +7775,7 @@
         if(list.children[index]!==row)list.insertBefore(row,list.children[index]||null);
         row.dataset.rule=target.rule;
         const appTitle=row.firstElementChild;appTitle.textContent=target.name;appTitle.dataset.appInitial=([...target.name.trim()][0]||'•').toUpperCase();
-        const select=row.querySelector('select');select.setAttribute('aria-label',`Автозапись: ${target.name}`);select.value=target.rule;
+        const select=row.querySelector('select');select.setAttribute('aria-label',tr('settings.autorecord_aria','Автозапись: {name}',{name:target.name}));select.value=target.rule;
       }
       const rules=new Set(targets.map(t=>t.rule));all.value=rules.size===1?targets[0].rule:'';all.disabled=!targets.length;controls.hidden=false;filter();appCombo.sync();initSettingsComboboxes();
     };
@@ -7689,6 +7895,7 @@
 
   let notificationSettingsNonce = null;
   const initLocalNotificationSettings = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const root=document.querySelector('[data-local-notification-settings]');if(!root||root.dataset.ready==='true')return;
     root.dataset.ready='true';
     const controls=root.querySelector('[data-local-notification-controls]'),status=root.querySelector('[data-local-notification-status]');
@@ -7759,7 +7966,7 @@
               if(!current(owner,epoch))return;
               render({...snapshot,preferences:draft});root.dataset.state=state;
               status.textContent=message;retry.hidden=!['error','conflict'].includes(state);
-              retry.textContent=state==='conflict'?'Применить мой выбор':'Повторить';
+              retry.textContent=state==='conflict'?tr('autosave.apply_mine','Применить мой выбор'):tr('common.retry','Повторить');
               window.GRAFSettings.offerRemote(status,queue,state);
             },
             async save(changes){
@@ -7779,9 +7986,9 @@
             }
           });
           if(!renderRemote(response))return;
-          status.textContent=response.error||response.message||(!response.canEdit?'Настройки недоступны. Обновите окно настроек после входа в GRAF.':'');
+          status.textContent=response.error||response.message||(!response.canEdit?tr('settings.notifications_unavailable','Настройки недоступны. Обновите окно настроек после входа в GRAF.'):'');
           retry.hidden=!response.error;
-        }catch(_){if(current(owner,epoch)){controls.disabled=true;initSettingsComboboxes();status.textContent=platformText('Не удалось загрузить настройки этого Mac. Обновите окно настроек или повторите попытку.', 'Не удалось загрузить настройки этого компьютера. Обновите окно настроек или повторите попытку.');retry.hidden=false;}}
+        }catch(_){if(current(owner,epoch)){controls.disabled=true;initSettingsComboboxes();status.textContent=platformText(tr('settings.notifications_load_failed_mac','Не удалось загрузить настройки этого Mac. Обновите окно настроек или повторите попытку.'), tr('settings.notifications_load_failed_pc','Не удалось загрузить настройки этого компьютера. Обновите окно настроек или повторите попытку.'));retry.hidden=false;}}
         finally{if(current(owner,epoch)){loading=null;if(refreshPending){refreshPending=false;void load();}}}
       })();return loading;
     };
@@ -7790,13 +7997,13 @@
       if(queue?.pending()&&!await queue.flush())return;
       if(!current(owner,epoch)||!snapshot?.canEdit)return;
       try{const result=await post('test');if(renderRemote(result))status.textContent=result.error||result.message;}
-      catch(_){if(current(owner,epoch))status.textContent='Не удалось показать проверочное уведомление. Повторите попытку.';}
+      catch(_){if(current(owner,epoch))status.textContent=tr('settings.notifications_test_failed','Не удалось показать проверочное уведомление. Повторите попытку.');}
     };
     retry.addEventListener('click',()=>queue?.pending()?queue.retry(root.dataset.state==='conflict'):load());
     root.addEventListener('change',event=>{const input=event.target,field=input.dataset.localNotificationField;if(fields.includes(input)&&snapshot?.canEdit)queue?.edit({[field]:input.type==='checkbox'?input.checked:Number(input.value)});});
     controls.querySelectorAll('[data-local-notification-action="test"]').forEach(button=>button.addEventListener('click',preview));
     root.addEventListener('graf:notification-settings-refresh',load);
-    root.addEventListener('graf:notification-settings-disconnect',()=>{disconnect();controls.disabled=true;fields.forEach(input=>{if(input.type==='checkbox')input.checked=false;else input.value='';settingsCombos.get(input)?.close();});initSettingsComboboxes();status.textContent='Аккаунт изменился. Обновите страницу настроек.';reload.hidden=false;retry.hidden=true;});
+    root.addEventListener('graf:notification-settings-disconnect',()=>{disconnect();controls.disabled=true;fields.forEach(input=>{if(input.type==='checkbox')input.checked=false;else input.value='';settingsCombos.get(input)?.close();});initSettingsComboboxes();status.textContent=tr('settings.account_changed_reload','Аккаунт изменился. Обновите страницу настроек.');reload.hidden=false;retry.hidden=true;});
     window.addEventListener('focus',()=>{if(root.isConnected)load();});load();
   };
   window.GRAFNotificationSettings={connect(nonce){notificationSettingsNonce=nonce;initLocalNotificationSettings();this.refresh();},refresh(){document.querySelector('[data-local-notification-settings]')?.dispatchEvent(new Event('graf:notification-settings-refresh'));},disconnect(){notificationSettingsNonce=null;document.querySelector('[data-local-notification-settings]')?.dispatchEvent(new Event('graf:notification-settings-disconnect'));}};
@@ -7812,7 +8019,9 @@
       const updateTimezonePreview = () => {
         if (!timezoneSelect || !preview) return;
         preview.hidden = false;
-        preview.textContent = `Сейчас: ${window.GRAFTime.format(new Date(), { timeZone: timezoneSelect.value, showZone: true })}`;
+        preview.textContent = tr("settings.timezone_now", "Сейчас: {time}", {
+          time: window.GRAFTime.format(new Date(), { timeZone: timezoneSelect.value, showZone: true }),
+        });
       };
       timezoneSelect?.addEventListener("change", updateTimezonePreview);
       updateTimezonePreview();
@@ -7852,9 +8061,9 @@
         }
         event.preventDefault();
         const confirmed = await askToConfirm({
-          title: button.dataset.confirm || "Подтвердить действие?",
+          title: button.dataset.confirm || tr("confirm.default_title_q", "Подтвердить действие?"),
           message: button.dataset.confirmDetail || "",
-          confirmLabel: button.dataset.confirmLabel || "Подтвердить",
+          confirmLabel: button.dataset.confirmLabel || tr("common.confirm", "Подтвердить"),
           tone: button.dataset.confirmTone || "default"
         });
         if (!confirmed || !button.isConnected) return;
@@ -7895,34 +8104,38 @@
     };
   };
   const uploadFailureMessage = (code) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const limits = manualUploadLimits();
     return ({
-      empty_media_upload: "Файл пустой",
+      empty_media_upload: tr("upload.err_empty", "Файл пустой"),
       upload_part_bytes_exceeded: limits.bytesLabel
-        ? `Файл больше ${limits.bytesLabel}`
-        : "Файл слишком большой",
+        ? tr("upload.err_too_large_limit", "Файл больше {limit}", { limit: limits.bytesLabel })
+        : tr("upload.err_too_large", "Файл слишком большой"),
       recording_duration_exceeded: limits.durationLabel
-        ? `Запись длиннее ${limits.durationLabel}`
-        : "Запись слишком длинная",
-      unsafe_meeting_title: "Измените название"
-    })[code] || "Не удалось загрузить. Повторите попытку";
+        ? tr("upload.err_too_long_limit", "Запись длиннее {limit}", { limit: limits.durationLabel })
+        : tr("upload.err_too_long", "Запись слишком длинная"),
+      unsafe_meeting_title: tr("upload.err_unsafe_title", "Измените название")
+    })[code] || tr("upload.err_generic", "Не удалось загрузить. Повторите попытку");
   };
 
-  // Decimal units (base 1000) and Russian names, like the rest of the cabinet.
+  // Decimal units (base 1000) localized for RU / EN, matching the rest of the cabinet.
   const formatBytes = (value) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (!Number.isFinite(value) || value <= 0) return "";
+    const en = Boolean(globalThis.window?.GRAF_I18N?.isEnglish?.());
     const decimal = (amount, digits) => {
       const text = amount.toFixed(digits);
-      return (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text).replace(".", ",");
+      const trimmed = text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
+      return en ? trimmed : trimmed.replace(".", ",");
     };
-    if (value < 1000) return `${value} байт`;
-    if (value < 1000 * 1000) return `${Math.round(value / 1000)} КБ`;
-    if (value < 1000 * 1000 * 1000) return `${decimal(value / 1e6, value < 1e7 ? 1 : 0)} МБ`;
-    return `${decimal(value / 1e9, 2)} ГБ`;
+    if (value < 1000) return `${value} ${tr("upload.unit_bytes", "байт")}`;
+    if (value < 1000 * 1000) return `${Math.round(value / 1000)} ${tr("upload.unit_kb", "КБ")}`;
+    if (value < 1000 * 1000 * 1000) return `${decimal(value / 1e6, value < 1e7 ? 1 : 0)} ${tr("upload.unit_mb", "МБ")}`;
+    return `${decimal(value / 1e9, 2)} ${tr("upload.unit_gb", "ГБ")}`;
   };
   const formatUploadDuration = (seconds) => window.GRAFTime?.formatDuration
     ? window.GRAFTime.formatDuration(seconds)
-    : `${Math.floor(seconds / 60)} мин`;
+    : `${Math.floor(seconds / 60)} ${tr("time.minutes_short", "мин")}`;
 
   const readMediaDuration = (file) => new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -7984,6 +8197,7 @@
   };
 
   const initManualUpload = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const dialog = document.querySelector("[data-manual-upload-dialog]");
     if (!dialog || dialog.dataset.manualUploadReady === "true") return;
     dialog.dataset.manualUploadReady = "true";
@@ -8034,10 +8248,10 @@
 
     const resetFilePreview = () => {
       if (fileCard) fileCard.hidden = true;
-      if (fileName) fileName.textContent = "Файл не выбран";
+      if (fileName) fileName.textContent = tr("upload.no_file_selected", "Файл не выбран");
       if (fileMeta) fileMeta.textContent = "";
       if (fileDuration) fileDuration.textContent = "";
-      if (dropTitle) dropTitle.textContent = "Перетащите файл";
+      if (dropTitle) dropTitle.textContent = tr("upload.drop_file", "Перетащите файл");
       if (dropHint) dropHint.hidden = false;
       dropZone?.classList.remove("has-file");
     };
@@ -8046,6 +8260,9 @@
       selectedFile = null;
       if (fileInput) fileInput.value = "";
       if (titleInput) titleInput.value = "";
+      const languageInput = form?.querySelector("[data-manual-upload-language]")
+        || dialog.querySelector("[data-manual-upload-language]");
+      if (languageInput) languageInput.value = "";
       if (archiveInput) archiveInput.checked = true;
       if (durationInput) durationInput.value = "";
       if (localIdInput) localIdInput.value = "";
@@ -8070,7 +8287,7 @@
     const announceUploadActivity = (activity, message) => {
       const announcer = document.querySelector("[data-upload-activity-announcer]");
       if (!announcer || !message) return;
-      const title = activity.titleLabel?.textContent?.trim() || "Загрузка";
+      const title = activity.titleLabel?.textContent?.trim() || tr("upload.title_fallback", "Загрузка");
       announcer.textContent = `${title}: ${message}`;
     };
 
@@ -8082,14 +8299,15 @@
       }
       if (activity.recoverButton) {
         activity.recoverButton.hidden = state !== "failed" || activity.recoveryMode === null;
-        if (activity.recoveryMode === "auth") activity.recoverButton.textContent = "Обновить страницу";
-        if (activity.recoveryMode === "conflict") activity.recoverButton.textContent = "Выбрать другой файл";
+        if (activity.recoveryMode === "auth") activity.recoverButton.textContent = tr("common.refresh_page", "Обновить страницу");
+        if (activity.recoveryMode === "conflict") activity.recoverButton.textContent = tr("upload.choose_another_file", "Выбрать другой файл");
       }
       if (activity.resumeButton) activity.resumeButton.hidden = state !== "canceled";
       if (activity.detailLink) activity.detailLink.hidden = !activity.detailHref;
     };
 
     const setActivityProgress = (activity, value, determinate = true) => {
+      const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
       const percent = Math.max(0, Math.min(99, Number.isFinite(value) ? value : 0));
       activity.progressDeterminate = determinate;
       activity.progress?.classList.toggle("is-indeterminate", !determinate);
@@ -8104,7 +8322,7 @@
         const bucket = Math.floor(percent / 10) * 10;
         if (bucket >= 10 && bucket !== activity.announcedProgressBucket) {
           activity.announcedProgressBucket = bucket;
-          announceUploadActivity(activity, `Загружаем ${bucket}%`);
+          announceUploadActivity(activity, tr("upload.progress_bucket", "Загружаем {percent}%", { percent: bucket }));
         }
       } else {
         if (activity.progress) activity.progress.hidden = false;
@@ -8148,6 +8366,7 @@
       activity.title = "";
       activity.duration = 0;
       activity.localId = "";
+      activity.language = "";
     };
 
     const scrubUploadActivities = () => {
@@ -8183,7 +8402,7 @@
       }
     };
 
-    const createUploadActivity = ({ file, title, duration, localId, archiveAudio }) => {
+    const createUploadActivity = ({ file, title, duration, localId, archiveAudio, language = "" }) => {
       const host = ensureUploadHost();
       uploadCounter += 1;
       const row = document.createElement("article");
@@ -8199,21 +8418,33 @@
             <span data-upload-activity-status></span>
             <span class="upload-activity-percent" data-upload-activity-percent hidden></span>
           </span>
-          <span class="upload-activity-progress" role="progressbar" aria-label="Прогресс загрузки" aria-valuemin="0" aria-valuemax="100" hidden>
+          <span class="upload-activity-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden>
             <span data-upload-activity-progress-bar></span>
           </span>
         </div>
-        <div class="upload-activity-actions" aria-label="Управление загрузкой">
-          <button class="button quiet upload-activity-action" type="button" data-upload-activity-cancel>Отменить</button>
-          <button class="button quiet upload-activity-action" type="button" data-upload-activity-retry hidden>Повторить</button>
-          <button class="button quiet upload-activity-action" type="button" data-upload-activity-recover hidden>Восстановить</button>
-          <button class="button quiet upload-activity-action" type="button" data-upload-activity-resume hidden>Продолжить</button>
-          <a class="button quiet upload-activity-action" href="#" data-upload-activity-detail hidden>Открыть</a>
+        <div class="upload-activity-actions">
+          <button class="button quiet upload-activity-action" type="button" data-upload-activity-cancel></button>
+          <button class="button quiet upload-activity-action" type="button" data-upload-activity-retry hidden></button>
+          <button class="button quiet upload-activity-action" type="button" data-upload-activity-recover hidden></button>
+          <button class="button quiet upload-activity-action" type="button" data-upload-activity-resume hidden></button>
+          <a class="button quiet upload-activity-action" href="#" data-upload-activity-detail hidden></a>
         </div>
       `;
+      row.querySelector(".upload-activity-progress")?.setAttribute("aria-label", tr("upload.progress_aria", "Прогресс загрузки"));
+      row.querySelector(".upload-activity-actions")?.setAttribute("aria-label", tr("upload.controls_aria", "Управление загрузкой"));
+      const cancelBtn = row.querySelector("[data-upload-activity-cancel]");
+      const retryBtn = row.querySelector("[data-upload-activity-retry]");
+      const recoverBtn = row.querySelector("[data-upload-activity-recover]");
+      const resumeBtn = row.querySelector("[data-upload-activity-resume]");
+      const detailAnchor = row.querySelector("[data-upload-activity-detail]");
+      if (cancelBtn) cancelBtn.textContent = tr("upload.cancel", "Отменить");
+      if (retryBtn) retryBtn.textContent = tr("common.retry", "Повторить");
+      if (recoverBtn) recoverBtn.textContent = tr("upload.recover", "Восстановить");
+      if (resumeBtn) resumeBtn.textContent = tr("common.continue", "Продолжить");
+      if (detailAnchor) detailAnchor.textContent = tr("common.open", "Открыть");
       host.prepend(row);
 
-      const displayTitle = title || file.name || `Загрузка ${uploadCounter}`;
+      const displayTitle = title || file.name || tr("upload.numbered", "Загрузка {count}", { count: uploadCounter });
       const activity = {
         row,
         file,
@@ -8221,6 +8452,7 @@
         duration,
         localId,
         archiveAudio,
+        language,
         state: "queued",
         xhr: null,
         accepted: false,
@@ -8234,15 +8466,15 @@
         progress: row.querySelector(".upload-activity-progress"),
         progressBar: row.querySelector("[data-upload-activity-progress-bar]"),
         percentLabel: row.querySelector("[data-upload-activity-percent]"),
-        cancelButton: row.querySelector("[data-upload-activity-cancel]"),
-        retryButton: row.querySelector("[data-upload-activity-retry]"),
-        recoverButton: row.querySelector("[data-upload-activity-recover]"),
-        resumeButton: row.querySelector("[data-upload-activity-resume]"),
-        detailLink: row.querySelector("[data-upload-activity-detail]")
+        cancelButton: cancelBtn,
+        retryButton: retryBtn,
+        recoverButton: recoverBtn,
+        resumeButton: resumeBtn,
+        detailLink: detailAnchor
       };
       if (activity.titleLabel) activity.titleLabel.textContent = displayTitle;
       if (activity.meta) {
-        activity.meta.textContent = `${file.name || "Файл"} · ${formatBytes(file.size)} · ${formatUploadDuration(duration)}`;
+        activity.meta.textContent = `${file.name || tr("common.file", "Файл")} · ${formatBytes(file.size)} · ${formatUploadDuration(duration)}`;
       }
       activeUploadActivities.add(activity);
       row.addEventListener("click", (event) => {
@@ -8279,13 +8511,18 @@
       data.append("local_recording_id", activity.localId);
       data.append("archive_audio", activity.archiveAudio ? "true" : "false");
       if (activity.title) data.append("title", activity.title);
+      if (activity.language) data.append("language", activity.language);
 
       const xhr = new XMLHttpRequest();
       activity.xhr = xhr;
       activity.accepted = false;
       activity.recoveryMode = null;
       activity.announcedProgressBucket = null;
-      setActivityState(activity, "uploading", continued ? "Загрузка продолжена" : "Загрузка");
+      setActivityState(
+        activity,
+        "uploading",
+        continued ? tr("upload.status_resumed", "Загрузка продолжена") : tr("upload.status_uploading", "Загрузка"),
+      );
       setActivityProgress(activity, 0, true);
 
       xhr.upload.onprogress = (event) => {
@@ -8295,7 +8532,7 @@
         }
         const percent = Math.max(0, Math.min(99, Math.round((event.loaded / event.total) * 100)));
         setActivityProgress(activity, percent, true);
-        setActivityState(activity, "uploading", "Загрузка");
+        setActivityState(activity, "uploading", tr("upload.status_uploading", "Загрузка"));
       };
       xhr.onload = async () => {
         activity.xhr = null;
@@ -8325,8 +8562,8 @@
             activity,
             "accepted",
             workflowStarted
-              ? "Загружено · Обрабатываем"
-              : "Загружено · В очереди на обработку",
+              ? tr("upload.status_processing", "Загружено · Обрабатываем")
+              : tr("upload.status_queued", "Загружено · В очереди на обработку"),
             workflowStarted ? "success" : "warning"
           );
           clearUploadActivityPayload(activity);
@@ -8351,12 +8588,12 @@
       };
       xhr.onerror = () => {
         activity.xhr = null;
-        setActivityState(activity, "failed", "Нет связи с сервером. Проверьте интернет и повторите", "error");
+        setActivityState(activity, "failed", tr("upload.err_offline", "Нет связи с сервером. Проверьте интернет и повторите"), "error");
       };
       xhr.onabort = () => {
         activity.xhr = null;
         if (!activity.accepted) {
-          setActivityState(activity, "canceled", "Загрузка остановлена", "warning");
+          setActivityState(activity, "canceled", tr("upload.status_canceled", "Загрузка остановлена"), "warning");
         }
       };
       xhr.open("POST", dialog.dataset.uploadEndpoint || "/api/v1/cabinet/media-uploads");
@@ -8385,10 +8622,10 @@
 
       ensureLocalId();
       if (fileCard) fileCard.hidden = false;
-      if (fileName) fileName.textContent = selectedFile.name || "Файл без названия";
+      if (fileName) fileName.textContent = selectedFile.name || tr("upload.unnamed_file", "Файл без названия");
       if (fileMeta) fileMeta.textContent = formatBytes(selectedFile.size);
-      if (fileDuration) fileDuration.textContent = "Проверяем…";
-      if (dropTitle) dropTitle.textContent = "Файл выбран";
+      if (fileDuration) fileDuration.textContent = tr("upload.checking", "Проверяем…");
+      if (dropTitle) dropTitle.textContent = tr("upload.file_selected", "Файл выбран");
       if (dropHint) dropHint.hidden = true;
       dropZone?.classList.add("has-file");
       setValidation();
@@ -8400,7 +8637,7 @@
         syncReady();
       };
       if (!selectedFile.size) {
-        rejectFile("Файл пустой. Выберите другой аудио- или видеофайл.");
+        rejectFile(tr("upload.err_empty_detail", "Файл пустой. Выберите другой аудио- или видеофайл."));
         return;
       }
       if (!manualUploadFormatAccepted(selectedFile, fileInput?.accept || "")) {
@@ -8408,15 +8645,18 @@
           ? (selectedFile.name || "").split(".").pop().toUpperCase()
           : "";
         rejectFile(
-          `${extension ? `Формат ${extension} не поддерживается.` : "Этот формат не поддерживается."} `
-          + "Выберите WAV, MP3, M4A, MP4 или другой аудио- или видеофайл."
+          extension
+            ? tr("upload.err_format_ext", "Формат {ext} не поддерживается. Выберите WAV, MP3, M4A, MP4 или другой аудио- или видеофайл.", { ext: extension })
+            : tr("upload.err_format_generic", "Этот формат не поддерживается. Выберите WAV, MP3, M4A, MP4 или другой аудио- или видеофайл.")
         );
         return;
       }
       if (limits.bytes && selectedFile.size > limits.bytes) {
         rejectFile(
-          `Файл больше допустимого: ${formatBytes(selectedFile.size)}, максимум ${limits.bytesLabel}. `
-          + "Сожмите запись или разделите на части."
+          tr("upload.err_size_exceeded", "Файл больше допустимого: {size}, максимум {limit}. Сожмите запись или разделите на части.", {
+            size: formatBytes(selectedFile.size),
+            limit: limits.bytesLabel,
+          })
         );
         return;
       }
@@ -8426,7 +8666,10 @@
       if (activeFile !== selectedFile) return;
       if (duration && limits.duration && duration > limits.duration) {
         rejectFile(
-          `Запись длиннее допустимого: ${formatUploadDuration(duration)}, максимум ${limits.durationLabel}.`
+          tr("upload.err_duration_exceeded", "Запись длиннее допустимого: {duration}, максимум {limit}.", {
+            duration: formatUploadDuration(duration),
+            limit: limits.durationLabel,
+          })
         );
         return;
       }
@@ -8435,9 +8678,9 @@
         if (fileDuration) fileDuration.textContent = formatUploadDuration(duration);
         setValidation();
       } else {
-        if (fileDuration) fileDuration.textContent = "Длительность не прочитана";
+        if (fileDuration) fileDuration.textContent = tr("upload.duration_unreadable_short", "Длительность не прочитана");
         setValidation(
-          "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV.",
+          tr("upload.err_duration_unreadable", "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV."),
           "error"
         );
       }
@@ -8449,7 +8692,7 @@
     const openDialog = (trigger) => {
       lastTrigger = trigger;
       if (dialog.dataset.uploadAvailable !== "true" || !csrfToken) {
-        setValidation("Войдите снова, чтобы загрузить файл.", "error");
+        setValidation(tr("upload.err_sign_in", "Войдите снова, чтобы загрузить файл."), "error");
       }
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
@@ -8475,7 +8718,7 @@
           if (trigger instanceof HTMLButtonElement) trigger.disabled = true;
           trigger.setAttribute(
             "aria-label",
-            "Загрузить запись — недоступно. Войдите снова.",
+            tr("upload.unavailable_aria", "Загрузить запись — недоступно. Войдите снова."),
           );
         });
       }
@@ -8540,7 +8783,7 @@
           if (durationInput) durationInput.value = "";
           if (localIdInput) localIdInput.value = "";
           resetFilePreview();
-          setValidation("Можно загрузить только один файл.", "error");
+          setValidation(tr("upload.err_single_file_only", "Можно загрузить только один файл."), "error");
           syncReady();
           return;
         }
@@ -8550,15 +8793,15 @@
 
     submit?.addEventListener("click", () => {
       if (!selectedFile || !durationInput || !localIdInput || !csrfToken) {
-        if (!selectedFile) setValidation("Выберите один файл.", "error");
-        else if (!csrfToken) setValidation("Войдите снова, чтобы загрузить файл.", "error");
+        if (!selectedFile) setValidation(tr("upload.err_choose_one", "Выберите один файл."), "error");
+        else if (!csrfToken) setValidation(tr("upload.err_sign_in", "Войдите снова, чтобы загрузить файл."), "error");
         syncReady();
         return;
       }
       const duration = Number.parseInt(durationInput.value || "0", 10);
       if (!Number.isFinite(duration) || duration <= 0) {
         setValidation(
-          "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV.",
+          tr("upload.err_duration_unreadable", "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV."),
           "error"
         );
         syncReady();
@@ -8566,12 +8809,16 @@
       }
       ensureLocalId();
       const title = titleInput?.value?.trim();
+      const languageInput = form?.querySelector("[data-manual-upload-language]")
+        || dialog.querySelector("[data-manual-upload-language]");
+      const language = languageInput?.value?.trim() || "";
       const activity = createUploadActivity({
         file: selectedFile,
         title,
         duration,
         localId: localIdInput.value,
         archiveAudio: archiveInput?.checked !== false,
+        language,
       });
       startActivityUpload(activity);
       closeDialog();
@@ -8591,11 +8838,12 @@
   };
 
   const setRailPinned = (shell, toggle, pinned) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     shell.classList.toggle("is-rail-pinned", pinned);
     toggle.setAttribute("aria-expanded", pinned ? "true" : "false");
     const label = shell.dataset.activeNav === "settings"
-      ? (pinned ? "Скрыть разделы настроек" : "Показать разделы настроек")
-      : (pinned ? "Скрыть боковую панель" : "Показать боковую панель");
+      ? (pinned ? tr("chrome.hide_settings_nav", "Скрыть разделы настроек") : tr("chrome.show_settings_nav", "Показать разделы настроек"))
+      : (pinned ? tr("chrome.hide_sidebar", "Скрыть боковую панель") : tr("chrome.show_sidebar", "Показать боковую панель"));
     toggle.setAttribute("aria-label", label);
     toggle.setAttribute("title", label);
     shell.setAttribute("data-rail-tooltip", label);
@@ -8897,6 +9145,7 @@
   };
 
   const renderMeetingDetailRecovery = (detail, kind) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     stopPlaybackRecoveryPolling();
     const playback = detail.closest("[data-cabinet-shell]")?.querySelector(".playback-bar");
     const player = playback?.querySelector("[data-playback-player]");
@@ -8907,13 +9156,35 @@
     const listPath = location.pathname.startsWith("/desktop/") || document.body?.dataset?.surfaceMode === "desktop_embedded"
       ? "/desktop/meetings"
       : "/meetings";
+    const backToList = tr("detail.recovery.back_to_list", "К списку встреч");
+    const unavailableCopy = [
+      tr("detail.recovery.unavailable_title", "Встреча больше недоступна"),
+      tr("detail.recovery.unavailable_desc", "Запись удалена или доступ закрыт."),
+      backToList,
+    ];
     const copy = {
-      session: ["Нужно войти снова", "Сессия завершилась.", "Войти"],
-      workspace: ["Нужно выбрать пространство", "Доступ к выбранному пространству больше не подтвержден.", "Войти и выбрать пространство"],
-      deleting: ["Удаление ожидает подтверждения", "Запрос сохранен в приложении. Состояние доступно в разделе «Удаления».", "К списку встреч"],
-      deleted: ["Запись удалена из списка", "Состояние очистки доступно в разделе «Удаления».", "К списку встреч"],
-      unavailable: ["Встреча больше недоступна", "Запись удалена или доступ закрыт.", "К списку встреч"],
-    }[kind] || ["Встреча больше недоступна", "Запись удалена или доступ закрыт.", "К списку встреч"];
+      session: [
+        tr("list.recovery.session_title", "Нужно войти снова"),
+        tr("list.recovery.session_desc", "Сессия завершилась."),
+        tr("common.sign_in", "Войти"),
+      ],
+      workspace: [
+        tr("list.recovery.workspace_title", "Нужно выбрать пространство"),
+        tr("list.recovery.workspace_desc", "Доступ к выбранному пространству больше не подтвержден."),
+        tr("list.recovery.workspace_action", "Войти и выбрать пространство"),
+      ],
+      deleting: [
+        tr("local.deletion_pending_confirm", "Удаление ожидает подтверждения"),
+        tr("detail.recovery.deleting_desc", "Запрос сохранен в приложении. Состояние доступно в разделе «Удаления»."),
+        backToList,
+      ],
+      deleted: [
+        tr("detail.recovery.deleted_title", "Запись удалена из списка"),
+        tr("list.delete_cleanup_hint", "Состояние очистки доступно в разделе «Удаления»."),
+        backToList,
+      ],
+      unavailable: unavailableCopy,
+    }[kind] || unavailableCopy;
     const recoveryTemplate = document.querySelector("[data-meeting-detail-recovery-template]");
     const recovery = recoveryTemplate?.content?.firstElementChild?.cloneNode(true);
     const state = recovery?.querySelector("[data-cabinet-state]");
@@ -8954,13 +9225,14 @@
   };
 
   const renderShareRequestError = (detail) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const host = detail.querySelector("#meeting-share-host");
     if (!host) return;
     const status = document.createElement("p");
     status.className = "truth-copy meeting-share-action-error";
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
-    status.textContent = "Не удалось открыть настройки доступа. Проверьте разрешения и попробуйте еще раз.";
+    status.textContent = tr("detail.share_open_failed", "Не удалось открыть настройки доступа. Проверьте разрешения и попробуйте еще раз.");
     host.replaceChildren(status);
   };
 
@@ -9058,7 +9330,10 @@
     document.body.addEventListener("htmx:responseError", recoverFromHtmx);
   };
 
-  const playbackRecoveryCopy = "Не удалось обновить статус. GRAF попробует снова автоматически.";
+  const playbackRecoveryCopy = (() => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    return tr("detail.playback_recovery_copy", "Не удалось обновить статус. GRAF попробует снова автоматически.");
+  })();
 
   const detailPlayback = (detail) => {
     const playback = detail?.nextElementSibling;
@@ -9453,9 +9728,10 @@
   };
 
   const speakerNameErrorText = (status) => {
-    if (status === 422) return "Имя не подошло: не больше 80 знаков, без символов < и >. Исправьте имя и попробуйте еще раз.";
-    if (status === 409) return "Встреча удаляется, поэтому имя сохранить нельзя.";
-    return "Не удалось сохранить имя. Проверьте имя и попробуйте еще раз.";
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    if (status === 422) return tr("speaker.err_invalid", "Имя не подошло: не больше 80 знаков, без символов < и >. Исправьте имя и попробуйте еще раз.");
+    if (status === 409) return tr("speaker.err_deleting", "Встреча удаляется, поэтому имя сохранить нельзя.");
+    return tr("speaker.err_save_failed", "Не удалось сохранить имя. Проверьте имя и попробуйте еще раз.");
   };
 
   let inlineSpeakerFormCounter = 0;
@@ -9463,6 +9739,7 @@
   // Окно имени прямо у реплики. Отправка идет тем же маршрутом, что и у формы
   // в списке спикеров: адрес и CSRF-защита те же, права проверяет сервер.
   const openInlineSpeakerRename = (button) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const turn = button.closest("[data-transcript-turn]");
     const action = button.dataset.speakerRenameAction || "";
     if (!turn || !action) return;
@@ -9495,23 +9772,23 @@
     const label = document.createElement("label");
     label.className = "sr-only";
     label.htmlFor = `${formId}-name`;
-    label.textContent = `Имя для ${labelText}`;
+    label.textContent = tr("speaker.name_for", "Имя для {label}", { label: labelText });
     const input = document.createElement("input");
     input.id = `${formId}-name`;
     input.name = "display_name";
     input.value = button.dataset.speakerNameValue || "";
-    input.placeholder = "Имя спикера";
+    input.placeholder = tr("speaker.name_placeholder", "Имя спикера");
     input.maxLength = 80;
     input.autocomplete = "off";
     const save = document.createElement("button");
     save.type = "submit";
     save.className = "quiet";
-    save.textContent = "Сохранить";
+    save.textContent = tr("common.save", "Сохранить");
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "quiet";
     cancel.setAttribute("data-speaker-name-cancel", "");
-    cancel.textContent = "Отмена";
+    cancel.textContent = tr("common.cancel", "Отмена");
     const error = document.createElement("span");
     error.className = "speaker-name-error";
     error.id = `${formId}-error`;
@@ -9550,6 +9827,7 @@
   };
 
   const replaceSpeakerNameInPlace = (form, displayLabel, confirmedValue) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const speakerKey = form.dataset.speakerKey || "";
     if (!speakerKey) return;
     const nodes = Array.from(document.querySelectorAll("[data-speaker-key]"))
@@ -9571,15 +9849,15 @@
       node.querySelectorAll?.("[data-speaker-initials]").forEach((initials) => { initials.textContent = displayLabel.slice(0, 1).toUpperCase(); });
       if (node.hasAttribute?.("data-playback-avatar")) {
         node.title = displayLabel;
-        node.setAttribute("aria-label", `Следующая реплика: ${displayLabel}`);
+        node.setAttribute("aria-label", tr("speaker.next_turn_aria", "Следующая реплика: {label}", { label: displayLabel }));
       }
       const listen = node.querySelector?.("[data-listen-speaker]");
-      listen?.setAttribute("aria-label", `Слушать: ${displayLabel}`);
+      listen?.setAttribute("aria-label", tr("speaker.listen_aria", "Слушать: {label}", { label: displayLabel }));
       const track = node.querySelector?.("[data-timeline-track]");
-      node.querySelector?.("[data-timeline-intervals]")?.setAttribute("aria-label", `Интервалы речи: ${displayLabel}`);
+      node.querySelector?.("[data-timeline-intervals]")?.setAttribute("aria-label", tr("speaker.intervals_aria", "Интервалы речи: {label}", { label: displayLabel }));
       if (track) track.setAttribute(
         "aria-label",
-        `Дорожка ${displayLabel}: стрелки перемещают позицию`,
+        tr("speaker.track_aria", "Дорожка {label}: стрелки перемещают позицию", { label: displayLabel }),
       );
       node.querySelectorAll?.("[data-lane-segment]").forEach((segment) => {
         const label = `${displayLabel} ${formatTime(Number(segment.dataset.startSeconds))}-${formatTime(Number(segment.dataset.endSeconds))}`;
@@ -9590,11 +9868,12 @@
       const nameInput = node.querySelector?.("input[name='display_name']");
       if (nameInput) nameInput.value = confirmedValue;
       const label = node.querySelector?.("label[for]");
-      if (label) label.textContent = `Имя для ${displayLabel}`;
+      if (label) label.textContent = tr("speaker.name_for", "Имя для {label}", { label: displayLabel });
     });
   };
 
   const initContentExport = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const dialog = document.querySelector("[data-content-export-dialog]");
     const form = dialog?.querySelector("[data-content-export-form]");
     if (!dialog || !form || dialog.dataset.contentExportReady === "true") return;
@@ -9618,19 +9897,19 @@
       format?.setAttribute?.("tabindex", "-1");
     }
     const pillFormatMeta = [
-      ["txt", "Текст", ".txt"],
+      ["txt", tr("export.format.text_short", "Текст"), ".txt"],
       ["md", "Markdown", ".md"],
-      ["srt", "Субтитры", ".srt"],
+      ["srt", tr("export.format.subtitles_short", "Субтитры"), ".srt"],
       ["vtt", "WebVTT", ".vtt"],
       ["json", "JSON", ".json"],
       ["csv", "CSV", ".csv"],
       ["xlsx", "Excel", ".xlsx"]
     ];
     const formatGroups = [
-      ["Текст", [["txt", "Текст (.txt)"], ["md", "Markdown (.md)"]]],
-      ["Таблицы", [["csv", "Таблица CSV (.csv)"], ["xlsx", "Excel (.xlsx)"]]],
-      ["Данные", [["json", "JSON (.json)"]]],
-      ["Субтитры", [["srt", "Субтитры (.srt)"], ["vtt", "WebVTT (.vtt)"]]]
+      [tr("export.group.text", "Текст"), [["txt", tr("export.format.txt", "Текст (.txt)")], ["md", "Markdown (.md)"]]],
+      [tr("export.group.tables", "Таблицы"), [["csv", tr("export.format.csv", "Таблица CSV (.csv)")], ["xlsx", "Excel (.xlsx)"]]],
+      [tr("export.group.data", "Данные"), [["json", "JSON (.json)"]]],
+      [tr("export.group.subtitles", "Субтитры"), [["srt", tr("export.format.srt", "Субтитры (.srt)")], ["vtt", "WebVTT (.vtt)"]]]
     ];
     let returnFocus = null;
     let submitting = false;
@@ -9692,12 +9971,14 @@
         directCopy.hidden = false;
         directCopy.disabled = submitting || !allowed;
         directCopy.setAttribute("aria-busy", submitting ? "true" : "false");
-        const copyLabel = detailScope() === "summary" ? "Копировать итоги" : "Копировать расшифровку";
+        const copyLabel = detailScope() === "summary"
+          ? tr("export.copy_summary", "Копировать итоги")
+          : tr("export.copy_transcript", "Копировать расшифровку");
         directCopy.title = copyLabel;
         directCopy.setAttribute("aria-label", copyLabel);
         if (directCopyLabel) {
           const isCopied = directCopy.dataset?.copyState === "copied" && allowed && !submitting;
-          directCopyLabel.textContent = isCopied ? "Скопировано" : "Копировать";
+          directCopyLabel.textContent = isCopied ? tr("common.copied", "Скопировано") : tr("common.copy", "Копировать");
           if (directCopyIcon) directCopyIcon.hidden = isCopied;
           if (directCopyCheck) directCopyCheck.hidden = !isCopied;
         } else {
@@ -9705,7 +9986,7 @@
         }
         if (!allowed && !submitting) {
           clearCopiedFeedback();
-          setStatus("Содержимое этой вкладки пока недоступно для копирования.", "unavailable", directStatus);
+          setStatus(tr("export.tab_copy_unavailable", "Содержимое этой вкладки пока недоступно для копирования."), "unavailable", directStatus);
         } else if (directStatus?.dataset.state === "unavailable") setStatus("", "", directStatus);
       }
     };
@@ -9873,17 +10154,17 @@
       else dialog.removeAttribute("aria-busy");
     };
     const errorMessage = (code) => ({
-      export_revision_stale: "Данные изменились. Закройте окно, обновите встречу и повторите.",
-      meeting_deletion_active: "Экспорт недоступен: встреча удаляется.",
-      meeting_not_found: "Доступ к встрече изменился. Обновите страницу.",
-      export_policy_denied: "Права на эту часть встречи изменились. Обновите страницу.",
-      export_unavailable: "Эта часть встречи сейчас недоступна: она еще не готова или закрыта правами доступа.",
-      subtitle_timing_unavailable: "Не удалось подготовить субтитры: у одного из фрагментов нет корректного времени. Выберите другой формат, чтобы сохранить весь текст.",
-      export_generation_failed: "Не удалось собрать файл. Повторите экспорт.",
-      audit_unavailable: "Экспорт остановлен: не удалось записать его в журнал действий. Повторите позже.",
-      unsupported_export_combination: "Выберите совместимый формат.",
-      clipboard_unavailable: "Не удалось скопировать текст. Используйте скачивание TXT."
-    }[code] || "Не удалось подготовить файл. Попробуйте еще раз.");
+      export_revision_stale: tr("export.err.revision_stale", "Данные изменились. Закройте окно, обновите встречу и повторите."),
+      meeting_deletion_active: tr("export.err.meeting_deleting", "Экспорт недоступен: встреча удаляется."),
+      meeting_not_found: tr("export.err.access_changed", "Доступ к встрече изменился. Обновите страницу."),
+      export_policy_denied: tr("export.err.policy_denied", "Права на эту часть встречи изменились. Обновите страницу."),
+      export_unavailable: tr("export.err.unavailable", "Эта часть встречи сейчас недоступна: она еще не готова или закрыта правами доступа."),
+      subtitle_timing_unavailable: tr("export.err.subtitle_timing", "Не удалось подготовить субтитры: у одного из фрагментов нет корректного времени. Выберите другой формат, чтобы сохранить весь текст."),
+      export_generation_failed: tr("export.err.generation_failed", "Не удалось собрать файл. Повторите экспорт."),
+      audit_unavailable: tr("export.err.audit_unavailable", "Экспорт остановлен: не удалось записать его в журнал действий. Повторите позже."),
+      unsupported_export_combination: tr("export.err.unsupported_combo", "Выберите совместимый формат."),
+      clipboard_unavailable: tr("export.err.clipboard_unavailable", "Не удалось скопировать текст. Используйте скачивание TXT.")
+    }[code] || tr("export.err.generic", "Не удалось подготовить файл. Попробуйте еще раз."));
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -9892,7 +10173,7 @@
       const selectedFormat = format.value;
       if (!available(selectedScope, selectedFormat)) return;
       setBusy(true);
-      setStatus("Готовим файл…", "progress");
+      setStatus(tr("export.preparing_file", "Готовим файл…"), "progress");
       try {
         const response = await requestExport(selectedFormat, selectedScope);
         if (!response) return;
@@ -9915,7 +10196,9 @@
         link.remove();
         window.setTimeout(() => URL.revokeObjectURL(href), 60000);
         setStatus(
-          form.dataset.exportDelivery === "save" ? "Файл готов к сохранению." : "Скачивание началось.",
+          form.dataset.exportDelivery === "save"
+            ? tr("export.file_ready_to_save", "Файл готов к сохранению.")
+            : tr("export.download_started", "Скачивание началось."),
           "success"
         );
         setBusy(false);
@@ -9934,7 +10217,7 @@
       if (submitting || !trigger.isConnected || !available(selectedScope, "txt")) return;
       const feedback = trigger === directCopy ? directStatus : status;
       setBusy(true);
-      setStatus("Готовим текст для копирования…", "progress", feedback);
+      setStatus(tr("export.preparing_copy", "Готовим текст для копирования…"), "progress", feedback);
       try {
         const response = await requestExport("txt", selectedScope);
         if (!response) return;
@@ -9962,7 +10245,7 @@
           const origin = rawOrigin && rawOrigin !== "null" ? rawOrigin : "";
           if (!footerUrl && origin) footerUrl = `${origin}/`;
           if (footerUrl) {
-            text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+            text = `${text.trimEnd()}\n\n${tr("export.viral_footer", "— Итоги подготовлены в GRAF: {url}", { url: footerUrl })}`;
           }
         }
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
@@ -9972,7 +10255,7 @@
               if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
               await navigator.clipboard.writeText(text);
             })());
-        setStatus("Текст скопирован.", "success", feedback);
+        setStatus(tr("export.text_copied", "Текст скопирован."), "success", feedback);
         if (trigger === directCopy && directCopyLabel) {
           if (copyResetTimer) clearTimeout(copyResetTimer);
           directCopy.dataset.copyState = "copied";
@@ -9997,6 +10280,7 @@
   };
 
   const initMeetingDeleteDialog = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const dialog = document.querySelector("[data-meeting-delete-dialog]");
     const opener = document.querySelector("[data-meeting-delete-dialog-open]");
     if (!dialog || !opener || dialog.dataset.ready === "true") return;
@@ -10018,9 +10302,11 @@
         if (submit) submit.disabled = false;
         let error = dialog.querySelector('[data-native-delete-error]');
         if (!error) { error = document.createElement("p"); error.dataset.nativeDeleteError = ""; error.setAttribute("role","alert"); dialog.append(error); }
-        error.textContent = result.rejected ? "Нет права удалить запись." : result.unknown
-          ? "Ответ приложения пока не получен. Проверьте раздел «Удаления»."
-          : "Не удалось сохранить запрос удаления. Повторите попытку.";
+        error.textContent = result.rejected
+          ? tr("detail.delete_no_permission", "Нет права удалить запись.")
+          : result.unknown
+          ? tr("detail.delete_app_timeout", "Ответ приложения пока не получен. Проверьте раздел «Удаления».")
+          : tr("list.delete_save_failed", "Не удалось сохранить запрос удаления. Повторите попытку.");
       }
     }, true);
     let returnFocus = null;
@@ -10063,7 +10349,7 @@
           button.dataset.copyState = "copied";
           if (linkIcon) linkIcon.hidden = true;
           if (checkIcon) checkIcon.hidden = false;
-          if (status) status.textContent = "Ссылка на встречу скопирована.";
+          if (status) status.textContent = tr("detail.link_copied", "Ссылка на встречу скопирована.");
           resetTimer = setTimeout(() => {
             resetTimer = null;
             if (!button.isConnected) return;
@@ -10073,7 +10359,7 @@
           }, 2000);
           resetTimer?.unref?.();
         } catch {
-          if (status) status.textContent = "Не удалось скопировать ссылку.";
+          if (status) status.textContent = tr("detail.link_copy_failed", "Не удалось скопировать ссылку.");
         }
       });
     });
@@ -10181,9 +10467,9 @@
         }
         try {
           await writeClipboardText(value);
-          status.textContent = "Скопировано.";
+          status.textContent = tr("billing.copied", "Скопировано.");
         } catch {
-          status.textContent = "Не удалось скопировать. Выделите текст вручную.";
+          status.textContent = tr("billing.copy_failed", "Не удалось скопировать. Выделите текст вручную.");
         }
       });
       button.hidden = false;
@@ -10195,6 +10481,7 @@
   const titleEditorActive = () => meetingTitleEditor?.active() || false;
 
   const initMeetingTitleEditor = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const form = document.querySelector("[data-meeting-title-form]");
     if (form?.dataset.ready === "true") return;
     meetingTitleHeaderObserver?.disconnect();
@@ -10241,7 +10528,7 @@
       version.value = token;
       input.value = title;
       display.textContent = title;
-      display.setAttribute("aria-label", `Переименовать встречу: ${title}`);
+      display.setAttribute("aria-label", tr("title.rename_aria", "Переименовать встречу: {title}", { title }));
       document.title = `${title} - GRAF`;
       uncertain = false;
       needsExplicitRetry = false;
@@ -10262,7 +10549,7 @@
       if ([401, 403, 404, 410].includes(response.status)) {
         terminal = true;
         input.readOnly = true;
-        showError("Сессия страницы устарела. Обновите страницу.");
+        showError(tr("title.session_expired", "Сессия страницы устарела. Обновите страницу."));
         return true;
       }
       return false;
@@ -10283,7 +10570,9 @@
         return Promise.resolve(true);
       }
       if (!input.value.trim() || Array.from(input.value.trim()).length > 500) {
-        showError(!input.value.trim() ? "Введите название встречи" : "Название должно содержать не больше 500 символов");
+        showError(!input.value.trim()
+          ? tr("title.empty_error", "Введите название встречи")
+          : tr("title.too_long_error", "Название должно содержать не больше 500 символов"));
         needsExplicitRetry = true;
         return Promise.resolve(false);
       }
@@ -10307,10 +10596,10 @@
               confirmed = data.title;
               version.value = data.title_version;
               uncertain = false;
-              showError(`${data.message}. Текущее название: ${data.title}`);
+              showError(tr("title.conflict_current", "{message}. Текущее название: {title}", { message: data.message, title: data.title }));
             } else {
               uncertain = response.status >= 500;
-              showError(data.message || "Не удалось подтвердить сохранение. Нажмите Enter, чтобы повторить, или Esc, чтобы проверить название.");
+              showError(data.message || tr("title.save_uncertain", "Не удалось подтвердить сохранение. Нажмите Enter, чтобы повторить, или Esc, чтобы проверить название."));
             }
             return false;
           }
@@ -10318,13 +10607,13 @@
           const focus = document.activeElement === input;
           accept(data.title, data.title_version);
           showEditor(false, focus);
-          status.textContent = "Название сохранено";
+          status.textContent = tr("title.saved", "Название сохранено");
           return true;
         } catch {
           if (current()) {
             uncertain = true;
             needsExplicitRetry = true;
-            showError("Не удалось подтвердить сохранение. Нажмите Enter, чтобы повторить, или Esc, чтобы проверить название.");
+            showError(tr("title.save_uncertain", "Не удалось подтвердить сохранение. Нажмите Enter, чтобы повторить, или Esc, чтобы проверить название."));
           }
           return false;
         } finally {
@@ -10361,7 +10650,7 @@
           accept(fresh.dataset.confirmedTitle, fresh.elements.expected_version.value);
           showEditor(false, true);
         } catch {
-          if (current()) showError("Не удалось проверить название. Проверьте соединение и нажмите Esc еще раз.");
+          if (current()) showError(tr("title.check_failed", "Не удалось проверить название. Проверьте соединение и нажмите Esc еще раз."));
         } finally {
           window.clearTimeout(timer);
           finish();
@@ -10380,7 +10669,7 @@
     input.addEventListener("paste", (event) => {
       if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(event.clipboardData?.getData("text") || "")) {
         event.preventDefault();
-        showError("Название должно быть одной строкой");
+        showError(tr("title.single_line_error", "Название должно быть одной строкой"));
       }
     });
     showEditor(editing);
@@ -10493,7 +10782,11 @@
     if (!card || card.dataset.onboardingEmbedded !== "true") return;
     const soundBtn = card.querySelector("[data-onboarding-open-permissions]");
     const ready = Boolean(onboardingBridgeState.permissionsReady);
-    if (soundBtn) soundBtn.textContent = ready ? "Проверить звук" : "Настроить звук";
+    if (soundBtn) {
+      soundBtn.textContent = ready
+        ? tr("onboarding.check_audio", "Проверить звук")
+        : tr("onboarding.setup_audio", "Настроить звук");
+    }
   };
 
   window.GRAFOnboarding = {
@@ -10536,8 +10829,8 @@
       if (!panel) return;
       if (status) {
         status.textContent = providerLabel
-          ? `Мы открыли вход через ${providerLabel} в вашем браузере. После подтверждения GRAF откроется сам.`
-          : "Мы открыли страницу входа в вашем браузере. После подтверждения GRAF откроется сам.";
+          ? tr("onboarding.auth_opened_provider", "Мы открыли вход через {provider} в вашем браузере. После подтверждения GRAF откроется сам.", { provider: providerLabel })
+          : tr("onboarding.auth_opened", "Мы открыли страницу входа в вашем браузере. После подтверждения GRAF откроется сам.");
       }
       panel.hidden = false;
     },
@@ -10546,7 +10839,7 @@
       const status = document.querySelector("[data-desktop-browser-auth-status]");
       if (!panel || !status) return;
       panel.hidden = false;
-      status.textContent = message || "Не удалось подтвердить код. Попробуйте еще раз.";
+      status.textContent = message || tr("onboarding.auth_code_failed", "Не удалось подтвердить код. Попробуйте еще раз.");
     },
     hideWaiting() {
       const panel = document.querySelector("[data-desktop-browser-auth-panel]");
@@ -10588,7 +10881,7 @@
         const input = manualForm.querySelector("[data-desktop-browser-auth-code-input]");
         const code = (input?.value || "").replace(/[\s-]+/g, "");
         if (!code || code.length !== 6) {
-          window.GRAFDesktopAuth.showError("Введите 6 цифр кода из браузера.");
+          window.GRAFDesktopAuth.showError(tr("onboarding.auth_code_six_digits", "Введите 6 цифр кода из браузера."));
           return;
         }
         if (handler && typeof handler.postMessage === "function" && desktopBrowserAuthNonce) {
@@ -10769,10 +11062,10 @@
           navigator.clipboard.writeText(text).catch(() => {});
         }
         if (copyLabel) {
-          copyLabel.textContent = "Скопировано";
+          copyLabel.textContent = tr("common.copied", "Скопировано");
           if (copyResetTimer) window.clearTimeout(copyResetTimer);
           copyResetTimer = window.setTimeout(() => {
-            copyLabel.textContent = "Копировать";
+            copyLabel.textContent = tr("common.copy", "Копировать");
             copyResetTimer = null;
           }, 1800);
         }
@@ -10787,8 +11080,8 @@
           audio.pause();
         }
       });
-      audio.addEventListener("play", () => { playBtn.textContent = "Пауза"; });
-      audio.addEventListener("pause", () => { playBtn.textContent = "Воспроизвести"; });
+      audio.addEventListener("play", () => { playBtn.textContent = tr("player.pause", "Пауза"); });
+      audio.addEventListener("pause", () => { playBtn.textContent = tr("player.play", "Воспроизвести"); });
       audio.addEventListener("timeupdate", () => {
         if (range) range.value = String(Math.floor(audio.currentTime));
         if (timeLabel) timeLabel.textContent = `${fmtTime(audio.currentTime)} / 00:36`;
@@ -11085,22 +11378,29 @@
           const trust = document.createElement("span");
           if (item.verified_host && item.verified_label) {
             trust.className = "agent-trust agent-trust--verified";
-            trust.title = `Подтвержден домен ${item.verified_host}`;
+            trust.title = item.verified_host;
             const label = document.createElement("span");
-            label.textContent = `Проверен · ${item.verified_label}`;
+            label.textContent = tr("agents.verified_badge", "Проверен · {label}", { label: item.verified_label });
             trust.append(createVerifiedIcon(), label);
           } else if (item.verified_host) {
             trust.className = "agent-trust agent-trust--caution";
-            trust.title = `Сторонний домен ${item.verified_host}`;
-            trust.textContent = `Домен · ${item.verified_host}`;
+            trust.title = item.verified_host;
+            trust.textContent = tr("agents.domain_badge", "Домен · {host}", { host: item.verified_host });
           } else {
             trust.className = "agent-trust agent-trust--caution";
-            trust.textContent = "Название не проверено";
+            trust.textContent = tr("agents.unverified_name", "Название не проверено");
           }
           head.append(trust);
           const desc = document.createElement("span");
           desc.className = "settings-list-item__desc";
-          desc.textContent = `${item.workspace} · подключено ${item.created}${item.last_used ? ` · последний запрос ${item.last_used}` : " · запросов не было"}`;
+          const usedPart = item.last_used
+            ? tr("agents.last_used", "последний запрос {when}", { when: item.last_used })
+            : tr("agents.no_requests", "запросов не было");
+          desc.textContent = tr("agents.connection_desc", "{workspace} · подключено {created} · {used}", {
+            workspace: item.workspace,
+            created: item.created,
+            used: usedPart,
+          });
           content.append(head, desc);
           main.append(content);
 
@@ -11113,7 +11413,7 @@
             localBtn.className = "button quiet";
             localBtn.dataset.agentDisconnectLocal = item.provider_id;
             localBtn.hidden = !(cap && cap.canDisconnectLocal && cap.configured);
-            localBtn.textContent = "Убрать из программы";
+            localBtn.textContent = tr("agents.remove_from_app", "Убрать из программы");
             actions.append(localBtn);
           }
           const form = document.createElement("form");
@@ -11129,11 +11429,11 @@
           const btn = document.createElement("button");
           btn.type = "submit";
           btn.className = "button quiet";
-          btn.setAttribute("aria-label", `Отключить ${item.name}`);
-          btn.dataset.confirm = "Отключить этой программе доступ к встречам?";
-          btn.dataset.confirmLabel = "Отключить";
+          btn.setAttribute("aria-label", tr("agents.disconnect_aria", "Отключить {name}", { name: item.name }));
+          btn.dataset.confirm = tr("agents.disconnect_confirm", "Отключить этой программе доступ к встречам?");
+          btn.dataset.confirmLabel = tr("agents.disconnect", "Отключить");
           btn.dataset.confirmTone = "danger";
-          btn.textContent = "Отключить";
+          btn.textContent = tr("agents.disconnect", "Отключить");
           form.append(btn);
           actions.append(form);
           li.append(main, actions);
@@ -11145,7 +11445,7 @@
       }
       if (announceNew && added.length > 0) {
         const names = added.map((item) => item.name).join(", ");
-        showBanner(`Подключено: ${names}.`);
+        showBanner(tr("agents.connected_banner", "Подключено: {names}.", { names }));
       }
     };
 
@@ -11197,9 +11497,9 @@
           connectBtn.disabled = Boolean(busyProvider && busyProvider !== pid);
           if (cap.busy) {
             connectBtn.disabled = true;
-            connectBtn.textContent = "Ожидаем вход…";
+            connectBtn.textContent = tr("agents.waiting_signin", "Ожидаем вход…");
           } else {
-            connectBtn.textContent = connectBtn.dataset.defaultLabel || "Подключить";
+            connectBtn.textContent = connectBtn.dataset.defaultLabel || tr("agents.connect", "Подключить");
           }
         }
         if (cancelBtn) cancelBtn.hidden = !cap.busy;
@@ -11254,35 +11554,35 @@
         if (!pid || busyProvider) return;
         busyProvider = pid;
         connectBtn.disabled = true;
-        connectBtn.textContent = "Подключаем…";
+        connectBtn.textContent = tr("agents.connecting", "Подключаем…");
         if (cancelBtn && row?.dataset.agentKind === "local_cli") cancelBtn.hidden = false;
-        setRowMessage(row, "Запускаем подключение…");
+        setRowMessage(row, tr("agents.starting_connection", "Запускаем подключение…"));
         try {
           const result = await postNative("connect", { provider: pid });
           if (result?.status === "connected") {
-            setRowMessage(row, result.message || "Подключено.");
+            setRowMessage(row, result.message || tr("agents.status_connected", "Подключено."));
             if (followup) followup.hidden = true;
             await refreshConnections(true);
           } else if (result?.status === "configured") {
-            setRowMessage(row, result.message || "Добавлено в настройки программы.");
+            setRowMessage(row, result.message || tr("agents.status_configured", "Добавлено в настройки программы."));
             if (followup) followup.hidden = false;
           } else if (result?.status === "opened") {
-            setRowMessage(row, result.message || "Открыто в программе.");
+            setRowMessage(row, result.message || tr("agents.status_opened", "Открыто в программе."));
           } else if (result?.status === "cancelled") {
-            setRowMessage(row, "Подключение отменено.");
+            setRowMessage(row, tr("agents.status_cancelled", "Подключение отменено."));
           } else {
-            setRowMessage(row, result?.message || "Не удалось подключить автоматически.", true);
+            setRowMessage(row, result?.message || tr("agents.status_failed", "Не удалось подключить автоматически."), true);
             const fallback = row?.querySelector("[data-agent-fallback]");
             if (fallback) fallback.hidden = false;
           }
         } catch {
-          setRowMessage(row, "Не удалось связаться с приложением. Используйте команду ниже.", true);
+          setRowMessage(row, tr("agents.status_bridge_failed", "Не удалось связаться с приложением. Используйте команду ниже."), true);
           const fallback = row?.querySelector("[data-agent-fallback]");
           if (fallback) fallback.hidden = false;
         } finally {
           busyProvider = null;
           connectBtn.disabled = false;
-          connectBtn.textContent = connectBtn.dataset.defaultLabel || "Подключить";
+          connectBtn.textContent = connectBtn.dataset.defaultLabel || tr("agents.connect", "Подключить");
           if (cancelBtn) cancelBtn.hidden = true;
           await detectNative();
         }
@@ -11306,10 +11606,10 @@
         disconnectBtn.disabled = true;
         try {
           const result = await postNative("disconnect_local", { provider: pid });
-          showBanner(result?.message || "Запись удалена из локальной программы.");
+          showBanner(result?.message || tr("agents.local_removed", "Запись удалена из локальной программы."));
           await detectNative();
         } catch {
-          showBanner("Не удалось удалить запись из локальной программы.");
+          showBanner(tr("agents.local_remove_failed", "Не удалось удалить запись из локальной программы."));
         } finally {
           disconnectBtn.disabled = false;
         }
@@ -11438,10 +11738,10 @@
     return document.querySelector("[data-share-dialog-open][data-share-request-pending='true']");
   };
   const shareRequestErrorMessage = (status) => {
-    if (status === 401 || status === 403) return "Сессия страницы устарела. Обновите страницу и войдите снова.";
-    if (status === 404) return "Встреча или доступ к ней больше недоступны.";
-    if (status === 429) return "Слишком много запросов. Попробуйте открыть окно позже.";
-    return "Не удалось открыть окно «Поделиться». Проверьте соединение и попробуйте еще раз.";
+    if (status === 401 || status === 403) return tr("detail.share_session_expired", "Сессия страницы устарела. Обновите страницу и войдите снова.");
+    if (status === 404) return tr("detail.share_unavailable", "Встреча или доступ к ней больше недоступны.");
+    if (status === 429) return tr("detail.share_rate_limited", "Слишком много запросов. Попробуйте открыть окно позже.");
+    return tr("detail.share_dialog_failed", "Не удалось открыть окно «Поделиться». Проверьте соединение и попробуйте еще раз.");
   };
   const resetShareRequestSource = (source) => {
     source.removeAttribute("aria-busy");
@@ -11461,7 +11761,7 @@
     message.textContent = shareRequestErrorMessage(status);
     const retry = document.createElement("button");
     retry.type = "button";
-    retry.textContent = "Повторить";
+    retry.textContent = tr("common.retry", "Повторить");
     retry.addEventListener("click", () => source.click());
     shell.append(message, retry);
     host.append(shell);
