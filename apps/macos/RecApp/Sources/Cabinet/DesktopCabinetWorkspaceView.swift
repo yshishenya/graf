@@ -6,7 +6,7 @@ import TwoBrainRecShared
 public struct DesktopCabinetWorkspaceView: View {
     public static var workspaceAccessibilityLabel: String { GrafL10n.tr("cabinet.workspaceA11y") }
     public static var loadingTitle: String { GrafL10n.tr("cabinet.loadingTitle") }
-    public static let shellEmbeddedSurfaceMinHeight: CGFloat = 520
+    public static let shellEmbeddedSurfaceMinHeight: CGFloat = 360
 
     private let configuration: DesktopCabinetConfiguration?
     private let initialRoute: URL?
@@ -165,14 +165,28 @@ public struct DesktopCabinetWorkspaceView: View {
 
     private var unavailableState: some View {
         VStack(alignment: .center, spacing: DesktopMeetingShellChrome.spacingMedium) {
-            Label(activeCabinetState.unavailableTitle, systemImage: activeCabinetState.unavailableSystemImage)
-                .font(.headline)
-            Text(activeCabinetState.userMessage)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 520)
+            Image(systemName: activeCabinetState.unavailableSystemImage)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(DesktopDesignTokens.muted)
+                .frame(width: 48, height: 48)
+                .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
+                )
+                .accessibilityHidden(true)
+
+            VStack(spacing: 6) {
+                Text(activeCabinetState.unavailableTitle)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(DesktopDesignTokens.text)
+                Text(activeCabinetState.userMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(DesktopDesignTokens.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 480)
+            }
             if let recoveryActionTitle, let recoveryTarget {
                 HStack(spacing: DesktopMeetingShellChrome.spacingSmall) {
                     recoveryButton(
@@ -288,7 +302,9 @@ public struct DesktopCabinetWorkspaceView: View {
             }
             .modifier(RecoveryButtonModifier(title: title, prominent: prominent))
         case let .external(url):
-            Link(destination: url) {
+            Button {
+                NSWorkspace.shared.open(url)
+            } label: {
                 Label(title, systemImage: "arrow.up.right.square")
             }
             .modifier(RecoveryButtonModifier(title: title, prominent: prominent))

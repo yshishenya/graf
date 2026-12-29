@@ -50,7 +50,7 @@
       <section class="billing-section billing-row-section" aria-labelledby="billing-trial-title">
         <div><h2 id="billing-trial-title">{{ _("Пробный период действует", "Free trial is active") if item.is_current else _("Попробуйте 7 дней бесплатно", "Try 7 days free") }}</h2><p>{{ _("Без лимита по минутам · {storage} для записей. Карта не нужна.", "Unlimited minutes · {storage} for recordings. No card required.", storage=item.storage_label) }}</p></div>
         {% if billing_owner and trial_state == "eligible" and not operation_pending|default(False) %}{{ sections.trial_confirmation(csrf_token|default(None), trial_preview_starts_at_label|default(None), trial_preview_ends_at_label|default(None)) }}
-        {% elif billing_owner and trial_state == "verification_required" %}<a class="button quiet" href="/settings/account">{{ _("Подтвердить почту для пробного периода", "Verify email to start trial") }}</a>{% endif %}
+        {% elif billing_owner and trial_state == "verification_required" %}<a class="button quiet" href="{{ '/desktop' if embedded else '' }}/settings/account">{{ _("Подтвердить почту для пробного периода", "Verify email to start trial") }}</a>{% endif %}
       </section>
       {% endfor %}
       <div class="billing-page__footer">{% if billing_owner and current_plan_code|default(None) == "personal" %}<a class="button quiet" href="/billing/storage">{{ _("Настроить хранилище", "Configure storage") }}</a>{% endif %}{% if billing_owner %}<a class="button quiet" href="/billing/history#billing-help">{{ _("Нужна помощь с оплатой?", "Need help with billing?") }}</a>{% endif %}</div>

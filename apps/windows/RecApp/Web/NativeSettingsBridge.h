@@ -23,7 +23,7 @@ namespace graf::windows::NativeSettingsBridge {
 inline constexpr std::string_view kRecordingSettingsHandler = "grafRecordingSettings";
 // Local cards do not require an OS toast permission.
 inline constexpr std::string_view kNotificationSettingsHandler = "grafNotificationSettings";
-// F296/T131: manual "Освободить место" and "Локальный кэш" auto-eviction toggle.
+// F296/T131: manual "Освободить место" and "Локальные копии" auto-eviction toggle.
 inline constexpr std::string_view kLocalCacheHandler = "grafLocalCache";
 // F308: one-click local detection and connection for MCP AI agents.
 inline constexpr std::string_view kAgentConnectorsHandler = "grafAgentConnectors";

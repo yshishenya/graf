@@ -60,9 +60,11 @@
     {{ product_analytics_provider | tojson }}
   </script>
   <script defer src="{{ public_static_asset_url('analytics.js') }}"></script>
+  {% if surface_mode|default('standalone_browser') not in ('auth', 'desktop_embedded') %}
   <button class="cookie-settings-link cookie-settings-link--cabinet" type="button" data-cc="show-preferencesModal">
     {{ _("Настройки cookies") }}
   </button>
+  {% endif %}
   {% endif %}
   <noscript><p class="settings-status" role="status" aria-live="polite">{{ _("Чтобы менять настройки, включите JavaScript.") }}</p></noscript>
   {{ content }}

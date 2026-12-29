@@ -77,7 +77,7 @@ def test_capture_control_copy_is_russian_clean_room_and_keeps_escape_for_dismiss
     combined = source + "\n" + catalog
     folded = source.casefold()
 
-    for expected in ("Источник записи недоступен", "Остановите запись", "Настроить доступы"):
+    for expected in ("Микрофон пока не слышен", "Остановить запись", "Настроить доступ"):
         assert expected in combined
     for forbidden in ("krisp", "summarize", "meeting minutes", "webview"):
         assert forbidden not in folded

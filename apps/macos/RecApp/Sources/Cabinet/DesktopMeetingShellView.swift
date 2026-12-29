@@ -44,41 +44,86 @@ public enum DesktopWebButtonVariant: Equatable, Sendable {
 
 public struct DesktopWebButtonStyle: ButtonStyle {
     private let variant: DesktopWebButtonVariant
-    @Environment(\.isEnabled) private var isEnabled
+    private let fullWidth: Bool
 
-    public init(_ variant: DesktopWebButtonVariant = .secondary) {
+    public init(_ variant: DesktopWebButtonVariant = .secondary, fullWidth: Bool = false) {
         self.variant = variant
+        self.fullWidth = fullWidth
     }
 
     public func makeBody(configuration: Configuration) -> some View {
+        DesktopWebButtonBody(
+            configuration: configuration,
+            variant: variant,
+            fullWidth: fullWidth
+        )
+    }
+}
+
+private struct DesktopWebButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let variant: DesktopWebButtonVariant
+    let fullWidth: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @State private var isHovered = false
+
+    private var isCompact: Bool {
+        controlSize == .small || controlSize == .mini
+    }
+
+    var body: some View {
         let shape = RoundedRectangle(
-            cornerRadius: DesktopMeetingShellChrome.webButtonCornerRadius,
+            cornerRadius: isCompact ? DesktopDesignTokens.Radius.xs : DesktopMeetingShellChrome.webButtonCornerRadius,
             style: .continuous
         )
 
         configuration.label
-            .font(.system(size: DesktopDesignTokens.FontSize.label, weight: variant == .primary ? .bold : .medium))
+            .font(.system(
+                size: isCompact ? DesktopDesignTokens.FontSize.helper : DesktopDesignTokens.FontSize.label,
+                weight: variant == .primary ? .semibold : .medium
+            ))
             .foregroundStyle(foregroundColor)
-            .padding(.horizontal, DesktopMeetingShellChrome.webButtonHorizontalPadding)
-            .frame(minHeight: DesktopMeetingShellChrome.webButtonHeight)
-            .background(
-                backgroundColor.opacity(configuration.isPressed ? 0.86 : 1),
-                in: shape
-            )
-            .overlay(shape.stroke(borderColor, lineWidth: 1))
+            .padding(.horizontal, isCompact ? 10 : DesktopMeetingShellChrome.webButtonHorizontalPadding)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: isCompact ? 26 : DesktopMeetingShellChrome.webButtonHeight)
+            .background(effectiveBackgroundColor, in: shape)
+            .overlay(shape.stroke(effectiveBorderColor, lineWidth: 1))
+            .contentShape(shape)
             .opacity(isEnabled ? 1 : DesktopMeetingShellChrome.webButtonDisabledOpacity)
+            .onHover { hovering in
+                isHovered = hovering
+            }
     }
 
-    private var backgroundColor: Color {
-        variant == .primary
-            ? DesktopMeetingShellChrome.webButtonPrimaryColor
-            : DesktopMeetingShellChrome.webButtonSecondaryDarkColor
+    private var effectiveBackgroundColor: Color {
+        switch variant {
+        case .primary:
+            if configuration.isPressed { return DesktopMeetingShellChrome.webButtonPrimaryColor.opacity(0.82) }
+            if isHovered && isEnabled { return DesktopMeetingShellChrome.webButtonPrimaryColor.opacity(0.90) }
+            return DesktopMeetingShellChrome.webButtonPrimaryColor
+        case .secondary:
+            if configuration.isPressed { return DesktopDesignTokens.surface3 }
+            if isHovered && isEnabled { return DesktopDesignTokens.surface3.opacity(0.85) }
+            return DesktopMeetingShellChrome.webButtonSecondaryDarkColor
+        case .destructive:
+            if configuration.isPressed { return DesktopDesignTokens.red.opacity(0.18) }
+            if isHovered && isEnabled { return DesktopDesignTokens.red.opacity(0.11) }
+            return DesktopMeetingShellChrome.webButtonSecondaryDarkColor
+        }
     }
 
-    private var borderColor: Color {
-        variant == .primary
-            ? DesktopMeetingShellChrome.webButtonPrimaryColor
-            : DesktopMeetingShellChrome.webButtonBorderDarkColor
+    private var effectiveBorderColor: Color {
+        switch variant {
+        case .primary:
+            return isHovered && isEnabled
+                ? DesktopMeetingShellChrome.webButtonPrimaryColor.opacity(0.90)
+                : DesktopMeetingShellChrome.webButtonPrimaryColor
+        case .secondary:
+            return isHovered && isEnabled ? DesktopDesignTokens.line : DesktopDesignTokens.lineSoft
+        case .destructive:
+            return isHovered && isEnabled ? DesktopDesignTokens.red.opacity(0.65) : DesktopDesignTokens.lineSoft
+        }
     }
 
     private var foregroundColor: Color {
@@ -90,6 +135,74 @@ public struct DesktopWebButtonStyle: ButtonStyle {
         case .destructive:
             return DesktopMeetingShellChrome.webButtonDestructiveColor
         }
+    }
+}
+
+private struct TitlebarInteractiveHalfButtonStyle: ButtonStyle {
+    let tintOverlay: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        TitlebarInteractiveHalfButtonBody(
+            configuration: configuration,
+            tintOverlay: tintOverlay
+        )
+    }
+}
+
+private struct TitlebarInteractiveHalfButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let tintOverlay: Color
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        configuration.label
+            .overlay(
+                tintOverlay.opacity(
+                    !isEnabled ? 0 : (configuration.isPressed ? 0.18 : (isHovered ? 0.10 : 0))
+                )
+            )
+            .opacity(isEnabled ? 1 : DesktopMeetingShellChrome.webButtonDisabledOpacity)
+            .onHover { isHovered = $0 }
+    }
+}
+
+private struct TitlebarCapsuleButtonStyle: ButtonStyle {
+    let cornerRadius: CGFloat
+    let baseFill: Color
+    let hoverFill: Color
+    let pressedFill: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        TitlebarCapsuleButtonBody(
+            configuration: configuration,
+            cornerRadius: cornerRadius,
+            baseFill: baseFill,
+            hoverFill: hoverFill,
+            pressedFill: pressedFill
+        )
+    }
+}
+
+private struct TitlebarCapsuleButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let cornerRadius: CGFloat
+    let baseFill: Color
+    let hoverFill: Color
+    let pressedFill: Color
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let fill: Color = !isEnabled
+            ? baseFill
+            : (configuration.isPressed ? pressedFill : (isHovered ? hoverFill : baseFill))
+        configuration.label
+            .background(shape.fill(fill))
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.48)
+            .onHover { isHovered = $0 }
     }
 }
 
@@ -193,6 +306,8 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
     private let startRecordingAvailable: Bool
     private let recordingTransitionInProgress: Bool
     private let showsAppUpdateBadge: Bool
+    private let appUpdatePresentation: AppUpdatePresentation?
+    private let appUpdateActionEnabled: Bool
     private let onStartRecording: () -> Void
     private let onStopRecording: () -> Void
     private let onPauseRecording: () -> Void
@@ -201,6 +316,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
     private let onOpenMeetingDetectionSettings: () -> Void
     private let onPermissionRecovery: () -> Void
     private let onCheckForUpdates: () -> Void
+    private let onDismissBlocker: (() -> Void)?
     private let onRefreshLocalCacheStatus: (() async -> LocalCacheStatusPresentation?)?
     private let onSetAutoEvictionEnabled: ((Bool) -> Void)?
     private let onFreeLocalSpace: ((String) async -> LocalCacheCleanupOutcome)?
@@ -242,6 +358,8 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         startRecordingAvailable: Bool = false,
         recordingTransitionInProgress: Bool = false,
         showsAppUpdateBadge: Bool = false,
+        appUpdatePresentation: AppUpdatePresentation? = nil,
+        appUpdateActionEnabled: Bool = false,
         onStartRecording: @escaping () -> Void = {},
         onStopRecording: @escaping () -> Void = {},
         onPauseRecording: @escaping () -> Void = {},
@@ -250,6 +368,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         onOpenMeetingDetectionSettings: @escaping () -> Void = {},
         onPermissionRecovery: @escaping () -> Void = {},
         onCheckForUpdates: @escaping () -> Void = {},
+        onDismissBlocker: (() -> Void)? = nil,
         onRefreshLocalCacheStatus: (() async -> LocalCacheStatusPresentation?)? = nil,
         onSetAutoEvictionEnabled: ((Bool) -> Void)? = nil,
         onFreeLocalSpace: ((String) async -> LocalCacheCleanupOutcome)? = nil,
@@ -275,6 +394,8 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         self.startRecordingAvailable = startRecordingAvailable
         self.recordingTransitionInProgress = recordingTransitionInProgress
         self.showsAppUpdateBadge = showsAppUpdateBadge
+        self.appUpdatePresentation = appUpdatePresentation
+        self.appUpdateActionEnabled = appUpdateActionEnabled
         self.onStartRecording = onStartRecording
         self.onStopRecording = onStopRecording
         self.onPauseRecording = onPauseRecording
@@ -283,6 +404,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         self.onOpenMeetingDetectionSettings = onOpenMeetingDetectionSettings
         self.onPermissionRecovery = onPermissionRecovery
         self.onCheckForUpdates = onCheckForUpdates
+        self.onDismissBlocker = onDismissBlocker
         self.onRefreshLocalCacheStatus = onRefreshLocalCacheStatus
         self.onSetAutoEvictionEnabled = onSetAutoEvictionEnabled
         self.onFreeLocalSpace = onFreeLocalSpace
@@ -294,6 +416,13 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         let _ = localeObserver.locale
         VStack(spacing: 0) {
             titlebar
+            if let appUpdatePresentation {
+                AppUpdateNotice(
+                    presentation: appUpdatePresentation,
+                    isActionEnabled: appUpdateActionEnabled,
+                    onUpdate: onCheckForUpdates
+                )
+            }
             if let banner = activeProblemBanner {
                 problemBannerView(banner)
             }
@@ -304,8 +433,14 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         .tint(DesktopMeetingShellChrome.shellAccentColor)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: controlModel.recordingNavigationRequest, initial: true) { _, _ in
-            if controlModel.selectedRecordingSessionID != nil {
+            if let id = controlModel.selectedRecordingSessionID,
+               attentionCustodySummaries.contains(where: { $0.primaryItem.sessionId == id }) {
                 showsRecordingPopover = true
+            }
+        }
+        .onChange(of: showsRecordingPopover) { _, isPresented in
+            if !isPresented {
+                controlModel.clearSelectedRecording()
             }
         }
         .task {
@@ -352,17 +487,6 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 onClose: { showsLocalCachePanel = false }
             )
             .interactiveDismissDisabled(cleanupInProgress)
-        }
-        .overlay(alignment: .top) {
-            if cabinetConfigured, let cleanupResultMessage {
-                LocalCacheCleanupResultBanner(message: cleanupResultMessage) {
-                    self.cleanupResultMessage = nil
-                }
-                .frame(maxWidth: 520)
-                .padding(.top, DesktopMeetingShellChrome.titlebarHeight + 12)
-                .padding(.horizontal, DesktopMeetingShellChrome.spacingMedium)
-                .accessibilitySortPriority(3)
-            }
         }
         .accessibilityIdentifier("desktop-meeting-shell")
     }
@@ -452,7 +576,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 .frame(height: DesktopMeetingShellChrome.titlebarControlHeight)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TitlebarInteractiveHalfButtonStyle(tintOverlay: primaryForeground))
             .disabled(primaryDisabled)
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .help(
@@ -483,7 +607,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
 
                     if hasPopoverAttention {
                         Circle()
-                            .fill(needsPermissions ? DesktopDesignTokens.red : DesktopDesignTokens.amber)
+                            .fill(needsPermissions ? primaryForeground : DesktopDesignTokens.amber)
                             .frame(width: 6, height: 6)
                             .overlay(Circle().stroke(primaryFill, lineWidth: 1))
                             .padding(.top, 5)
@@ -491,7 +615,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TitlebarInteractiveHalfButtonStyle(tintOverlay: primaryForeground))
             .help(GrafL10n.tr("shell.titlebar.optionsHelp"))
             .accessibilityLabel(GrafL10n.tr("shell.titlebar.optionsA11y"))
             .accessibilityIdentifier("desktop-meeting-shell-recording-options-button")
@@ -519,9 +643,9 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 showsRecordingPopover.toggle()
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: CaptureStatusItem.indicatorSystemImage(for: activeSession))
+                    Image(systemName: activeSession.state == .paused ? "record.circle.fill" : CaptureStatusItem.indicatorSystemImage(for: activeSession))
                         .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .bold))
-                        .foregroundStyle(indicatorColor)
+                        .foregroundStyle(activeSession.state == .paused ? DesktopDesignTokens.red : indicatorColor)
 
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         HStack(spacing: 6) {
@@ -532,11 +656,11 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                                 .fixedSize(horizontal: true, vertical: false)
 
                             if ShortRecordingHint.isShown(for: activeSession, now: context.date) {
-                                Text(ShortRecordingHint.compactText)
+                                Text(GrafL10n.currentLocale == .en ? "< 30s" : "< 30 с")
                                     .font(.system(size: DesktopDesignTokens.FontSize.caption, weight: .medium))
                                     .foregroundStyle(DesktopDesignTokens.muted)
                                     .lineLimit(1)
-                                    .truncationMode(.tail)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .help(ShortRecordingHint.text)
                                     .accessibilityLabel(ShortRecordingHint.text)
                                     .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.shortRecordingHint + ".titlebar")
@@ -568,11 +692,16 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                         .foregroundStyle(DesktopDesignTokens.muted)
                 }
                 .padding(.leading, 8)
-                .padding(.trailing, 4)
-                .frame(height: DesktopMeetingShellChrome.titlebarControlHeight)
-                .contentShape(Rectangle())
+                .padding(.trailing, 5)
+                .frame(height: 24)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TitlebarCapsuleButtonStyle(
+                cornerRadius: 6,
+                baseFill: .clear,
+                hoverFill: DesktopDesignTokens.text.opacity(0.07),
+                pressedFill: DesktopDesignTokens.text.opacity(0.13)
+            ))
+            .padding(.leading, 3)
             .help(GrafL10n.format("shell.titlebar.statusDetailsHelp", ["status": CaptureStatusItem.statusLabel(for: activeSession)]))
             .accessibilityLabel(GrafL10n.format("shell.titlebar.statusDetailsA11y", ["status": CaptureStatusItem.statusLabel(for: activeSession)]))
             .accessibilityIdentifier("desktop-meeting-shell-recording-status")
@@ -582,18 +711,24 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                     .fill(shellStrokeColor)
                     .frame(width: 1, height: 16)
 
+                let isPartialOrConflictMute = !showsPause && (
+                    controlModel.snapshot.microphoneMuteScope == .recordingOnly
+                        || controlModel.snapshot.microphoneMuteScope == .externalUnmuteConflict
+                )
+                let mutedTint = isPartialOrConflictMute ? DesktopDesignTokens.amber : DesktopDesignTokens.red
+
                 Button(action: showsPause ? onPauseRecording : onResumeRecording) {
                     Image(systemName: showsPause ? "mic.fill" : "mic.slash.fill")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(showsPause ? DesktopDesignTokens.text : DesktopDesignTokens.amber)
+                        .foregroundStyle(showsPause ? DesktopDesignTokens.text : mutedTint)
                         .frame(width: 28, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(showsPause ? Color.clear : DesktopDesignTokens.amber.opacity(0.16))
-                        )
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TitlebarCapsuleButtonStyle(
+                    cornerRadius: 6,
+                    baseFill: showsPause ? .clear : mutedTint.opacity(0.16),
+                    hoverFill: showsPause ? DesktopDesignTokens.text.opacity(0.08) : mutedTint.opacity(0.24),
+                    pressedFill: showsPause ? DesktopDesignTokens.text.opacity(0.14) : mutedTint.opacity(0.30)
+                ))
                 .disabled(!activeSession.stopActionAvailable || recordingTransitionInProgress)
                 .help(
                     showsPause
@@ -624,15 +759,15 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                     .foregroundStyle(DesktopDesignTokens.onRed)
                     .padding(.horizontal, 10)
                     .frame(height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(DesktopDesignTokens.red)
-                    )
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TitlebarCapsuleButtonStyle(
+                    cornerRadius: 6,
+                    baseFill: DesktopDesignTokens.red,
+                    hoverFill: DesktopDesignTokens.red.opacity(0.88),
+                    pressedFill: DesktopDesignTokens.red.opacity(0.76)
+                ))
                 .disabled(!canStop)
-                .help(SystemAudioStatusLabels.stopButtonAccessibilityLabel)
+                .help("\(SystemAudioStatusLabels.stopButtonAccessibilityLabel) (⇧⌘S)")
                 .accessibilityLabel(SystemAudioStatusLabels.stopButtonAccessibilityLabel)
                 .accessibilityIdentifier("desktop-meeting-shell-stop-recording-button")
             } else if activeSession.state == .stopping {
@@ -667,69 +802,15 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
 
     private var recordingPopoverContent: some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let activeSession = recordingStripSession {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 7) {
-                                Image(systemName: CaptureStatusItem.indicatorSystemImage(for: activeSession))
-                                    .foregroundStyle(CaptureStatusItem.indicatorColor(for: activeSession))
-                                Text(CaptureStatusItem.statusLabel(for: activeSession))
-                                    .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .semibold))
-                                Spacer()
-                            }
+            ViewThatFits(in: .vertical) {
+                recordingPopoverBody
+                    .frame(width: 316)
 
-                            LiveRecordingMetersObservedView(meters: metersModel)
-
-                            if let muteTruthWarning, !muteTruthWarning.isEmpty {
-                                Text(muteTruthWarning)
-                                    .font(.caption2)
-                                    .foregroundStyle(DesktopDesignTokens.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityLabel(muteTruthWarning)
-                                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
-                            }
-                        }
-
-                        Divider()
-                    } else if let localRecordingStatus, localRecordingStatus.requiresAttention {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(localRecordingStatus.title, systemImage: localRecordingStatus.systemImage)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(CaptureControlView.color(for: localRecordingStatus.tone))
-                            if let detail = localRecordingStatus.detail {
-                                Text(detail)
-                                    .font(.caption2)
-                                    .foregroundStyle(DesktopDesignTokens.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(CaptureControlView.accessibilityLabel(for: localRecordingStatus))
-                        .accessibilityIdentifier("desktop-meeting-shell-local-recording-status")
-
-                        Divider()
-                    }
-
-                    popoverMicrophoneSection
-
-                    Divider()
-
-                    popoverAutoRecordRow
-
-                    Divider()
-
-                    popoverLocalCacheRow
-
-                    if attentionCustodyItemCount > 0 {
-                        Divider()
-                        popoverAttentionCustodySection
-                    }
+                ScrollView(.vertical, showsIndicators: true) {
+                    recordingPopoverBody
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: 316, height: 460)
             }
-            .frame(width: 316)
             .frame(maxHeight: 460)
             .task(id: controlModel.recordingNavigationRequest) {
                 guard let id = controlModel.selectedRecordingSessionID else { return }
@@ -743,6 +824,72 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("desktop-recording-control-popover")
+    }
+
+    private var recordingPopoverBody: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let activeSession = recordingStripSession {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 7) {
+                        Image(systemName: CaptureStatusItem.indicatorSystemImage(for: activeSession))
+                            .foregroundStyle(CaptureStatusItem.indicatorColor(for: activeSession))
+                        Text(CaptureStatusItem.statusLabel(for: activeSession))
+                            .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .semibold))
+                        Spacer()
+                    }
+
+                    LiveRecordingMetersObservedView(
+                        meters: metersModel,
+                        microphoneMuted: activeSession.state == .paused
+                    )
+
+                    if let muteTruthWarning, !muteTruthWarning.isEmpty {
+                        Text(muteTruthWarning)
+                            .font(.caption2)
+                            .foregroundStyle(DesktopDesignTokens.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityLabel(muteTruthWarning)
+                            .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
+                    }
+                }
+
+                Divider()
+            } else if let localRecordingStatus, localRecordingStatus.requiresAttention {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(localRecordingStatus.title, systemImage: localRecordingStatus.systemImage)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CaptureControlView.color(for: localRecordingStatus.tone))
+                    if let detail = localRecordingStatus.detail {
+                        Text(detail)
+                            .font(.caption2)
+                            .foregroundStyle(DesktopDesignTokens.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(CaptureControlView.accessibilityLabel(for: localRecordingStatus))
+                .accessibilityIdentifier("desktop-meeting-shell-local-recording-status")
+
+                Divider()
+            }
+
+            popoverMicrophoneSection
+
+            Divider()
+
+            popoverAutoRecordRow
+
+            Divider()
+
+            popoverLocalCacheRow
+
+            if attentionCustodyItemCount > 0 {
+                Divider()
+                popoverAttentionCustodySection
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var popoverMicrophoneSection: some View {
@@ -921,12 +1068,20 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                 identifier: "systemAudio.degraded.banner"
             )
         case .blocker(let title, let message, let isPermission):
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let combinedText: String = {
+                if trimmedTitle.isEmpty || message.lowercased().hasPrefix(trimmedTitle.lowercased()) {
+                    return message
+                }
+                return "\(trimmedTitle): \(message)"
+            }()
             contextualBannerChrome(
-                icon: "exclamationmark.circle.fill",
-                tint: isPermission ? DesktopDesignTokens.amber : DesktopDesignTokens.red,
-                text: "\(title): \(message)",
+                icon: isPermission ? "exclamationmark.circle.fill" : (trimmedTitle.isEmpty ? "info.circle.fill" : "exclamationmark.circle.fill"),
+                tint: isPermission ? DesktopDesignTokens.amber : (trimmedTitle.isEmpty ? DesktopDesignTokens.accent : DesktopDesignTokens.red),
+                text: combinedText,
                 actionTitle: isPermission ? GrafL10n.tr("shell.titlebar.setupAccess") : nil,
                 action: onPermissionRecovery,
+                onDismiss: isPermission ? nil : onDismissBlocker,
                 identifier: SystemAudioAccessibilityIdentifier.blockerBanner
             )
         case .permissionsMissing(let message):
@@ -957,6 +1112,7 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         actionTitle: String?,
         actionDisabled: Bool = false,
         action: @escaping () -> Void,
+        onDismiss: (() -> Void)? = nil,
         identifier: String
     ) -> some View {
         HStack(spacing: 10) {
@@ -975,6 +1131,22 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
                     .buttonStyle(DesktopWebButtonStyle(.secondary))
                     .controlSize(.small)
                     .disabled(actionDisabled)
+            }
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DesktopDesignTokens.muted)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(TitlebarCapsuleButtonStyle(
+                    cornerRadius: 6,
+                    baseFill: .clear,
+                    hoverFill: DesktopDesignTokens.text.opacity(0.08),
+                    pressedFill: DesktopDesignTokens.text.opacity(0.14)
+                ))
+                .help(GrafL10n.tr("common.close"))
+                .accessibilityLabel(GrafL10n.tr("common.close"))
             }
         }
         .padding(.horizontal, 14)
@@ -1489,7 +1661,8 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
         guard let startedAt = session.startedAt else {
             return RecordingElapsedFormat.text(seconds: 0)
         }
-        return RecordingElapsedFormat.text(seconds: Int(date.timeIntervalSince(startedAt)))
+        let end = session.stoppedAt ?? date
+        return RecordingElapsedFormat.text(seconds: Int(max(0, end.timeIntervalSince(startedAt))))
     }
 
     private var shellStrokeColor: Color {
@@ -1523,8 +1696,8 @@ public struct DesktopMeetingShellView<MeetingsWorkspace: View>: View {
 
 @MainActor
 private struct TitlebarNavigationCluster: View {
-    private static let buttonWidth: CGFloat = 26
-    private static let buttonHeight: CGFloat = 22
+    private static let buttonWidth: CGFloat = 28
+    private static let buttonHeight: CGFloat = 26
     private static let symbolSize: CGFloat = 12.5
 
     @ObservedObject var controller: EmbeddedCabinetNavigationController
@@ -1566,6 +1739,7 @@ private struct TitlebarNavigationCluster: View {
                     hint: GrafL10n.tr("cabinet.nav.reloadHint"),
                     symbol: "arrow.clockwise",
                     enabled: controller.canReload && !controller.isLoading,
+                    showsSpinner: controller.isLoading,
                     shortcut: .reload,
                     identifier: DesktopCabinetAccessibilityIdentifier.navigationReload,
                     action: controller.reload
@@ -1590,15 +1764,23 @@ private struct TitlebarNavigationCluster: View {
         hint: String,
         symbol: String,
         enabled: Bool,
+        showsSpinner: Bool = false,
         shortcut: DesktopCabinetNavigationShortcut,
         identifier: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: Self.symbolSize, weight: .medium))
-                .frame(width: Self.buttonWidth, height: Self.buttonHeight)
-                .contentShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous))
+            Group {
+                if showsSpinner {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: Self.symbolSize, weight: .medium))
+                }
+            }
+            .frame(width: Self.buttonWidth, height: Self.buttonHeight)
+            .contentShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous))
         }
         .buttonStyle(TitlebarNavigationButtonStyle(enabled: enabled))
         .disabled(!enabled)

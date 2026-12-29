@@ -1552,7 +1552,7 @@ def test_cabinet_rail_collapses_at_surface_breakpoint_without_resize_handler() -
         'shell.classList.contains("is-rail-pinned")',
         'const expandedMedia = window.matchMedia(',
         'shell.classList.contains("desktop-embedded")',
-        '"(min-width: 1121px)" : "(min-width: 981px)"',
+        '"(min-width: 900px)" : "(min-width: 981px)"',
         'expandedMedia.addEventListener("change", syncViewport)',
         'sessionStorage.getItem(railKey)',
         '"graf-settings-rail" : "graf-cabinet-rail"',

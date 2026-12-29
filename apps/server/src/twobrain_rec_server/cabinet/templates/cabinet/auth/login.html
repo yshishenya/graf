@@ -24,22 +24,22 @@
     </div>
     {% if embedded %}
     <section class="desktop-browser-auth-wait" data-desktop-browser-auth-panel hidden aria-live="polite">
-      <h2>Завершите вход в браузере</h2>
-      <p class="auth-subtitle" data-desktop-browser-auth-status>Мы открыли страницу входа в вашем браузере. GRAF откроется сам сразу после подтверждения.</p>
+      <h2>{{ _("Завершите вход в браузере", "Finish sign-in in your browser") }}</h2>
+      <p class="auth-subtitle" data-desktop-browser-auth-status>{{ _("Мы открыли страницу входа в вашем браузере. GRAF откроется сам сразу после подтверждения.", "We opened the sign-in page in your browser. GRAF will open automatically once confirmed.") }}</p>
       <details class="desktop-browser-auth-manual-disclosure">
-        <summary>Не открылось? Ввести код вручную</summary>
+        <summary>{{ _("Не открылось? Ввести код вручную", "Didn't open? Enter code manually") }}</summary>
         <form class="auth-form desktop-browser-auth-manual-form" data-desktop-browser-auth-manual-form>
           <label>
-            6-значный код из браузера
+            {{ _("6-значный код из браузера", "6-digit code from your browser") }}
             <input name="manual_code" type="text" inputmode="numeric" pattern="[0-9\s-]{6,9}" maxlength="9" placeholder="123 456" autocomplete="one-time-code" data-desktop-browser-auth-code-input>
           </label>
           <div class="desktop-browser-auth-actions">
-            <button class="primary" type="submit">Подтвердить код</button>
+            <button class="primary" type="submit">{{ _("Подтвердить код", "Verify code") }}</button>
           </div>
         </form>
       </details>
       <div class="desktop-browser-auth-actions">
-        <button class="button quiet" type="button" data-desktop-browser-auth-cancel>Отмена</button>
+        <button class="button quiet" type="button" data-desktop-browser-auth-cancel>{{ _("Отмена", "Cancel") }}</button>
       </div>
     </section>
     {% endif %}

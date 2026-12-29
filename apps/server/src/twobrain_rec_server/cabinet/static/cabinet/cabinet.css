@@ -1531,7 +1531,7 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
 .auth-panel {
   --auth-content-width: min(100%, 448px);
   width: min(520px, 100%);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-card);
   background: var(--panel);
   padding: 24px;
@@ -1556,6 +1556,21 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
   display: grid;
   justify-items: center;
   gap: 9px;
+}
+.auth-locale-switch {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+}
+.auth-locale-switch .mini-link {
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  font-size: var(--font-size-caption);
+  color: var(--muted);
+}
+.auth-locale-switch .mini-link:hover {
+  color: var(--text);
+  background: var(--surface-2);
 }
 .brand-wordmark--auth {
   width: 136px;
@@ -1586,7 +1601,7 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
 .auth-actions > *:nth-child(4), .email-mode > *:nth-child(4), .auth-form > *:nth-child(4) { animation-delay: .075s; }
 .auth-provider {
   min-height: 44px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
@@ -1604,12 +1619,12 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
   color: var(--subtle);
   pointer-events: none;
   background: var(--surface);
-  border-color: var(--line);
+  border-color: var(--line-soft);
 }
 .provider-mark {
   width: 28px;
   height: 28px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
   background: var(--surface-3);
   color: var(--text);
@@ -1622,7 +1637,7 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
 .auth-provider[aria-disabled="true"] .provider-mark {
   color: var(--subtle);
   background: var(--surface-3);
-  border-color: var(--line);
+  border-color: var(--line-soft);
 }
 .auth-divider {
   display: grid;
@@ -1632,10 +1647,10 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
   color: var(--subtle);
   font-size: var(--font-size-helper);
 }
-.auth-divider::before, .auth-divider::after { content: ""; height: 1px; background: var(--line); }
+.auth-divider::before, .auth-divider::after { content: ""; height: 1px; background: var(--line-soft); }
 .auth-form { display: grid; gap: 10px; }
 .auth-form label { display: grid; gap: 7px; color: var(--muted); font-size: var(--font-size-helper); font-weight: 750; }
-.auth-form input { min-height: 44px; border-color: var(--line); background: var(--surface-2); }
+.auth-form input { min-height: 44px; border-color: var(--line-soft); background: var(--surface-2); }
 .auth-form .primary {
   min-height: 44px;
   background: var(--accent-solid);
@@ -1657,7 +1672,7 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-card);
   background:
     linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--green) 6%, transparent)),
@@ -1686,7 +1701,7 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
   width: min(360px, calc(100% - 48px));
 }
 .auth-download--browser > span { min-width: 0; }
-@media (max-width: 900px) {
+@media (max-width: 1360px) {
   .auth-page {
     align-content: center;
     overflow: auto;
@@ -4344,7 +4359,7 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
   gap: 2px;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 899px) {
   .app-shell.desktop-embedded {
     grid-template-columns: var(--app-rail-width) minmax(0, 1fr);
   }
@@ -4354,11 +4369,11 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
     min-width: var(--app-rail-width);
     padding: 8px 6px;
     overflow: hidden;
+    scrollbar-gutter: auto;
     box-shadow: none;
   }
   .desktop-embedded.is-rail-pinned .sidebar {
     width: var(--app-sidebar-width);
-    box-shadow: var(--shadow-popover);
   }
   .app-shell.desktop-embedded.is-rail-pinned .cabinet-sidebar-header {
     padding: 0 2px 0 10px;
@@ -4452,6 +4467,11 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
     width: 40px;
     min-width: 40px;
     padding: 0;
+  }
+}
+@media (max-width: 640px) {
+  .desktop-embedded.is-rail-pinned .sidebar {
+    box-shadow: var(--shadow-popover);
   }
 }
 
@@ -6118,24 +6138,6 @@ html:not([data-cabinet-js="ready"]) .detail-page-main:not([data-processing-repla
 }
 
 [data-local-notification-status]:empty { display: none; }
-html[data-theme="dark"] .app-shell[data-active-nav="settings"] {
-  --bg: #1c1f20; --panel: #1c1f20;
-  --surface: #242729; --surface-2: #242729; --surface-3: #2a2d2f;
-  --line: #84898d; --line-soft: rgba(255, 255, 255, .09);
-  --text: #fefefe; --muted: #a6a9ad; --subtle: #a6a9ad;
-  --accent: #b4abfd; --accent-solid: #9487fb; --accent-hover: #a59afc; --accent-foreground: #161819;
-  --focus-ring: #b4abfd;
-}
-@media (prefers-color-scheme: dark) {
-  html:not([data-theme]) .app-shell[data-active-nav="settings"] {
-    --bg: #1c1f20; --panel: #1c1f20;
-    --surface: #242729; --surface-2: #242729; --surface-3: #2a2d2f;
-    --line: #84898d; --line-soft: rgba(255, 255, 255, .09);
-    --text: #fefefe; --muted: #a6a9ad; --subtle: #a6a9ad;
-    --accent: #b4abfd; --accent-solid: #9487fb; --accent-hover: #a59afc; --accent-foreground: #161819;
-    --focus-ring: #b4abfd;
-  }
-}
 
 .app-shell[data-active-nav="settings"] .cabinet-workspace-header { display: none; }
 .app-shell[data-active-nav="settings"] .cabinet-sidebar-nav--settings { gap: 2px; }
@@ -6145,8 +6147,8 @@ html[data-theme="dark"] .app-shell[data-active-nav="settings"] {
   html[data-cabinet-js="ready"] .app-shell[data-active-nav="settings"].is-rail-pinned .cabinet-rail-toggle { display: none; }
 }
 
-.app-shell[data-active-nav="settings"] .cabinet-main { background: var(--panel); }
-.app-shell[data-active-nav="settings"] .sidebar { background: var(--surface-2); }
+.app-shell[data-active-nav="settings"] .cabinet-main { background: var(--bg); }
+.app-shell[data-active-nav="settings"] .sidebar { background: var(--panel); border-right: 1px solid var(--line-soft); }
 .app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item { min-height: 36px; border-radius: var(--radius-xs); font-size: var(--font-size-body-compact); }
 .app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item.is-selected { background: var(--surface-3); color: var(--text); font-weight: 600; box-shadow: none; }
 .app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item.is-selected::before { display: none; }
@@ -6598,8 +6600,11 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
 .sharing-access-list small { display:block; font-size:var(--font-size-helper); line-height:1.5; }
 .summary-share-dialog .sharing-access-list select { width:fit-content; max-width:100%; min-width:0; min-height:36px; }
 .summary-share-dialog .sharing-access-list .share-viewer-row > button { min-height:36px; padding:8px 10px; }
-.summary-share-dialog [data-sharing-people] { display:grid; max-height:200px; overflow:auto; }
-.summary-share-dialog [data-sharing-people] button { padding:10px; text-align:left; overflow-wrap:anywhere; }
+.summary-share-dialog [data-sharing-people] { display:grid; gap:4px; max-height:200px; overflow:auto; padding:4px; border:1px solid var(--line-soft); border-radius:10px; background:var(--surface-2); }
+.summary-share-dialog [data-sharing-people][hidden] { display:none; }
+.summary-share-dialog [data-sharing-people] button { padding:8px 10px; border-radius:7px; border:0; background:transparent; color:var(--text); text-align:left; overflow-wrap:anywhere; cursor:pointer; }
+.summary-share-dialog [data-sharing-people] button:hover { background:var(--surface-3); }
+.shared-with-me-topbar .page-title h1 { font-size: var(--font-size-page-title); font-weight: 650; color: var(--text); }
 
 /* Единое окно подтверждения: общий вид с окном удаления, кнопка действия справа. */
 .confirm-dialog__message { white-space: pre-line; }
@@ -7043,13 +7048,15 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
 }
 .cabinet-control-disclosure > .icon-button,
 .cabinet-filter-reset.icon-button,
-.cabinet-list-controls .manual-upload-trigger {
+.cabinet-list-controls .manual-upload-trigger,
+.desktop-embedded .cabinet-list-controls .manual-upload-trigger {
   position: relative;
   width: 32px;
   min-width: 32px;
   height: 32px;
   min-height: 32px;
   padding: 0;
+  margin-left: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -7104,6 +7111,9 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
   border-bottom: 1px solid var(--line-soft);
   border-radius: 0;
   position: relative;
+}
+.meeting-row.cabinet-row:has([data-meeting-open]) {
+  cursor: pointer;
 }
 .meeting-row.cabinet-row:last-child {
   border-bottom: 0;
@@ -7207,22 +7217,7 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
   gap: 6px;
 }
 @media (hover: hover) and (pointer: fine) {
-  .meeting-row .row-delete-form {
-    display: none;
-  }
-  .meeting-row:has(.row-delete):hover .meeting-date,
-  .meeting-row:has(.row-delete):focus-within .meeting-date {
-    display: none;
-  }
-  .meeting-row:has(.row-delete):hover .row-delete-form,
-  .meeting-row:has(.row-delete):focus-within .row-delete-form {
-    display: grid;
-    width: 28px;
-    opacity: 1;
-    pointer-events: auto;
-  }
-  /* Keep local actions anchored in flow when hover reveals the delete button over the date slot. */
-  .meeting-row.cabinet-row.is-local-recording .row-delete-form {
+  .meeting-row.cabinet-row .row-delete-form {
     position: absolute;
     right: 8px;
     top: 50%;
@@ -7233,13 +7228,12 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
     opacity: 0;
     pointer-events: none;
   }
-  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):hover .meeting-date,
-  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):focus-within .meeting-date {
-    display: block;
+  .meeting-row.cabinet-row:has(.row-delete):hover .meeting-date,
+  .meeting-row.cabinet-row:has(.row-delete):focus-within .meeting-date {
     visibility: hidden;
   }
-  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):hover .row-delete-form,
-  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):focus-within .row-delete-form {
+  .meeting-row.cabinet-row:has(.row-delete):hover .row-delete-form,
+  .meeting-row.cabinet-row:has(.row-delete):focus-within .row-delete-form {
     visibility: visible;
     opacity: 1;
     pointer-events: auto;
@@ -7815,6 +7809,34 @@ html[data-cabinet-js="ready"] .app-shell.desktop-embedded[data-cabinet-shell]:ha
   height: 13px;
   color: var(--muted);
 }
+.detail-page-main .summary-language-select {
+  width: auto;
+  max-width: 196px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 28px 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%238c8c98' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.detail-page-main .summary-language-select:hover:not(:disabled) {
+  background-color: var(--surface-2);
+  border-color: var(--line);
+}
+.detail-page-main .summary-language-select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 
 /* Выпадающее меню выбора шаблона итогов */
 .summary-format-popover {
@@ -8059,7 +8081,7 @@ html[data-cabinet-js="ready"] .app-shell.desktop-embedded[data-cabinet-shell]:ha
 .detail-page-main .transcript-search[hidden] {
   display: none !important;
 }
-@media (min-width: 1240px) {
+@media (min-width: 1320px) {
   /* На широком полотне карточка поиска парит в свободном левом поле как в Krisp, не сдвигая первую реплику вниз */
   .detail-page-main .transcript-search {
     position: fixed;
@@ -8479,6 +8501,8 @@ html[data-cabinet-js="ready"] .app-shell.desktop-embedded[data-cabinet-shell]:ha
   line-height: 1.3;
 }
 .meeting-actions-menu .meeting-actions-divider {
+  height: 0;
+  background: transparent;
   margin: 4px 4px;
   border-top: 1px solid var(--line-soft);
 }
@@ -8492,8 +8516,8 @@ dialog:is(.share-dialog, .content-export-dialog, .meeting-details-dialog, .manua
   box-shadow: var(--shadow-dialog);
   padding: 0;
 }
-dialog:is(.delete-dialog, .confirm-dialog, .playback-shortcuts-dialog, .playback-interval-dialog) {
-  width: min(408px, calc(100vw - 32px));
+dialog:is(.delete-dialog, .confirm-dialog, .playback-shortcuts-dialog, .playback-interval-dialog, .demo-share-dialog) {
+  width: min(420px, calc(100vw - 32px));
   border: 1px solid var(--line-soft);
   border-radius: 14px;
   background: var(--surface);
@@ -8501,9 +8525,39 @@ dialog:is(.delete-dialog, .confirm-dialog, .playback-shortcuts-dialog, .playback
   box-shadow: var(--shadow-dialog);
   padding: 20px;
 }
-dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog, .delete-dialog, .confirm-dialog, .playback-shortcuts-dialog, .playback-interval-dialog)::backdrop {
+dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog, .delete-dialog, .confirm-dialog, .playback-shortcuts-dialog, .playback-interval-dialog, .demo-share-dialog)::backdrop {
   background: var(--overlay-backdrop);
   backdrop-filter: blur(2px);
+}
+.cabinet-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.cabinet-dialog__head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.demo-share-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.demo-share-row strong {
+  color: var(--text);
+}
+.cabinet-dialog__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .summary-share-dialog::backdrop {
   background: transparent;
@@ -9144,6 +9198,9 @@ html[data-theme="light"] .content-export-scope-pill.is-active {
 }
 .manual-upload-fields {
   padding: 14px 20px 0;
+}
+.meeting-details-dialog__surface .manual-upload-fields {
+  padding: 0;
 }
 .manual-upload-actions {
   padding: 16px 20px 18px;
@@ -10725,30 +10782,18 @@ html[data-theme="light"] :is(.settings-page, .calendar-settings) .calendar-disco
   max-width: 620px;
   padding: 2px 0 6px;
 }
-.settings-page .settings-control-row.settings-timezone-row {
+.settings-page .settings-control-row.settings-timezone-row,
+.settings-page .settings-control-row.account-locale-row,
+.settings-page .settings-control-row.account-transcription-language-row,
+.settings-page .settings-control-row.account-summary-language-row {
   grid-template-columns: minmax(0, 1fr) minmax(220px, 296px);
   align-items: center;
 }
-.settings-page .settings-control-row.account-locale-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-.account-static-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 0 11px;
-  border-radius: 6px;
-  background: var(--surface);
-  border: 1px solid var(--line-soft);
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
-}
 @media (max-width: 540px) {
   .settings-page .settings-control-row.settings-timezone-row,
-  .settings-page .settings-control-row.account-locale-row {
+  .settings-page .settings-control-row.account-locale-row,
+  .settings-page .settings-control-row.account-transcription-language-row,
+  .settings-page .settings-control-row.account-summary-language-row {
     grid-template-columns: 1fr;
     justify-items: start;
   }
@@ -11770,7 +11815,6 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 .hotkey-settings-section {
   display: grid;
   gap: 12px;
-  margin-bottom: 12px;
 }
 .hotkey-settings-section[hidden] {
   display: none;
@@ -11820,9 +11864,9 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   background: var(--surface-3);
 }
 .hotkey-recorder:focus-visible {
-  outline: none;
-  border-color: #7056e9;
-  box-shadow: 0 0 0 3px rgba(112, 86, 233, 0.22);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-color: var(--accent-solid);
 }
 .hotkey-recorder.is-capturing {
   border-color: #7056e9;
@@ -11897,7 +11941,7 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   height: 8px;
   margin-top: 5px;
   border-radius: 50%;
-  background: #22a06b;
+  background: var(--green);
 }
 .hotkey-feedback[data-tone="muted"] {
   padding: 2px 2px 0;
@@ -12340,11 +12384,18 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 .demo-player-dock {
   position: sticky;
   bottom: 0;
+  margin: 16px -24px -24px;
   background: var(--panel);
   border-top: 1px solid var(--line-soft);
-  padding: 12px 20px;
+  padding: 12px 24px;
   display: grid;
   gap: 8px;
+}
+@media (max-width: 720px) {
+  .demo-player-dock {
+    margin: 16px -16px -18px;
+    padding: 12px 16px;
+  }
 }
 .demo-player-top {
   display: flex;
@@ -12884,17 +12935,37 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   display: none;
 }
 
-.settings-page .recording-microphone-row {
+.recording-settings-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+}
+
+.settings-page .settings-control-row.recording-microphone-row,
+.settings-page .settings-control-row.recording-microphone-row:has(select) {
   max-width: none;
   width: 100%;
-  grid-template-columns: minmax(0, 1fr) 240px;
+  min-height: 0;
+  padding-block: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+}
+
+.settings-page .settings-control-row.recording-microphone-row select {
+  width: 100%;
 }
 
 .recording-microphone-note {
-  margin: 8px 0 0;
+  margin: 0;
   color: var(--amber);
   font-size: var(--font-size-helper);
   line-height: var(--line-height-helper);
+}
+
+.recording-microphone-note[data-tone="ok"] {
+  color: var(--green);
 }
 
 .recording-local-cache-summary,
@@ -12907,6 +12978,7 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 
 .recording-local-cache-summary {
   color: var(--text);
+  font-size: var(--font-size-body-compact);
 }
 
 .recording-local-cache-warning {
@@ -12914,7 +12986,58 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 }
 
 @media (max-width: 640px) {
-  .settings-page .recording-microphone-row {
+  .settings-page .settings-control-row.recording-microphone-row,
+  .settings-page .settings-control-row.recording-microphone-row:has(select) {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Плавающая панель массовых действий: не сдвигает список встреч при выборе строк. */
+.cabinet-workspace .meeting-toolbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 20px;
+  padding-inline: 12px;
+  z-index: 28;
+  justify-content: center;
+  pointer-events: none;
+  margin: 0;
+}
+.cabinet-workspace .selection-toolbar {
+  pointer-events: auto;
+  max-width: calc(100vw - 24px);
+  min-height: 44px;
+  padding: 6px 10px 6px 14px;
+  gap: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  box-shadow: var(--shadow-dialog);
+}
+@media (max-width: 640px) {
+  .cabinet-workspace .selection-toolbar {
+    border-radius: var(--radius-card);
+    padding: 8px 12px;
+  }
+}
+.agent-cmd-bar .agent-copy-error {
+  font-size: var(--font-size-helper);
+  color: var(--danger);
+}
+/* Кнопка загрузки в списке встреч остаётся компактной иконкой 32x32 на всех ширинах, как фильтр и сортировка. */
+@media (max-width: 899px) {
+  .app-shell.desktop-embedded .cabinet-list-controls .manual-upload-trigger {
+    width: 32px;
+    min-width: 32px;
+    padding: 0;
+    margin-left: 0;
+  }
+  .app-shell.desktop-embedded .cabinet-list-controls .manual-upload-trigger > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
   }
 }

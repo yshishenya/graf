@@ -260,8 +260,8 @@
         const save = document.createElement("button");
         save.className = "button quiet upload-activity-action";
         save.type = "button";
-        save.textContent = "Сохранить аудио";
-        save.setAttribute("aria-label", `Сохранить аудио ${displayTitle}`);
+        save.textContent = tr("local.save_audio", "Сохранить аудио");
+        save.setAttribute("aria-label", tr("local.save_audio_aria", "Сохранить аудио {title}", { title: displayTitle }));
         save.dataset.grafLocalRecordingAction = "save";
         save.dataset.grafLocalRecordingId = item.id;
         actions.append(save);

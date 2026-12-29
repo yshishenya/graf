@@ -1371,9 +1371,11 @@ def _render_meeting_list_region(
         list_content = f'<ol class="meeting-list" role="list" aria-label="{meetings_aria}">{rows}</ol>'
     else:
         if has_refinement:
+            reset_href = "/desktop/meetings" if embedded else "/meetings"
             list_content = (
                 f'<div class="empty-state"><strong>{escape(t("Ничего не найдено", "No meetings found"))}</strong>'
-                f'<span>{escape(t("Измените запрос или сбросьте фильтры.", "Try a different query or reset filters."))}</span></div>'
+                f'<span>{escape(t("Измените запрос или сбросьте фильтры.", "Try a different query or reset filters."))}</span>'
+                f'<span class="empty-state__actions"><a class="button quiet" href="{reset_href}" data-filter-reset>{escape(t("Сбросить фильтры", "Reset filters"))}</a></span></div>'
             )
         else:
             list_content = _render_meeting_list_empty(embedded=embedded)

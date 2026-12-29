@@ -341,8 +341,12 @@ public final class DesktopPermissionCompanionController: ObservableObject {
         let contentView = makeContentHostingView()
 
         let width = Self.panelWidth
-        let height = Self.panelHeight(for: snapshot)
+        contentView.frame = NSRect(x: 0, y: 0, width: width, height: Self.panelHeight(for: snapshot))
+        contentView.layoutSubtreeIfNeeded()
+        let measuredHeight = contentView.fittingSize.height
         let screen = anchorScreen ?? NSApp.mainWindow?.screen ?? NSScreen.main
+        let maxHeight = (screen?.visibleFrame.height ?? 760) - 48
+        let height = min(maxHeight, max(Self.panelHeight(for: snapshot), measuredHeight))
         let frame = Self.companionFrame(width: width, height: height, on: screen)
 
         if let existing = panel {
@@ -491,16 +495,14 @@ private struct DesktopPermissionCompanionCardView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(DesktopDesignTokens.muted)
                     Button(GrafL10n.format("onboarding.companion.returnToApp", ["app": snapshot.applicationName]), action: onReturnToApp)
-                        .buttonStyle(DesktopWebButtonStyle(.primary))
-                        .frame(maxWidth: .infinity)
+                        .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                 } else if snapshot.state == .stale && snapshot.step == .systemAudio {
                     Text(GrafL10n.format("onboarding.companion.staleRestart", ["app": snapshot.applicationName]))
                         .font(.system(size: 12))
                         .foregroundStyle(DesktopDesignTokens.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     Button(GrafL10n.format("onboarding.restart", ["app": snapshot.applicationName]), action: onRestart)
-                        .buttonStyle(DesktopWebButtonStyle(.primary))
-                        .frame(maxWidth: .infinity)
+                        .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                         .disabled(!snapshot.restartAvailable)
                 } else {
                     DesktopPermissionVisualGuideView(
@@ -534,8 +536,7 @@ private struct DesktopPermissionCompanionCardView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         if snapshot.state == .unknown {
                             Button(GrafL10n.tr("onboarding.companion.requestAccess"), action: onRetryRequest)
-                                .buttonStyle(DesktopWebButtonStyle(.primary))
-                                .frame(maxWidth: .infinity)
+                                .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                         }
                     }
 
@@ -554,9 +555,13 @@ private struct DesktopPermissionCompanionCardView: View {
                                 Button(GrafL10n.tr("onboarding.companion.revealInFinder"), action: onRevealInFinder)
                             }
                         } label: {
-                            Text(GrafL10n.tr("onboarding.companion.more"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(DesktopDesignTokens.muted)
+                            HStack(spacing: 4) {
+                                Text(GrafL10n.tr("onboarding.companion.more"))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(DesktopDesignTokens.muted)
                         }
                         .menuStyle(.borderlessButton)
                         .fixedSize()

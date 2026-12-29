@@ -41,6 +41,7 @@ struct WindowsTray::Impl {
 
     struct MenuStyle {
         std::shared_ptr<void> font;
+        std::shared_ptr<void> boldFont;
         int dpi = 96, maxWidth = 640;
         COLORREF background = 0, text = 0, muted = 0, selected = 0, selectedText = 0, line = 0;
         int scale(int value) const noexcept { return MulDiv(value, dpi, 96); }
@@ -58,6 +59,9 @@ struct WindowsTray::Impl {
 
     HWND window = nullptr;
     HICON icon = nullptr;
+    HICON badgedIcon = nullptr;
+    bool hasBadgeColor = false;
+    COLORREF badgedColor = 0;
     UINT taskbarCreated = 0;
     bool registered = false;
     InteractionPermitState interaction;
@@ -181,7 +185,19 @@ struct WindowsTray::Impl {
         desktopSubscription = nullptr;
         nextDesktopHook = nullptr;
     }
-    ~Impl() { cleanupInteraction(); }
+    void releaseBadgedIcon() noexcept {
+        if (badgedIcon) {
+            DestroyIcon(badgedIcon);
+            badgedIcon = nullptr;
+        }
+        hasBadgeColor = false;
+        badgedColor = 0;
+    }
+
+    ~Impl() {
+        cleanupInteraction();
+        releaseBadgedIcon();
+    }
     // Тема приходит из оболочки: меню рисуется её кистями, а не системными.
     bool isDark = true;
     std::vector<std::unique_ptr<MenuItem>> menuItems;
@@ -321,6 +337,7 @@ struct WindowsTray::Impl {
         if (message == WM_DESTROY) {
             self->cleanupInteraction();
             self->removeIcon();
+            self->releaseBadgedIcon();
             return 0;
         }
         if (message == WM_NCDESTROY) {
@@ -331,14 +348,111 @@ struct WindowsTray::Impl {
     }
 
 
-    // Кисти берутся из палитры оболочки: меню обязано совпадать с окном.
+    // Кисти берутся из палитры оболочки с учётом альфа-канала: меню обязано совпадать с окном.
     static COLORREF colorOf(const wchar_t* key, COLORREF fallback, bool dark) {
-        for (const auto& entry : shellPaletteEntries()) {
-            if (std::wcscmp(entry.key, key) != 0) continue;
-            const auto value = shellPaletteColor(entry, dark);
-            return RGB((value.rgb >> 16) & 0xFF, (value.rgb >> 8) & 0xFF, value.rgb & 0xFF);
+        const std::uint32_t fallbackRgb =
+            (static_cast<std::uint32_t>(GetRValue(fallback)) << 16) |
+            (static_cast<std::uint32_t>(GetGValue(fallback)) << 8) |
+            static_cast<std::uint32_t>(GetBValue(fallback));
+        const auto rgb = shellPaletteBlendedRgb(key, L"GrafPanelBrush", dark, fallbackRgb);
+        return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    }
+
+    static HICON createBadgedIcon(HICON baseIcon, COLORREF dotColor) noexcept {
+        if (!baseIcon) return nullptr;
+        const int size = (std::max)(16, GetSystemMetrics(SM_CXSMICON) * 2);
+        BITMAPV5HEADER bi{};
+        bi.bV5Size = sizeof(bi);
+        bi.bV5Width = size;
+        bi.bV5Height = -size;
+        bi.bV5Planes = 1;
+        bi.bV5BitCount = 32;
+        bi.bV5Compression = BI_BITFIELDS;
+        bi.bV5RedMask = 0x00FF0000;
+        bi.bV5GreenMask = 0x0000FF00;
+        bi.bV5BlueMask = 0x000000FF;
+        bi.bV5AlphaMask = 0xFF000000;
+        void* bits = nullptr;
+        HDC screenDc = GetDC(nullptr);
+        if (!screenDc) return nullptr;
+        HBITMAP colorBmp = CreateDIBSection(screenDc, reinterpret_cast<BITMAPINFO*>(&bi),
+                                            DIB_RGB_COLORS, &bits, nullptr, 0);
+        const std::size_t maskStride = static_cast<std::size_t>(((size + 15) / 16) * 2);
+        std::vector<BYTE> maskBits(maskStride * static_cast<std::size_t>(size), 0);
+        HBITMAP maskBmp = CreateBitmap(size, size, 1, 1, maskBits.data());
+        HDC memDc = colorBmp ? CreateCompatibleDC(screenDc) : nullptr;
+        ReleaseDC(nullptr, screenDc);
+        if (!colorBmp || !maskBmp || !memDc || !bits) {
+            if (memDc) DeleteDC(memDc);
+            if (colorBmp) DeleteObject(colorBmp);
+            if (maskBmp) DeleteObject(maskBmp);
+            return nullptr;
         }
-        return fallback;
+        auto* pixels = static_cast<std::uint32_t*>(bits);
+        std::fill_n(pixels, static_cast<std::size_t>(size) * static_cast<std::size_t>(size), 0U);
+        const auto oldBmp = SelectObject(memDc, colorBmp);
+        DrawIconEx(memDc, 0, 0, baseIcon, size, size, 0, nullptr, DI_NORMAL);
+        SelectObject(memDc, oldBmp);
+        DeleteDC(memDc);
+
+        const double radius = size * 0.22;
+        const double haloRadius = radius + (std::max)(1.5, size * 0.06);
+        const double cx = size - haloRadius - 0.5;
+        const double cy = size - haloRadius - 0.5;
+        const std::uint32_t dotPixel = 0xFF000000U |
+            (static_cast<std::uint32_t>(GetRValue(dotColor)) << 16) |
+            (static_cast<std::uint32_t>(GetGValue(dotColor)) << 8) |
+            static_cast<std::uint32_t>(GetBValue(dotColor));
+        const std::uint32_t haloPixel = 0xFF17181BU;
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const double dx = (x + 0.5) - cx;
+                const double dy = (y + 0.5) - cy;
+                const double dist2 = dx * dx + dy * dy;
+                if (dist2 <= radius * radius) {
+                    pixels[y * size + x] = dotPixel;
+                } else if (dist2 <= haloRadius * haloRadius) {
+                    pixels[y * size + x] = haloPixel;
+                }
+            }
+        }
+        ICONINFO ii{};
+        ii.fIcon = TRUE;
+        ii.hbmColor = colorBmp;
+        ii.hbmMask = maskBmp;
+        HICON result = CreateIconIndirect(&ii);
+        DeleteObject(colorBmp);
+        DeleteObject(maskBmp);
+        return result;
+    }
+
+    HICON resolvedTrayIcon() noexcept {
+        bool wantBadge = false;
+        COLORREF color = 0;
+        if (snapshot.state == SessionState::recording) {
+            wantBadge = true;
+            color = RGB(235, 58, 65);
+        } else if (snapshot.state == SessionState::paused || snapshot.state == SessionState::degraded) {
+            wantBadge = true;
+            color = RGB(240, 167, 66);
+        } else if (snapshot.state == SessionState::starting || snapshot.state == SessionState::stopping ||
+                   snapshot.state == SessionState::finalizing) {
+            wantBadge = true;
+            color = RGB(112, 86, 233);
+        }
+        if (!wantBadge) {
+            releaseBadgedIcon();
+            return icon;
+        }
+        if (!badgedIcon || !hasBadgeColor || badgedColor != color) {
+            releaseBadgedIcon();
+            badgedIcon = createBadgedIcon(icon, color);
+            if (badgedIcon) {
+                hasBadgeColor = true;
+                badgedColor = color;
+            }
+        }
+        return badgedIcon ? badgedIcon : icon;
     }
 
     static std::shared_ptr<MenuStyle> prepareMenuStyle(POINT point, HWND menuWindow, bool dark,
@@ -367,6 +481,11 @@ struct WindowsTray::Impl {
         const auto font = CreateFontIndirectW(&metrics.lfMenuFont);
         if (!font) return {};
         style->font = std::shared_ptr<void>(font, [](void* value) { DeleteObject(static_cast<HFONT>(value)); });
+        auto boldLog = metrics.lfMenuFont;
+        boldLog.lfWeight = FW_SEMIBOLD;
+        if (const auto bold = CreateFontIndirectW(&boldLog)) {
+            style->boldFont = std::shared_ptr<void>(bold, [](void* value) { DeleteObject(static_cast<HFONT>(value)); });
+        }
         HIGHCONTRASTW contrast{}; contrast.cbSize = sizeof(contrast);
         if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)) return {};
         const bool highContrast = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
@@ -447,13 +566,31 @@ struct WindowsTray::Impl {
             DeleteObject(line);
             return;
         }
-        const auto background = CreateSolidBrush(selected ? style.selected : style.background);
+        const auto background = CreateSolidBrush(style.background);
         FillRect(draw->hDC, &draw->rcItem, background);
         DeleteObject(background);
+        if (selected) {
+            RECT pill = draw->rcItem;
+            pill.left += style.scale(4);
+            pill.right -= style.scale(4);
+            pill.top += style.scale(1);
+            pill.bottom -= style.scale(1);
+            const auto selBrush = CreateSolidBrush(style.selected);
+            const auto selPen = CreatePen(PS_SOLID, 1, style.selected);
+            const auto oldB = SelectObject(draw->hDC, selBrush);
+            const auto oldP = SelectObject(draw->hDC, selPen);
+            const int radius = style.scale(10);
+            RoundRect(draw->hDC, pill.left, pill.top, pill.right, pill.bottom, radius, radius);
+            SelectObject(draw->hDC, oldP);
+            SelectObject(draw->hDC, oldB);
+            DeleteObject(selPen);
+            DeleteObject(selBrush);
+        }
         SetBkMode(draw->hDC, TRANSPARENT);
         const COLORREF text = selected ? style.selectedText : item->disabled ? style.muted : style.text;
         SetTextColor(draw->hDC, text);
-        auto font = static_cast<HFONT>(style.font.get());
+        const bool isDefault = (draw->itemState & ODS_DEFAULT) != 0 && style.boldFont;
+        auto font = static_cast<HFONT>(isDefault ? style.boldFont.get() : style.font.get());
         const auto previous = SelectObject(draw->hDC, font);
         RECT text_rect = draw->rcItem;
         text_rect.left += style.scale(16);
@@ -510,8 +647,10 @@ struct WindowsTray::Impl {
         addItem(menu, L"", 0, true);
         addItem(menu, std::wstring(AppStrings::Text(StringId::CommonOpenGraf)), kOpenCommand, false);
         SetMenuDefaultItem(menu, kOpenCommand, FALSE);
-        addItem(menu, std::wstring(AppStrings::Text(snapshot.state == SessionState::failed
-            ? StringId::TrayRetryRecording : StringId::CommonStartRecording)), kStartCommand, false, !actions.start || !startHandler);
+        if (!isCaptureState(snapshot.state)) {
+            addItem(menu, std::wstring(AppStrings::Text(snapshot.state == SessionState::failed
+                ? StringId::TrayRetryRecording : StringId::CommonStartRecording)), kStartCommand, false, !actions.start || !startHandler);
+        }
         if (pauseResumeHandler && (snapshot.state == SessionState::recording || snapshot.state == SessionState::paused)) {
             addItem(menu, std::wstring(AppStrings::Text(snapshot.state == SessionState::paused
                 ? StringId::CommonUnmuteMicrophone : StringId::CommonMuteMicrophone)),
@@ -591,14 +730,14 @@ struct WindowsTray::Impl {
         dest[out] = L'\0';
     }
 
-    NOTIFYICONDATAW iconData() const noexcept {
+    NOTIFYICONDATAW iconData() noexcept {
         NOTIFYICONDATAW data{};
         data.cbSize = sizeof(data);
         data.hWnd = window;
         data.uID = kIconId;
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = kTrayMessage;
-        data.hIcon = icon;
+        data.hIcon = resolvedTrayIcon();
         if (snapshot.state == SessionState::paused) {
             copyToTipBuffer(data.szTip, AppStrings::Text(StringId::TrayTooltipMuted));
         } else if (snapshot.statusText.empty()) {

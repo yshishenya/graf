@@ -62,6 +62,8 @@ private:
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT handleMessage(UINT message, WPARAM wParam, LPARAM lParam);
     void paint(HDC hdc);
+    void paintButton(const DRAWITEMSTRUCT* item);
+    void createFonts();
     void layoutButtons();
     void updateThemeBrushes();
 

@@ -253,16 +253,18 @@ struct CompactLiveMetersObservedView: View {
 
 struct LiveRecordingMetersObservedView: View {
     @ObservedObject var meters: RecordingMetersModel
+    var microphoneMuted: Bool = false
 
     var body: some View {
         if CaptureControlView.shouldShowMeters(for: meters.levels) {
-            LiveRecordingMetersView(recordingLevels: meters.levels)
+            LiveRecordingMetersView(recordingLevels: meters.levels, microphoneMuted: microphoneMuted)
         }
     }
 }
 
 struct LiveRecordingMetersView: View {
     let recordingLevels: LiveRecordingLevels
+    var microphoneMuted: Bool = false
     private var now: Date { Date() }
 
     var body: some View {
@@ -289,9 +291,9 @@ struct LiveRecordingMetersView: View {
                 meterRow(
                     title: SystemAudioStatusLabels.microphoneTitle,
                     detail: microphoneDetail,
-                    icon: "mic.fill",
-                    level: microphoneLevel,
-                    isLive: microphoneIsLive,
+                    icon: microphoneMuted ? "mic.slash.fill" : "mic.fill",
+                    level: microphoneMuted ? 0 : microphoneLevel,
+                    isLive: !microphoneMuted && microphoneIsLive,
                     warning: shouldWarnMicrophone
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -330,7 +332,10 @@ struct LiveRecordingMetersView: View {
     }
 
     private var microphoneDetail: String {
-        SystemAudioStatusLabels.microphoneDetail(
+        if microphoneMuted {
+            return GrafL10n.tr("captureStatus.paused")
+        }
+        return SystemAudioStatusLabels.microphoneDetail(
             recordingIsActive: recordingLevels.isRecording,
             microphoneIsLive: microphoneIsLive
         )
@@ -370,7 +375,7 @@ struct LiveRecordingMetersView: View {
     }
 
     private var shouldWarnMicrophone: Bool {
-        recordingLevels.isRecording && !microphoneIsLive
+        !microphoneMuted && recordingLevels.isRecording && !microphoneIsLive
     }
 
     private func meterRow(

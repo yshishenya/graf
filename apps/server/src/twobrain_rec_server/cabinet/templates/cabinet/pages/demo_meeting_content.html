@@ -58,7 +58,8 @@
       </div>
 
       <div class="meeting-detail-utility">
-        <span class="meeting-detail-lang" title="{{ _('Язык встречи: RU', 'Meeting language: RU') }}">{{ icons.icon("globe") }}<span>RU</span></span>
+        {% set demo_lang_code = 'EN' if current_lang() == 'en' else 'RU' %}
+        <span class="meeting-detail-lang" title="{{ _('Язык встречи: {code}', 'Meeting language: {code}', code=demo_lang_code) }}">{{ icons.icon("globe") }}<span>{{ demo_lang_code }}</span></span>
         <button type="button" class="meeting-detail-copy" data-demo-copy>
           <span aria-hidden="true">{{ icons.icon("copy") }}</span>
           <span data-demo-copy-label>{{ _("Копировать", "Copy") }}</span>

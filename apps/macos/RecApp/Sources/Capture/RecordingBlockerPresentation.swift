@@ -10,6 +10,7 @@ public struct RecordingBlockerPresentation: Equatable, Sendable {
         case indicator
         case source
         case alreadyRecording
+        case notice
         case unknown
     }
 
@@ -37,6 +38,8 @@ public struct RecordingBlockerPresentation: Equatable, Sendable {
             return GrafL10n.tr("blocker.source")
         case .alreadyRecording:
             return GrafL10n.tr("blocker.alreadyRecording")
+        case .notice:
+            return ""
         case .unknown:
             return GrafL10n.tr("blocker.unknown")
         }
@@ -58,6 +61,8 @@ public struct RecordingBlockerPresentation: Equatable, Sendable {
             return "mic.badge.xmark"
         case .alreadyRecording:
             return "record.circle"
+        case .notice:
+            return "info.circle.fill"
         case .unknown:
             return "exclamationmark.triangle.fill"
         }
@@ -67,7 +72,7 @@ public struct RecordingBlockerPresentation: Equatable, Sendable {
         switch kind {
         case .alreadyRecording:
             return .muted
-        case .permission, .storage, .capture, .policy, .indicator, .source, .unknown:
+        case .permission, .storage, .capture, .policy, .indicator, .source, .notice, .unknown:
             return .warning
         }
     }

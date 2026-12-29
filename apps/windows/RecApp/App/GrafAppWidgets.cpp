@@ -45,14 +45,20 @@ void refreshShellPalette(bool isDark, bool force) {
 
     const auto contrastColor = [](std::wstring_view key) {
         if (key.find(L"RecordingStrip") != std::wstring_view::npos) return COLOR_HIGHLIGHT;
+        if (key == L"GrafDisabledIconBrush") return COLOR_GRAYTEXT;
         if (key.find(L"TextBrush") != std::wstring_view::npos) return COLOR_WINDOWTEXT;
         if (key.find(L"Stroke") != std::wstring_view::npos ||
             key.find(L"Line") != std::wstring_view::npos) {
             return COLOR_WINDOWTEXT;
         }
-        if (key == L"GrafAccentForegroundBrush") return COLOR_HIGHLIGHTTEXT;
+        if (key == L"GrafAccentForegroundBrush" || key == L"GrafWarningButtonFgBrush") return COLOR_HIGHLIGHTTEXT;
+        if (key == L"GrafWarningBrush" || key == L"GrafDangerBrush" || key == L"GrafSuccessBrush") {
+            return COLOR_WINDOWTEXT;
+        }
         if (key.find(L"DangerSolid") != std::wstring_view::npos ||
-            key.find(L"DangerHover") != std::wstring_view::npos) {
+            key.find(L"DangerHover") != std::wstring_view::npos ||
+            key.find(L"DangerPressed") != std::wstring_view::npos ||
+            key.find(L"WarningButton") != std::wstring_view::npos) {
             return COLOR_HIGHLIGHT;
         }
         if (key.find(L"Accent") != std::wstring_view::npos) return COLOR_HIGHLIGHT;
@@ -146,12 +152,12 @@ void setAccessible(DependencyObject const& element, std::wstring name, std::wstr
 
 void applyShellButtonPalette(Button const& button) {
     if (graf::windows::shellHighContrast()) return;
-    button.CornerRadius(CornerRadius{9, 9, 9, 9});
+    button.CornerRadius(CornerRadius{8, 8, 8, 8});
     auto resources = button.Resources();
     const std::pair<const wchar_t*, const wchar_t*> entries[] = {
         {L"ButtonBackground", L"GrafSurface2Brush"},
         {L"ButtonBackgroundPointerOver", L"GrafSurface3Brush"},
-        {L"ButtonBackgroundPressed", L"GrafSurface3Brush"},
+        {L"ButtonBackgroundPressed", L"GrafSurfaceBrush"},
         {L"ButtonBackgroundDisabled", L"GrafPanelBrush"},
         {L"ButtonForeground", L"GrafTextBrush"},
         {L"ButtonForegroundPointerOver", L"GrafTextBrush"},
@@ -159,7 +165,7 @@ void applyShellButtonPalette(Button const& button) {
         {L"ButtonForegroundDisabled", L"GrafMutedTextBrush"},
         {L"ButtonBorderBrush", L"GrafLineBrush"},
         {L"ButtonBorderBrushPointerOver", L"GrafAccentBrush"},
-        {L"ButtonBorderBrushPressed", L"GrafAccentBrush"},
+        {L"ButtonBorderBrushPressed", L"GrafAccentSolidBrush"},
         {L"ButtonBorderBrushDisabled", L"GrafLineSoftBrush"},
     };
     for (const auto& [key, token] : entries) {
@@ -174,18 +180,22 @@ Button styledButton(std::wstring label, bool primary) {
     button.Padding(Thickness{14, 0, 14, 0});
     if (primary) {
         button.Style(Application::Current().Resources().Lookup(box_value(L"AccentButtonStyle")).as<Style>());
-        button.CornerRadius(CornerRadius{9, 9, 9, 9});
+        button.CornerRadius(CornerRadius{8, 8, 8, 8});
+        if (graf::windows::shellHighContrast()) return button;
         auto accent = button.Resources();
         const std::pair<const wchar_t*, const wchar_t*> accents[] = {
             {L"AccentButtonBackground", L"GrafAccentSolidBrush"},
             {L"AccentButtonBackgroundPointerOver", L"GrafAccentHoverBrush"},
-            {L"AccentButtonBackgroundPressed", L"GrafAccentHoverBrush"},
+            {L"AccentButtonBackgroundPressed", L"GrafAccentPressedBrush"},
             {L"AccentButtonBackgroundDisabled", L"GrafSurface3Brush"},
             {L"AccentButtonForeground", L"GrafAccentForegroundBrush"},
             {L"AccentButtonForegroundPointerOver", L"GrafAccentForegroundBrush"},
             {L"AccentButtonForegroundPressed", L"GrafAccentForegroundBrush"},
             {L"AccentButtonForegroundDisabled", L"GrafMutedTextBrush"},
             {L"AccentButtonBorderBrush", L"GrafAccentSolidBrush"},
+            {L"AccentButtonBorderBrushPointerOver", L"GrafAccentHoverBrush"},
+            {L"AccentButtonBorderBrushPressed", L"GrafAccentPressedBrush"},
+            {L"AccentButtonBorderBrushDisabled", L"GrafLineSoftBrush"},
         };
         for (const auto& [key, token] : accents) {
             accent.Insert(box_value(key), themeBrush(token));
@@ -203,17 +213,21 @@ Button dangerButton(std::wstring label) {
     button.Padding(Thickness{12, 0, 12, 0});
     button.Style(Application::Current().Resources().Lookup(box_value(L"AccentButtonStyle")).as<Style>());
     button.CornerRadius(CornerRadius{8, 8, 8, 8});
+    if (graf::windows::shellHighContrast()) return button;
     auto danger = button.Resources();
     const std::pair<const wchar_t*, const wchar_t*> entries[] = {
         {L"AccentButtonBackground", L"GrafDangerSolidBrush"},
         {L"AccentButtonBackgroundPointerOver", L"GrafDangerHoverBrush"},
-        {L"AccentButtonBackgroundPressed", L"GrafDangerHoverBrush"},
+        {L"AccentButtonBackgroundPressed", L"GrafDangerPressedBrush"},
         {L"AccentButtonBackgroundDisabled", L"GrafSurface3Brush"},
         {L"AccentButtonForeground", L"GrafAccentForegroundBrush"},
         {L"AccentButtonForegroundPointerOver", L"GrafAccentForegroundBrush"},
         {L"AccentButtonForegroundPressed", L"GrafAccentForegroundBrush"},
         {L"AccentButtonForegroundDisabled", L"GrafMutedTextBrush"},
         {L"AccentButtonBorderBrush", L"GrafDangerSolidBrush"},
+        {L"AccentButtonBorderBrushPointerOver", L"GrafDangerHoverBrush"},
+        {L"AccentButtonBorderBrushPressed", L"GrafDangerPressedBrush"},
+        {L"AccentButtonBorderBrushDisabled", L"GrafLineSoftBrush"},
     };
     for (const auto& [key, token] : entries) {
         danger.Insert(box_value(key), themeBrush(token));

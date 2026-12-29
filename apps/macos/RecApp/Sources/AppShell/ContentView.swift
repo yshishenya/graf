@@ -171,6 +171,8 @@ struct ContentView: View {
                 && !(permissionOperationInProgress && effectivePermissionOnboardingStatus.isReady),
             recordingTransitionInProgress: recordingStartInProgress || recordingStopInProgress,
             showsAppUpdateBadge: appUpdateController.presentation.showsSidebarBadge,
+            appUpdatePresentation: appUpdateController.presentation,
+            appUpdateActionEnabled: appUpdateController.isManualCheckActionEnabled,
             onStartRecording: {
                 Task { await startManualRecording() }
             },
@@ -194,6 +196,9 @@ struct ContentView: View {
             },
             onCheckForUpdates: {
                 (NSApp.delegate as? AppLifecycleDelegate)?.checkForUpdates(nil)
+            },
+            onDismissBlocker: {
+                recordingBlocker = nil
             },
             onRefreshLocalCacheStatus: {
                 await localCacheStatus()
@@ -404,7 +409,8 @@ struct ContentView: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(DesktopDesignTokens.background)
+                .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
                     NSApp.keyWindow?.makeFirstResponder(nil)
                     AppLog.writeRaw(
@@ -412,12 +418,6 @@ struct ContentView: View {
                         detail: "mode=page modal=\(NSApp.modalWindow != nil) sheets=\(NSApp.windows.filter { $0.isSheet }.count)"
                     )
                 }
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            AppUpdateNotice(presentation: appUpdateController.presentation,
-                            isActionEnabled: appUpdateController.isManualCheckActionEnabled) {
-                (NSApp.delegate as? AppLifecycleDelegate)?.checkForUpdates(nil)
             }
         }
     }
@@ -932,7 +932,14 @@ struct ContentView: View {
             case .stop: Task { await stopManualRecording() }
             case .localRecording(let sessionID):
                 guard captureSession?.id == sessionID || uploadQueueItems.contains(where: { $0.sessionId == sessionID }) else { return }
-                DesktopControlModel.shared.showRecording(sessionID)
+                if let item = uploadQueueItems.first(where: { $0.sessionId == sessionID }),
+                   let meetingId = item.serverTruth.meetingId,
+                   !DesktopUploadCustodyProjection(item: item).requiresUserAttention,
+                   let configuration = desktopCabinetConfiguration {
+                    selectedCabinetRoute = configuration.meetingDetailURL(meetingId: meetingId)
+                } else {
+                    DesktopControlModel.shared.showRecording(sessionID)
+                }
                 (NSApp.delegate as? AppLifecycleDelegate)?.openMeetingsFromTray()
             }
         }
@@ -4138,7 +4145,7 @@ struct ContentView: View {
                             await MainActor.run {
                                 self.uploadQueueItems = (try? service.loadItems()) ?? self.uploadQueueItems
                                 self.recordingBlocker = .init(
-                                    kind: .capture,
+                                    kind: .notice,
                                     message: GrafL10n.tr("content.exportAudio.failed")
                                 )
                                 let nsError = error as NSError
@@ -4288,7 +4295,7 @@ struct ContentView: View {
                         )
                         if stopped {
                             recordingBlocker = .init(
-                                kind: .capture,
+                                kind: .notice,
                                 message: GrafL10n.tr("content.maxDurationReached")
                             )
                         }

@@ -229,12 +229,22 @@ int dpiForPoint(POINT pt) noexcept {
 }
 
 COLORREF paletteColor(const wchar_t* key, COLORREF fallback, bool dark) {
-    for (const auto& entry : shellPaletteEntries()) {
-        if (std::wcscmp(entry.key, key) != 0) continue;
-        const auto value = shellPaletteColor(entry, dark);
-        return RGB((value.rgb >> 16) & 0xFF, (value.rgb >> 8) & 0xFF, value.rgb & 0xFF);
-    }
-    return fallback;
+    const std::uint32_t fallbackRgb =
+        (static_cast<std::uint32_t>(GetRValue(fallback)) << 16) |
+        (static_cast<std::uint32_t>(GetGValue(fallback)) << 8) |
+        static_cast<std::uint32_t>(GetBValue(fallback));
+    const auto rgb = shellPaletteBlendedRgb(key, L"GrafPanelBrush", dark, fallbackRgb);
+    return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
+
+COLORREF adjustLuminance(COLORREF color, int delta) noexcept {
+    const auto clampByte = [](int v) noexcept -> BYTE {
+        return static_cast<BYTE>(v < 0 ? 0 : (v > 255 ? 255 : v));
+    };
+    return RGB(
+        clampByte(static_cast<int>(GetRValue(color)) + delta),
+        clampByte(static_cast<int>(GetGValue(color)) + delta),
+        clampByte(static_cast<int>(GetBValue(color)) + delta));
 }
 
 struct OwnerDrawMenuItem {
@@ -265,6 +275,7 @@ struct FloatingRecordingPill::Impl {
     bool isVisible = false;
     bool hovered = false;
     bool trackingMouse = false;
+    int hoveredButton = 0; // 0 = нет, 1 = микрофон, 2 = стоп
     bool dragging = false;
     bool didMove = false;
     bool pulseHigh = true;
@@ -279,6 +290,8 @@ struct FloatingRecordingPill::Impl {
     int lastCalloutWidth = 0;
     int lastCalloutHeight = 0;
     std::wstring lastTooltipText;
+    std::wstring lastMicTooltipText;
+    std::wstring lastStopTooltipText;
 
     explicit Impl(FloatingRecordingPill& ownerRef) : owner(ownerRef) {}
     ~Impl() { destroyWindows(); }
@@ -309,13 +322,13 @@ struct FloatingRecordingPill::Impl {
         return {left, top, left + size, top + size};
     }
 
-    int hitTestButton(int x, int y) const noexcept {
-        const POINT pt{x, y};
-        const auto mic = micButtonRect();
-        if (PtInRect(&mic, pt)) return 1;
-        const auto stop = stopButtonRect();
-        if (PtInRect(&stop, pt)) return 2;
-        return 0;
+    RECT logoRect() const noexcept {
+        const int dpi = currentDpi();
+        const int w = FloatingPillLayout::scale(FloatingPillLayout::kPillWidthDip, dpi);
+        const int size = FloatingPillLayout::scale(28, dpi);
+        const int left = (w - size) / 2;
+        const int top = FloatingPillLayout::scale(19, dpi);
+        return {left, top, left + size, top + size};
     }
 
     bool canToggleMic() const noexcept {
@@ -411,13 +424,19 @@ struct FloatingRecordingPill::Impl {
                                   CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
                                   window, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!tooltip) return;
-        TOOLINFOW ti{};
-        ti.cbSize = sizeof(ti);
-        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-        ti.hwnd = window;
-        ti.uId = reinterpret_cast<UINT_PTR>(window);
-        ti.lpszText = const_cast<LPWSTR>(L"GRAF");
-        SendMessageW(tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+        const auto addTool = [this](HWND target, const wchar_t* initialText) {
+            if (!target) return;
+            TOOLINFOW ti{};
+            ti.cbSize = sizeof(ti);
+            ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+            ti.hwnd = window;
+            ti.uId = reinterpret_cast<UINT_PTR>(target);
+            ti.lpszText = const_cast<LPWSTR>(initialText);
+            SendMessageW(tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+        };
+        addTool(window, L"GRAF");
+        addTool(micButton, L"GRAF");
+        addTool(stopButton, L"GRAF");
     }
 
     void layoutButtons() noexcept {
@@ -483,15 +502,25 @@ struct FloatingRecordingPill::Impl {
         } else {
             text = AppStrings::Format(StringId::PillTooltipRecording, {elapsed, hotkey});
         }
-        if (text == lastTooltipText) return;
-        lastTooltipText = text;
-        TOOLINFOW ti{};
-        ti.cbSize = sizeof(ti);
-        ti.uFlags = TTF_IDISHWND;
-        ti.hwnd = window;
-        ti.uId = reinterpret_cast<UINT_PTR>(window);
-        ti.lpszText = lastTooltipText.data();
-        SendMessageW(tooltip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+        const auto updateTool = [this](HWND target, std::wstring& cache, const std::wstring& value) {
+            if (!target || value == cache) return;
+            cache = value;
+            TOOLINFOW ti{};
+            ti.cbSize = sizeof(ti);
+            ti.uFlags = TTF_IDISHWND;
+            ti.hwnd = window;
+            ti.uId = reinterpret_cast<UINT_PTR>(target);
+            ti.lpszText = cache.data();
+            SendMessageW(tooltip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+        };
+        updateTool(window, lastTooltipText, text);
+        const bool paused = state.state == SessionState::paused;
+        const bool degraded = state.state == SessionState::degraded;
+        const std::wstring micTip = degraded
+            ? std::wstring(AppStrings::Text(StringId::PillMicUnavailable))
+            : std::wstring(AppStrings::Text(paused ? StringId::CommonUnmuteMicrophone : StringId::CommonMuteMicrophone)) + hotkey;
+        updateTool(micButton, lastMicTooltipText, micTip);
+        updateTool(stopButton, lastStopTooltipText, std::wstring(AppStrings::Text(StringId::CommonStopRecording)));
     }
 
     void destroyWindows() noexcept {
@@ -505,6 +534,12 @@ struct FloatingRecordingPill::Impl {
         stopButton = nullptr;
         if (window) { DestroyWindow(window); window = nullptr; }
         isVisible = false;
+        hovered = false;
+        trackingMouse = false;
+        hoveredButton = 0;
+        lastTooltipText.clear();
+        lastMicTooltipText.clear();
+        lastStopTooltipText.clear();
     }
 
     void syncPulseTimer() noexcept {
@@ -700,7 +735,8 @@ struct FloatingRecordingPill::Impl {
         // для корректной работы UIA/MSAA, экранного диктора и Tab-фокуса.
     }
 
-    void paintButtonControl(HDC dc, const RECT& client, int controlId, bool hasFocus) const {
+    void paintButtonControl(HDC dc, const RECT& client, int controlId, bool hasFocus,
+                            bool isHovered, bool isPressed) const {
         const bool hc = shellHighContrast();
         const COLORREF parentBg = hc ? GetSysColor(COLOR_WINDOW)
             : (isDark ? RGB(28, 31, 32) : RGB(254, 254, 254));
@@ -716,6 +752,7 @@ struct FloatingRecordingPill::Impl {
             const bool isPartial = paused && (state.muteScope == MicrophoneMuteScope::recordingOnly ||
                                               state.muteScope == MicrophoneMuteScope::externalUnmuteConflict ||
                                               state.muteScope == MicrophoneMuteScope::none);
+            const bool hasConflict = paused && state.muteScope == MicrophoneMuteScope::externalUnmuteConflict;
             COLORREF micBg = paused ? (isPartial ? RGB(217, 119, 6) : RGB(235, 58, 65))
                 : (isDark ? RGB(58, 61, 63) : RGB(234, 236, 240));
             COLORREF micFg = paused ? RGB(255, 255, 255)
@@ -731,12 +768,34 @@ struct FloatingRecordingPill::Impl {
                 micFg = RGB(GetRValue(micFg) / 2 + GetRValue(parentBg) / 2,
                             GetGValue(micFg) / 2 + GetGValue(parentBg) / 2,
                             GetBValue(micFg) / 2 + GetBValue(parentBg) / 2);
+            } else if (isPressed) {
+                micBg = adjustLuminance(micBg, isDark ? -14 : -18);
+            } else if (isHovered) {
+                micBg = adjustLuminance(micBg, paused ? 14 : (isDark ? 16 : -10));
             }
             drawCircleButton(dc, client, micBg, hasFocus);
             drawMicGlyph(dc, client, micFg, paused || degraded);
+            if (hasConflict && !hc) {
+                const int badge = FloatingPillLayout::scale(8, dpi);
+                const int bx = client.right - badge - FloatingPillLayout::scale(1, dpi);
+                const int by = client.top + FloatingPillLayout::scale(1, dpi);
+                const auto badgeBrush = CreateSolidBrush(RGB(255, 255, 255));
+                const auto badgePen = CreatePen(PS_SOLID, (std::max)(1, FloatingPillLayout::scale(1, dpi)), RGB(217, 119, 6));
+                const auto ob = SelectObject(dc, badgeBrush);
+                const auto op = SelectObject(dc, badgePen);
+                Ellipse(dc, bx, by, bx + badge, by + badge);
+                SelectObject(dc, op);
+                SelectObject(dc, ob);
+                DeleteObject(badgePen);
+                DeleteObject(badgeBrush);
+            }
         } else if (controlId == kCtrlStopButton) {
-            const COLORREF stopBg = hc ? GetSysColor(COLOR_BTNFACE)
+            COLORREF stopBg = hc ? GetSysColor(COLOR_BTNFACE)
                 : (isDark ? RGB(48, 52, 56) : RGB(238, 240, 244));
+            if (!hc && state.stopAvailable) {
+                if (isPressed) stopBg = adjustLuminance(stopBg, isDark ? -10 : -18);
+                else if (isHovered) stopBg = isDark ? RGB(74, 42, 46) : RGB(252, 232, 234);
+            }
             const COLORREF stopFg = hc ? GetSysColor(COLOR_BTNTEXT)
                 : (isDark ? RGB(255, 107, 107) : RGB(180, 35, 44));
             drawCircleButton(dc, client, stopBg, hasFocus);
@@ -938,8 +997,16 @@ struct FloatingRecordingPill::Impl {
 
         const auto elapsed = FloatingPillLayout::formatElapsed(state.elapsedSeconds);
         const bool paused = state.state == SessionState::paused;
-        append(AppStrings::Format(paused ? StringId::PillMenuMicMutedElapsed : StringId::PillMenuRecordingElapsed, {elapsed}),
-               0, false, true);
+        const bool starting = state.state == SessionState::starting;
+        const bool degraded = state.state == SessionState::degraded;
+        if (starting) {
+            append(std::wstring(AppStrings::Text(StringId::IndicatorStartingEllipsis)), 0, false, true);
+        } else if (degraded) {
+            append(AppStrings::Format(StringId::PillTooltipDegraded, {elapsed}), 0, false, true);
+        } else {
+            append(AppStrings::Format(paused ? StringId::PillMenuMicMutedElapsed : StringId::PillMenuRecordingElapsed, {elapsed}),
+                   0, false, true);
+        }
         if (paused) {
             const StringId scopeId = state.muteScope == MicrophoneMuteScope::recordingOnly
                 ? StringId::PillMenuScopeRecordingOnly
@@ -1059,6 +1126,44 @@ struct FloatingRecordingPill::Impl {
             }
         }
         if (message == WM_KEYUP && (wParam == VK_RETURN || wParam == VK_SPACE)) return 0;
+        if (message == WM_MOUSEMOVE && self) {
+            const int id = GetDlgCtrlID(hwnd);
+            const int btn = id == kCtrlMicButton ? 1 : (id == kCtrlStopButton ? 2 : 0);
+            if (self->hoveredButton != btn) {
+                TRACKMOUSEEVENT tme{};
+                tme.cbSize = sizeof(tme);
+                tme.dwFlags = TME_LEAVE;
+                tme.hwndTrack = hwnd;
+                TrackMouseEvent(&tme);
+                self->hoveredButton = btn;
+                if (!self->hovered && parent) {
+                    self->hovered = true;
+                    InvalidateRect(parent, nullptr, FALSE);
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        }
+        if (message == WM_MOUSELEAVE && self) {
+            const int id = GetDlgCtrlID(hwnd);
+            const int btn = id == kCtrlMicButton ? 1 : (id == kCtrlStopButton ? 2 : 0);
+            if (self->hoveredButton == btn) {
+                self->hoveredButton = 0;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            if (parent) {
+                POINT cursor{};
+                RECT wr{};
+                if (GetCursorPos(&cursor) && GetWindowRect(parent, &wr) && !PtInRect(&wr, cursor)) {
+                    self->hovered = false;
+                    self->trackingMouse = false;
+                    InvalidateRect(parent, nullptr, FALSE);
+                }
+            }
+        }
+        if (message == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT) {
+            SetCursor(LoadCursorW(nullptr, IsWindowEnabled(hwnd) ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
         if (message == WM_SETFOCUS && self) {
             const int id = GetDlgCtrlID(hwnd);
             self->focusedButton = id == kCtrlMicButton ? 1 : (id == kCtrlStopButton ? 2 : 0);
@@ -1096,10 +1201,41 @@ struct FloatingRecordingPill::Impl {
             HDC dc = BeginPaint(hwnd, &ps);
             RECT rc{};
             GetClientRect(hwnd, &rc);
-            self->paintPill(dc, rc);
+            const int w = rc.right - rc.left;
+            const int h = rc.bottom - rc.top;
+            if (w > 0 && h > 0) {
+                HDC memDc = CreateCompatibleDC(dc);
+                HBITMAP memBmp = memDc ? CreateCompatibleBitmap(dc, w, h) : nullptr;
+                if (memDc && memBmp) {
+                    const auto oldBmp = SelectObject(memDc, memBmp);
+                    self->paintPill(memDc, rc);
+                    BitBlt(dc, 0, 0, w, h, memDc, 0, 0, SRCCOPY);
+                    SelectObject(memDc, oldBmp);
+                    DeleteObject(memBmp);
+                    DeleteDC(memDc);
+                } else {
+                    if (memBmp) DeleteObject(memBmp);
+                    if (memDc) DeleteDC(memDc);
+                    self->paintPill(dc, rc);
+                }
+            }
             EndPaint(hwnd, &ps);
             return 0;
         }
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT) {
+                if (self->dragging) {
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+                    return TRUE;
+                }
+                POINT cursor{};
+                if (GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor)) {
+                    const auto logo = self->logoRect();
+                    SetCursor(LoadCursorW(nullptr, PtInRect(&logo, cursor) ? IDC_HAND : IDC_ARROW));
+                    return TRUE;
+                }
+            }
+            break;
         case WM_MOUSEMOVE:
             if (!self->trackingMouse) {
                 TRACKMOUSEEVENT tme{};
@@ -1123,11 +1259,16 @@ struct FloatingRecordingPill::Impl {
                 self->repositionCallout();
             }
             return 0;
-        case WM_MOUSELEAVE:
+        case WM_MOUSELEAVE: {
             self->trackingMouse = false;
-            self->hovered = false;
-            InvalidateRect(hwnd, nullptr, FALSE);
+            POINT cursor{};
+            RECT wr{};
+            if (!GetCursorPos(&cursor) || !GetWindowRect(hwnd, &wr) || !PtInRect(&wr, cursor)) {
+                self->hovered = false;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             return 0;
+        }
         case WM_LBUTTONDOWN: {
             self->dragging = true;
             self->didMove = false;
@@ -1154,14 +1295,11 @@ struct FloatingRecordingPill::Impl {
                     self->repositionCallout();
                 }
             } else {
-                const int button = self->hitTestButton(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-                try {
-                    if (button == 1 && self->canToggleMic() && self->owner.onToggleMicrophone) {
-                        self->owner.onToggleMicrophone();
-                    } else if (button == 2 && self->state.stopAvailable && self->owner.onStopRecording) {
-                        self->owner.onStopRecording();
-                    }
-                } catch (...) {}
+                const POINT clickPt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                const auto logo = self->logoRect();
+                if (PtInRect(&logo, clickPt) && self->owner.onOpenMainWindow) {
+                    try { self->owner.onOpenMainWindow(); } catch (...) {}
+                }
             }
             return 0;
         }
@@ -1179,9 +1317,31 @@ struct FloatingRecordingPill::Impl {
             auto* m = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
             const auto* item = reinterpret_cast<const OwnerDrawMenuItem*>(m->itemData);
             if (!item) return TRUE;
-            const int s = FloatingPillLayout::scale(1, item->dpi);
-            m->itemHeight = static_cast<UINT>(item->separator ? 9 * s : 28 * s);
-            m->itemWidth = static_cast<UINT>(240 * s);
+            const int dpi = item->dpi > 0 ? item->dpi : 96;
+            const int minWidth = FloatingPillLayout::scale(220, dpi);
+            const int maxWidth = FloatingPillLayout::scale(420, dpi);
+            if (item->separator) {
+                m->itemHeight = static_cast<UINT>(FloatingPillLayout::scale(9, dpi));
+                m->itemWidth = static_cast<UINT>(minWidth);
+                return TRUE;
+            }
+            int height = FloatingPillLayout::scale(28, dpi);
+            int width = FloatingPillLayout::scale(240, dpi);
+            if (HDC dc = GetDC(hwnd)) {
+                const auto oldF = item->font ? SelectObject(dc, item->font) : nullptr;
+                SIZE sz{};
+                if (GetTextExtentPoint32W(dc, item->text.c_str(), static_cast<int>(item->text.size()), &sz)) {
+                    width = (std::min)(maxWidth, (std::max)(minWidth, static_cast<int>(sz.cx) + FloatingPillLayout::scale(36, dpi)));
+                }
+                TEXTMETRICW tm{};
+                if (GetTextMetricsW(dc, &tm)) {
+                    height = (std::max)(height, static_cast<int>(tm.tmHeight) + FloatingPillLayout::scale(12, dpi));
+                }
+                if (oldF) SelectObject(dc, oldF);
+                ReleaseDC(hwnd, dc);
+            }
+            m->itemHeight = static_cast<UINT>(height);
+            m->itemWidth = static_cast<UINT>(width);
             return TRUE;
         }
         case WM_COMMAND: {
@@ -1202,8 +1362,13 @@ struct FloatingRecordingPill::Impl {
         case WM_DRAWITEM: {
             auto* d = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
             if (d->CtlType == ODT_BUTTON) {
-                self->paintButtonControl(d->hDC, d->rcItem, static_cast<int>(d->CtlID),
-                                         (d->itemState & ODS_FOCUS) != 0);
+                const int ctrlId = static_cast<int>(d->CtlID);
+                const bool btnHover = (ctrlId == kCtrlMicButton && self->hoveredButton == 1) ||
+                                      (ctrlId == kCtrlStopButton && self->hoveredButton == 2);
+                self->paintButtonControl(d->hDC, d->rcItem, ctrlId,
+                                         (d->itemState & ODS_FOCUS) != 0,
+                                         btnHover,
+                                         (d->itemState & ODS_SELECTED) != 0);
                 return TRUE;
             }
             const auto* item = reinterpret_cast<const OwnerDrawMenuItem*>(d->itemData);
@@ -1326,7 +1491,7 @@ FloatingRecordingPill::~FloatingRecordingPill() = default;
 void FloatingRecordingPill::setDarkTheme(bool isDark) {
     if (impl_->isDark == isDark) return;
     impl_->isDark = isDark;
-    if (impl_->window) InvalidateRect(impl_->window, nullptr, FALSE);
+    if (impl_->window) RedrawWindow(impl_->window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
     if (impl_->calloutWindow) InvalidateRect(impl_->calloutWindow, nullptr, FALSE);
 }
 
