@@ -638,6 +638,10 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         }
     }
 
+    func focusMainWindowFromTray() {
+        presentMainWindow(reason: "calendar_tray_detail")
+    }
+
     func openLocalCacheFromTray() {
         presentMainWindow(reason: "calendar_tray_storage")
         DispatchQueue.main.async {

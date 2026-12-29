@@ -75,6 +75,7 @@ private:
     HFONT badgeFont_ = nullptr;
     HBRUSH backgroundBrush_ = nullptr;
     int dpi_ = 96;
+    bool highContrast_ = false;
 #endif
     CompanionState state_{};
     bool autoReturnScheduled_ = false;

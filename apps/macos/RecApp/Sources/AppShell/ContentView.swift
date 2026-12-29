@@ -937,10 +937,11 @@ struct ContentView: View {
                    !DesktopUploadCustodyProjection(item: item).requiresUserAttention,
                    let configuration = desktopCabinetConfiguration {
                     selectedCabinetRoute = configuration.meetingDetailURL(meetingId: meetingId)
+                    (NSApp.delegate as? AppLifecycleDelegate)?.focusMainWindowFromTray()
                 } else {
                     DesktopControlModel.shared.showRecording(sessionID)
+                    (NSApp.delegate as? AppLifecycleDelegate)?.openMeetingsFromTray()
                 }
-                (NSApp.delegate as? AppLifecycleDelegate)?.openMeetingsFromTray()
             }
         }
         DesktopControlModel.shared.update(controlPanelSnapshot)

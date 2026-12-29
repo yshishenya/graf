@@ -175,7 +175,7 @@ void WindowsPermissionCompanion::show(
 
 void WindowsPermissionCompanion::update(const CompanionState& state) {
     const bool wasGranted = state_.granted;
-    const bool themeChanged = state_.darkTheme != state.darkTheme;
+    const bool themeChanged = state_.darkTheme != state.darkTheme || highContrast_ != shellHighContrast();
     state_ = state;
     if (state_.appDisplayName.empty()) state_.appDisplayName = L"GRAF";
     if (!hwnd_ || !IsWindow(hwnd_)) return;
@@ -239,6 +239,7 @@ void WindowsPermissionCompanion::createFonts() {
 void WindowsPermissionCompanion::updateThemeBrushes() {
     if (backgroundBrush_) DeleteObject(backgroundBrush_);
     const bool hc = shellHighContrast();
+    highContrast_ = hc;
     const COLORREF bg = hc ? GetSysColor(COLOR_WINDOW)
         : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::backgroundDark
                                       : ShellNoticePaletteTokens::backgroundLight);
@@ -296,6 +297,11 @@ LRESULT WindowsPermissionCompanion::handleMessage(UINT message, WPARAM wParam, L
         RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
         return 0;
     }
+    case WM_SYSCOLORCHANGE:
+    case WM_SETTINGCHANGE:
+        updateThemeBrushes();
+        RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        return 0;
     case WM_DRAWITEM: {
         const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
         if (item && item->CtlType == ODT_BUTTON) {
