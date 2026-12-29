@@ -2,16 +2,24 @@
 <main class="auth-page">
   <section class="auth-panel" aria-label="{{ _('Регистрация', 'Sign up') }}">
     <div class="auth-brand-lockup">
-      <picture class="brand-wordmark brand-wordmark--auth">
-        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
-      </picture>
+      <span class="brand-wordmark brand-wordmark--auth" role="img" aria-label="GRAF">
+        <img class="brand-wordmark__image brand-wordmark__image--dark" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" width="102" height="37" alt="" aria-hidden="true">
+        <img class="brand-wordmark__image brand-wordmark__image--light" src="{{ cabinet_static_url }}/graf-wordmark-light.png" srcset="{{ cabinet_static_url }}/graf-wordmark-light@2x.png 2x" width="102" height="37" alt="" aria-hidden="true">
+      </span>
       <form class="auth-locale-switch" method="post" action="/locale" aria-label="{{ _('Язык интерфейса', 'Interface language') }}">
         <input type="hidden" name="return_to" value="{{ signup_email_href if email_mode else (signup_href or '/sign-up') }}">
-        <button class="mini-link" type="submit" name="locale" value="{{ 'ru-RU' if current_lang() == 'en' else 'en-US' }}">{{ 'Русский' if current_lang() == 'en' else 'English' }}</button>
+        <button class="mini-link" type="submit" name="locale" value="{{ 'ru-RU' if current_lang() == 'en' else 'en-US' }}">
+          <svg class="auth-locale-switch__icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5M8 1.75c1.8 1.75 2.75 3.9 2.75 6.25S9.8 12.5 8 14.25M8 1.75C6.2 3.5 5.25 5.65 5.25 8S6.2 12.5 8 14.25"/></svg>
+          <span>{{ 'Русский' if current_lang() == 'en' else 'English' }}</span>
+        </button>
       </form>
     </div>
-    <div>
+    <div class="auth-header">
       <h1>{{ _("Зарегистрируйтесь бесплатно", "Sign up for free") }}</h1>
+      <div class="auth-trial-badge">
+        <span class="auth-trial-badge__dot" aria-hidden="true"></span>
+        <span>{{ _("7 дней полного доступа — карта не нужна.", "7 days of full access — no card required.") }}</span>
+      </div>
     </div>
     {% if error_message %}
     <div class="auth-alert" role="alert">{{ error_message }}</div>
@@ -21,7 +29,7 @@
       <form class="auth-form signup-email-form" action="/sign-up/email/start" method="post">
         <label>
           {{ _("Рабочая почта", "Work email") }}
-          <input name="email" type="email" value="{{ email_value }}" placeholder="{{ 'name@company.com' if current_lang() == 'en' else 'name@company.ru' }}" autocomplete="email" required>
+          <input name="email" type="email" value="{{ email_value }}" placeholder="{{ 'name@company.com' if current_lang() == 'en' else 'name@company.ru' }}" autocomplete="email" autocapitalize="off" spellcheck="false" required>
         </label>
         <input type="hidden" name="next" value="{{ next_path }}">
         <button class="primary" type="submit">{{ _("Получить код и продолжить", "Get code and continue") }}</button>
@@ -33,7 +41,7 @@
       <a class="email-mode-trigger" href="{{ signup_href }}">{{ _("Другие способы регистрации", "Other sign-up methods") }}</a>
       {% else %}
       {% if not workspace_configured %}
-      <div class="truth-copy">{{ _("Регистрация временно недоступна. Попробуйте позже.", "Sign-up is temporarily unavailable. Please try again later.") }}</div>
+      <div class="truth-copy auth-unavailable-note">{{ _("Регистрация временно недоступна. Попробуйте позже.", "Sign-up is temporarily unavailable. Please try again later.") }}</div>
       {% else %}
       {% if active_providers %}{{ providers_ui.active_list(active_providers) }}{% endif %}
       {{ providers_ui.planned_list(planned_providers) }}
@@ -42,11 +50,12 @@
       <div class="auth-divider">{{ _("или", "or") }}</div>
       {% endif %}
       <a class="email-mode-trigger" href="{{ signup_email_href }}">
-        <span class="provider-mark">@</span><span>{{ _("Рабочая почта", "Work email") }}</span>
+        <svg class="email-mode-trigger__icon" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.25" width="15" height="11.5" rx="2.25"/><path d="M3.25 5.5L10 10.75l6.75-5.25"/></svg>
+        <span>{{ _("Рабочая почта", "Work email") }}</span>
       </a>
       {% endif %}
     </div>
-    <div class="auth-secondary">
+    <div class="auth-secondary auth-secondary--bordered">
       <div class="auth-signup">{{ _("Уже есть аккаунт?", "Already have an account?") }} <a href="{{ login_href }}">{{ _("Войти", "Sign in") }}</a></div>
     </div>
   </section>

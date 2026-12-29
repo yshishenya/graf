@@ -604,23 +604,82 @@ void interaction(HWND window, RecordingNoticePresenter& presenter) {
     auto focus = GetFocus();
     presenter.setInteraction(cursorOverCard(window), focus == window || IsChild(window, focus), RecordingNoticePresenter::Clock::now());
 }
+constexpr wchar_t kButtonHoverProp[] = L"GrafNoticeBtnHover";
+
+COLORREF stepColor(COLORREF color, int delta) noexcept {
+    const auto clampByte = [](int v) noexcept -> BYTE {
+        return static_cast<BYTE>(v < 0 ? 0 : (v > 255 ? 255 : v));
+    };
+    return RGB(
+        clampByte(static_cast<int>(GetRValue(color)) + delta),
+        clampByte(static_cast<int>(GetGValue(color)) + delta),
+        clampByte(static_cast<int>(GetBValue(color)) + delta));
+}
+
 LRESULT CALLBACK buttonProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto old = reinterpret_cast<WNDPROC>(GetPropW(window, kButtonProc));
-    if (message == WM_PAINT && GetDlgCtrlID(window) == 201) {
+    const int ctrlId = GetDlgCtrlID(window);
+    if (message == WM_SETCURSOR && LOWORD(lparam) == HTCLIENT && ctrlId != 200) {
+        SetCursor(LoadCursorW(nullptr, IsWindowEnabled(window) ? IDC_HAND : IDC_ARROW));
+        return TRUE;
+    }
+    if (message == WM_MOUSEMOVE && ctrlId != 200 && GetPropW(window, kButtonHoverProp) == nullptr) {
+        SetPropW(window, kButtonHoverProp, reinterpret_cast<HANDLE>(1));
+        TRACKMOUSEEVENT tme{};
+        tme.cbSize = sizeof(tme);
+        tme.dwFlags = TME_LEAVE;
+        tme.hwndTrack = window;
+        TrackMouseEvent(&tme);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+    if (message == WM_MOUSELEAVE && ctrlId != 200) {
+        RemovePropW(window, kButtonHoverProp);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+    if (message == WM_PAINT && ctrlId == 201) {
         // Preserve the native BUTTON/BS_AUTOCHECKBOX role, check state and input;
-        // paint its label explicitly so the dark card never gets black theme text.
+        // paint a crisp rounded Fluent checkbox + label so dark cards never show Win95 chrome.
         const auto parent = GetParent(window);
         PAINTSTRUCT paint{}; const auto dc = BeginPaint(window, &paint);
         RECT rect{}; GetClientRect(window, &rect);
-        auto brush = CreateSolidBrush(background(parent)); FillRect(dc, &rect, brush); DeleteObject(brush);
-        const int box = MulDiv(18, static_cast<int>(GetDpiForWindow(window)), 96);
-        RECT mark{0, 0, box, box};
-        DrawFrameControl(dc, &mark, DFC_BUTTON, DFCS_BUTTONCHECK |
-            (SendMessageW(window, BM_GETCHECK, 0, 0) == BST_CHECKED ? DFCS_CHECKED : 0));
+        const auto dpi = static_cast<int>(GetDpiForWindow(window));
+        const auto scale = [dpi](int v) { return MulDiv(v, dpi ? dpi : 96, 96); };
+        const bool dark = GetPropW(parent, kDark) != nullptr;
+        const bool hc = highContrast();
+        const bool checked = SendMessageW(window, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        const bool hovered = GetPropW(window, kButtonHoverProp) != nullptr;
+        auto bgBrush = CreateSolidBrush(background(parent)); FillRect(dc, &rect, bgBrush); DeleteObject(bgBrush);
+        const int box = scale(16);
+        const int boxTop = scale(2);
+        const COLORREF accent = hc ? GetSysColor(COLOR_HIGHLIGHT)
+            : toColorRef(dark ? graf::windows::ShellNoticePaletteTokens::accentDark
+                              : graf::windows::ShellNoticePaletteTokens::accentLight);
+        const COLORREF boxFill = checked ? accent
+            : hovered ? secondaryFill(parent) : background(parent);
+        const COLORREF boxStroke = checked ? accent
+            : hc ? GetSysColor(COLOR_WINDOWTEXT)
+            : hovered ? accent : (dark ? RGB(126, 136, 152) : RGB(122, 132, 148));
+        auto boxBrush = CreateSolidBrush(boxFill);
+        auto boxPen = CreatePen(PS_SOLID, std::max(1, scale(1)), boxStroke);
+        auto oldB = SelectObject(dc, boxBrush);
+        auto oldP = SelectObject(dc, boxPen);
+        RoundRect(dc, 0, boxTop, box, boxTop + box, scale(4), scale(4));
+        if (checked) {
+            auto checkPen = CreatePen(PS_SOLID, std::max(2, scale(2)),
+                hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255));
+            SelectObject(dc, checkPen);
+            MoveToEx(dc, scale(4), boxTop + scale(8), nullptr);
+            LineTo(dc, scale(7), boxTop + scale(11));
+            LineTo(dc, scale(12), boxTop + scale(5));
+            SelectObject(dc, boxPen);
+            DeleteObject(checkPen);
+        }
+        SelectObject(dc, oldP); SelectObject(dc, oldB);
+        DeleteObject(boxPen); DeleteObject(boxBrush);
         auto font = reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0));
         auto oldFont = SelectObject(dc, font);
         wchar_t text[1025]{}; GetWindowTextW(window, text, 1025);
-        rect.left = box + MulDiv(6, static_cast<int>(GetDpiForWindow(window)), 96);
+        rect.left = box + scale(8);
         SetBkMode(dc, TRANSPARENT); SetTextColor(dc, foreground(parent));
         DrawTextW(dc, text, -1, &rect, DT_WORDBREAK | DT_NOPREFIX);
         if (GetFocus() == window) DrawFocusRect(dc, &rect);
@@ -640,6 +699,7 @@ LRESULT CALLBACK buttonProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
     // BM_CLICK on keydown is terminal; swallow keyup to avoid a second activation.
     if (message == WM_KEYUP && (wparam == VK_RETURN || wparam == VK_SPACE) && GetDlgCtrlID(window) != 200) return 0;
     if (message == WM_NCDESTROY) {
+        RemovePropW(window, kButtonHoverProp);
         RemovePropW(window, kButtonProc);
     }
     const auto result = CallWindowProcW(old, window, message, wparam, lparam);
@@ -899,17 +959,30 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         const bool primary = item->CtlID == 101 || item->CtlID == 103 || item->CtlID == 105;
         const bool isGhost = item->CtlID == 106;
         const bool isClose = item->CtlID == 100;
+        const bool isHovered = GetPropW(item->hwndItem, kButtonHoverProp) != nullptr;
+        const bool isPressed = (item->itemState & ODS_SELECTED) != 0;
+        const bool isDisabled = (item->itemState & ODS_DISABLED) != 0;
         const auto cardBg = background(window);
-        const auto fill = isClose ? (dark ? RGB(42, 45, 48) : closeFill(window))
-            : isGhost ? cardBg
+        COLORREF fill = isClose ? (dark ? RGB(42, 45, 48) : closeFill(window))
+            : isGhost ? (isHovered && !hc ? secondaryFill(window) : cardBg)
             : primary ? (hc ? GetSysColor(COLOR_HIGHLIGHT)
                             : toColorRef(dark ? graf::windows::ShellNoticePaletteTokens::accentDark
                                               : graf::windows::ShellNoticePaletteTokens::accentLight))
             : secondaryFill(window);
+        if (!hc && !isDisabled) {
+            if (isPressed) fill = stepColor(fill, dark ? -12 : -18);
+            else if (isHovered && !isGhost) fill = stepColor(fill, primary ? (dark ? 10 : -14) : (dark ? 14 : -10));
+        } else if (!hc && isDisabled) {
+            fill = RGB((GetRValue(fill) + GetRValue(cardBg)) / 2,
+                       (GetGValue(fill) + GetGValue(cardBg)) / 2,
+                       (GetBValue(fill) + GetBValue(cardBg)) / 2);
+        }
         const auto strokeColor = (hc || isGhost) ? border(window)
             : (isClose && dark) ? RGB(58, 61, 63)
             : fill;
-        const auto ink = primary ? (hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) : foreground(window);
+        const auto ink = isDisabled ? (hc ? GetSysColor(COLOR_GRAYTEXT) : RGB(140, 145, 155))
+            : primary ? (hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255))
+            : foreground(window);
         if (isClose) {
             const bool revealed = hc || GetPropW(window, kCloseRevealProp) != nullptr ||
                 (item->itemState & ODS_FOCUS) || GetFocus() == item->hwndItem;

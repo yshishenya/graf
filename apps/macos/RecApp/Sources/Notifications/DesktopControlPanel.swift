@@ -42,6 +42,11 @@ public final class DesktopControlModel: ObservableObject {
         selectedRecordingSessionID = sessionID
         recordingNavigationRequest += 1
     }
+    public func clearSelectedRecording() {
+        if selectedRecordingSessionID != nil {
+            selectedRecordingSessionID = nil
+        }
+    }
     public var onAction: ((DesktopControlAction) -> Void)?
     public init() {}
     public func update(_ value: DesktopControlSnapshot) { snapshot = value }

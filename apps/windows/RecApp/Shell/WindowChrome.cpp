@@ -16,13 +16,14 @@
 namespace graf::windows {
 namespace {
 
-COLORREF paletteColorRef(std::wstring_view key, bool isDark, COLORREF fallback) noexcept {
-    for (const auto& entry : shellPaletteEntries()) {
-        if (entry.key != key) continue;
-        const auto value = shellPaletteColor(entry, isDark);
-        return RGB((value.rgb >> 16) & 0xFF, (value.rgb >> 8) & 0xFF, value.rgb & 0xFF);
-    }
-    return fallback;
+COLORREF paletteColorRef(std::wstring_view key, bool isDark, COLORREF fallback,
+                         std::wstring_view backgroundKey = L"GrafBackgroundBrush") noexcept {
+    const std::uint32_t fallbackRgb =
+        (static_cast<std::uint32_t>(GetRValue(fallback)) << 16) |
+        (static_cast<std::uint32_t>(GetGValue(fallback)) << 8) |
+        static_cast<std::uint32_t>(GetBValue(fallback));
+    const auto rgb = shellPaletteBlendedRgb(key, backgroundKey, isDark, fallbackRgb);
+    return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
 }
 
 #ifdef GRAF_WINDOWS_APP_SDK

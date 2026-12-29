@@ -83,8 +83,6 @@ enum class StringId : std::size_t {
     CommonOpen,
     CommonOpenRecording,
     CommonLater,
-    CommonPlay,
-    CommonPause,
     CommonDeleteBoundary,
 
     // Recording Indicator
@@ -219,12 +217,6 @@ enum class StringId : std::size_t {
     UpdateDetailCancelled,
     UpdateDetailFallback,
 
-    // Permission Onboarding Dialog
-    PermDialogTitle,
-    PermDialogBody,
-    PermDialogOpenSettings,
-    PermDialogCheckAgain,
-
     // NativeCapture Readiness, Custody, Storage & Devices
     CaptureDefaultDeviceName,
     CapturePrivacySaving,
@@ -309,6 +301,11 @@ enum class StringId : std::size_t {
     TitleBarZoomInTooltip,
     TitleBarRecordButton,
     TitleBarRecordTooltip,
+    TitleBarSetupAccess,
+    TitleBarSetupAccessTooltip,
+    TitleBarStopTooltip,
+    TitleBarMuteTooltip,
+    TitleBarUnmuteTooltip,
     TitleBarRecordingOptionsA11y,
     TitleBarRecordingOptionsTooltip,
     TitleBarAttentionA11y,
@@ -342,7 +339,6 @@ enum class StringId : std::size_t {
     FallbackInstallWebView2A11y,
     FallbackOpenFailedTitle,
     FallbackOpenFailedDetail,
-    FallbackOpenFailedDetailWithCode,
     RuntimeUnavailable,
     RuntimeLoading,
     FallbackLoadingCabinetDetail,
@@ -358,13 +354,9 @@ enum class StringId : std::size_t {
     RuntimeUnprivileged,
     RuntimeReady,
 
-    // AppMain Inspector Panel
-    InspectorHide,
-    InspectorShow,
-    InspectorShowHelp,
+    // AppMain Recording Flyout & Problem Banner
     InspectorCaptureStatusA11y,
     InspectorCaptureStatusHelp,
-    InspectorCaptureStatusPrefix,
     InspectorStartSystemAudioA11y,
     InspectorCopyDiagnostics,
     InspectorCopyDiagnosticsA11y,
@@ -387,31 +379,13 @@ enum class StringId : std::size_t {
     InspectorAutoRecordCheckingUnavailable,
     InspectorConfigureAutoRecord,
     InspectorLocalCopiesTitle,
-    InspectorLocalCopiesDetail,
     InspectorLocalQueueLoading,
     InspectorQuitAfterSaveA11y,
-    InspectorAttentionA11y,
     InspectorDrainTimeout,
     InspectorSavedLocal,
     InspectorMicLostActive,
     InspectorMicMutedActive,
     InspectorActiveBoth,
-
-    // AppMain Local Playback
-    PlaybackWindowTitle,
-    PlaybackChecking,
-    PlaybackPlayA11y,
-    PlaybackPauseA11y,
-    PlaybackRetryA11y,
-    PlaybackSeekA11y,
-    PlaybackSeekHelp,
-    PlaybackOpenBusy,
-    PlaybackClosingPrevious,
-    PlaybackUnavailableRetry,
-    PlaybackUnavailableStopping,
-    PlaybackFinished,
-    PlaybackEnded,
-    PlaybackPlaying,
 
     // AppMain Local Send, Claim & Deletion Notices / Dialogs
     LocalSendSignIn,
@@ -522,9 +496,6 @@ enum class StringId : std::size_t {
     PluralRecordingsOne,
     PluralRecordingsFew,
     PluralRecordingsMany,
-    PluralMinutesOne,
-    PluralMinutesFew,
-    PluralMinutesMany,
 
     // Local Audio Export Notices
     LocalExportSaved,

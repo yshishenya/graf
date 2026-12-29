@@ -237,6 +237,8 @@
         ? tr("list.deselect_all", "Снять выбор")
         : tr("list.select_all", "Выбрать все");
     }
+    const clearButton = toolbar.querySelector("[data-clear-selection]");
+    if (clearButton) clearButton.hidden = allSelected;
     allRows().forEach((row) => {
       const selected = row.querySelector("[data-meeting-select]")?.checked === true;
       row.classList.toggle("is-selected", selected);

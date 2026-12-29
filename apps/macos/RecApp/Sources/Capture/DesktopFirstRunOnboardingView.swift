@@ -97,6 +97,10 @@ public struct DesktopFirstRunOnboardingView: View {
     @State private var previewSystemSoundSimulated = false
     @State private var previewSelectedMicId: String?
     @State private var showExtraPermissionHelp = false
+    @State private var hoveredPreset: DesktopOnboardingAutoRecordPreset?
+    @State private var closeHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     private static let modalWidth: CGFloat = 460
@@ -190,7 +194,7 @@ public struct DesktopFirstRunOnboardingView: View {
             RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous)
                 .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.45), radius: 28, y: 12)
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: 28, y: 12)
         .tint(DesktopMeetingShellChrome.shellAccentColor)
         .accessibilityIdentifier(DesktopPermissionOnboardingAccessibilityIdentifier.page)
         .onExitCommand(perform: onDefer)
@@ -236,11 +240,16 @@ public struct DesktopFirstRunOnboardingView: View {
             Button(action: onDefer) {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(DesktopDesignTokens.muted)
+                    .foregroundStyle(closeHovered ? DesktopDesignTokens.text : DesktopDesignTokens.muted)
                     .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous)
+                            .fill(closeHovered ? DesktopDesignTokens.text.opacity(0.08) : Color.clear)
+                    )
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { closeHovered = $0 }
             .help(GrafL10n.tr("onboarding.laterButton"))
             .accessibilityLabel(GrafL10n.tr("onboarding.laterButton"))
             .accessibilityIdentifier(DesktopPermissionOnboardingAccessibilityIdentifier.laterButton)
@@ -318,8 +327,7 @@ public struct DesktopFirstRunOnboardingView: View {
                             onRestart()
                         }
                     }
-                    .buttonStyle(DesktopWebButtonStyle(.primary))
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                     .disabled(!previewAllSteps && !restartAvailable)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier(DesktopPermissionOnboardingAccessibilityIdentifier.restartButton)
@@ -420,8 +428,7 @@ public struct DesktopFirstRunOnboardingView: View {
         HStack(spacing: 10) {
             if state == .restricted {
                 Button(GrafL10n.tr("common.understood"), action: onDefer)
-                    .buttonStyle(DesktopWebButtonStyle(.primary))
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
             } else if needsSettings {
                 Button(GrafL10n.tr("onboarding.wizard.alreadyEnabled")) {
                     if previewAllSteps {
@@ -450,8 +457,7 @@ public struct DesktopFirstRunOnboardingView: View {
                         onOpenSystemAudioSettings()
                     }
                 }
-                .buttonStyle(DesktopWebButtonStyle(.primary))
-                .frame(maxWidth: .infinity)
+                .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(!previewAllSteps && isRequestingPermission)
                 .accessibilityIdentifier(
@@ -490,8 +496,7 @@ public struct DesktopFirstRunOnboardingView: View {
                         onRequestSystemAudio()
                     }
                 }
-                .buttonStyle(DesktopWebButtonStyle(.primary))
-                .frame(maxWidth: .infinity)
+                .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(!previewAllSteps && isRequestingPermission)
                 .accessibilityIdentifier(
@@ -581,7 +586,11 @@ public struct DesktopFirstRunOnboardingView: View {
                 Text(
                     voiceHeard
                         ? GrafL10n.tr("onboarding.wizard.yourVoiceHeard")
-                        : (previewAllSteps ? GrafL10n.tr("onboarding.wizard.clickToTestWave") : GrafL10n.tr("onboarding.wizard.sayTestingOneTwo"))
+                        : (previewAllSteps
+                            ? GrafL10n.tr("onboarding.wizard.clickToTestWave")
+                            : (soundTest.isMicrophoneListening
+                                ? GrafL10n.tr("onboarding.wizard.sayTestingOneTwo")
+                                : GrafL10n.tr("onboarding.wizard.tapToRetrySoundTest")))
                 )
                     .font(.system(size: DesktopDesignTokens.FontSize.helper))
                     .foregroundStyle(DesktopDesignTokens.text)
@@ -688,8 +697,7 @@ public struct DesktopFirstRunOnboardingView: View {
                     soundTest.stopAll()
                     step = .workflow
                 }
-                .buttonStyle(DesktopWebButtonStyle(.primary))
-                .frame(maxWidth: .infinity)
+                .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 2)
@@ -705,7 +713,7 @@ public struct DesktopFirstRunOnboardingView: View {
                 Capsule(style: .continuous)
                     .fill(DesktopDesignTokens.accent.opacity(active ? 1.0 : 0.45))
                     .frame(width: 4, height: h)
-                    .animation(.easeOut(duration: 0.10), value: clamped)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: clamped)
             }
         }
         .frame(height: 34)
@@ -756,10 +764,22 @@ public struct DesktopFirstRunOnboardingView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 11)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selected ? DesktopDesignTokens.accentSurface : Color.clear)
+                        .background(
+                            selected
+                                ? DesktopDesignTokens.accentSurface
+                                : (hoveredPreset == preset ? DesktopDesignTokens.surface2 : Color.clear)
+                        )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .onHover { isHovering in
+                        if isHovering {
+                            hoveredPreset = preset
+                        } else if hoveredPreset == preset {
+                            hoveredPreset = nil
+                        }
+                    }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
 
                     if index < DesktopOnboardingAutoRecordPreset.allCases.count - 1 {
                         Rectangle()
@@ -777,7 +797,7 @@ public struct DesktopFirstRunOnboardingView: View {
             Toggle(isOn: $autoStartDesired) {
                 Text(GrafL10n.tr("onboarding.wizard.launchAtLogin"))
                     .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                    .foregroundStyle(DesktopDesignTokens.muted)
+                    .foregroundStyle(DesktopDesignTokens.text)
             }
             .toggleStyle(.switch)
             .padding(.horizontal, 2)
@@ -803,8 +823,7 @@ public struct DesktopFirstRunOnboardingView: View {
                     }
                     step = .calendar
                 }
-                .buttonStyle(DesktopWebButtonStyle(.primary))
-                .frame(maxWidth: .infinity)
+                .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -846,6 +865,11 @@ public struct DesktopFirstRunOnboardingView: View {
                 .foregroundStyle(DesktopDesignTokens.muted)
 
             HStack(spacing: 10) {
+                Button(GrafL10n.tr("onboarding.wizard.back")) {
+                    step = .workflow
+                }
+                .buttonStyle(DesktopWebButtonStyle(.secondary))
+
                 Button(GrafL10n.tr("onboarding.wizard.openDemo")) {
                     if previewAllSteps {
                         onDefer()
@@ -862,8 +886,7 @@ public struct DesktopFirstRunOnboardingView: View {
                         onFinish()
                     }
                 }
-                .buttonStyle(DesktopWebButtonStyle(.primary))
-                .frame(maxWidth: .infinity)
+                .buttonStyle(DesktopWebButtonStyle(.primary, fullWidth: true))
                 .keyboardShortcut(.defaultAction)
             }
         }

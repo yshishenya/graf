@@ -351,7 +351,7 @@
       micSelect.disabled=microphone.disabled===true;
       micSelect.dispatchEvent(new Event('settings:sync'));
       if(micStatus)micStatus.textContent=typeof microphone.status==='string'&&microphone.status?microphone.status:tr('settings.recording_mic_status_default','Используется при ручной и автоматической записи.');
-      if(micNote){const note=typeof microphone.note==='string'?microphone.note.trim():'';micNote.textContent=note;micNote.hidden=!note;}
+      if(micNote){const note=typeof microphone.note==='string'?microphone.note.trim():'';micNote.dataset.tone='warning';micNote.textContent=note;micNote.hidden=!note;}
       micSection.hidden=false;
     };
     const renderLocalCache=localCache=>{
@@ -385,7 +385,22 @@
     const controller=nativeSettingsQueue(root,'grafRecordingSettings',()=>recordingSettingsNonce,values,render,status,retry);
     search.addEventListener('input',filter);
     root.addEventListener('change',event=>{if(event.target===all)controller.edit(Object.fromEntries(targets.map(t=>[t.id,all.value])));else if(event.target.dataset.recordingTarget)controller.edit({[event.target.dataset.recordingTarget]:event.target.value});});
-    micSelect?.addEventListener('change',async()=>{const res=await controller.action('setMicrophone',{microphoneID:micSelect.value});if(!res.ok&&res.message&&micNote){micNote.textContent=res.message;micNote.hidden=false;}});
+    let micSavedTimer=null;
+    micSelect?.addEventListener('change',async()=>{
+      if(micSavedTimer){window.clearTimeout(micSavedTimer);micSavedTimer=null;}
+      const res=await controller.action('setMicrophone',{microphoneID:micSelect.value});
+      if(!micNote)return;
+      if(!res.ok&&res.message){
+        micNote.dataset.tone='warning';
+        micNote.textContent=res.message;
+        micNote.hidden=false;
+      }else if(res.ok&&micNote.hidden){
+        micNote.dataset.tone='ok';
+        micNote.textContent=tr('settings.recording_mic_saved','Микрофон сохранен.');
+        micNote.hidden=false;
+        micSavedTimer=window.setTimeout(()=>{if(micNote.dataset.tone==='ok'){micNote.textContent='';micNote.hidden=true;}},2200);
+      }
+    });
     cacheOpen?.addEventListener('click',()=>{void controller.action('openLocalCache');});
     root.addEventListener('graf:recording-settings-refresh',controller.load);controller.load();
   };
@@ -393,6 +408,7 @@
 
   let hotkeySettingsNonce = null;
   const initHotkeySettings = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const root=document.querySelector('[data-hotkey-settings]');if(!root||root.dataset.ready==='true')return;
     root.dataset.ready='true';
     const recordBtn=root.querySelector('[data-hotkey-record]');
@@ -412,7 +428,7 @@
     const renderCaps=(list,disabled=false)=>{
       capsEl.replaceChildren();
       if(disabled||!Array.isArray(list)||!list.length){
-        const span=document.createElement('span');span.className='hotkey-recorder__empty';span.textContent='Не назначено';capsEl.append(span);return;
+        const span=document.createElement('span');span.className='hotkey-recorder__empty';span.textContent=tr('hotkey.unassigned','Не назначено');capsEl.append(span);return;
       }
       for(const cap of list){const kbd=document.createElement('kbd');kbd.className='hotkey-cap';kbd.textContent=cap;capsEl.append(kbd);}
     };
@@ -427,7 +443,7 @@
       recordBtn.classList.toggle('has-conflict',snapshot.conflict===true&&!capturing);
       recordBtn.setAttribute('aria-pressed',capturing?'true':'false');
       resetBtn.hidden=snapshot.mode==='default';
-      toggleBtn.textContent=isDisabled?'Включить':'Выключить';
+      toggleBtn.textContent=isDisabled?tr('hotkey.enable','Включить'):tr('hotkey.disable','Выключить');
       const tone=['ok','info','warning','error','muted'].includes(snapshot.tone)?snapshot.tone:'ok';
       const isAlert=tone==='error'||tone==='warning';
       feedback.dataset.tone=tone;
@@ -470,7 +486,7 @@
       }catch(_){
         capturing=false;
         try{await post('suspend',{active:false});}catch(_){}
-        showActionError('Не удалось сохранить сочетание. Повторите попытку.');
+        showActionError(tr('hotkey.save_failed','Не удалось сохранить сочетание. Повторите попытку.'));
       }finally{busy=false;}
     });
     resetBtn.addEventListener('click',async()=>{
@@ -480,7 +496,7 @@
         try{await post('suspend',{active:false});}catch(_){}
         render(await post('reset'));
       }catch(_){
-        showActionError('Не удалось сбросить сочетание. Повторите попытку.');
+        showActionError(tr('hotkey.reset_failed','Не удалось сбросить сочетание. Повторите попытку.'));
       }finally{busy=false;}
     });
     toggleBtn.addEventListener('click',async()=>{
@@ -490,7 +506,7 @@
         try{await post('suspend',{active:false});}catch(_){}
         render(await post(current.mode==='disabled'?'reset':'disable'));
       }catch(_){
-        showActionError('Не удалось изменить состояние клавиши. Повторите попытку.');
+        showActionError(tr('hotkey.toggle_failed','Не удалось изменить состояние клавиши. Повторите попытку.'));
       }finally{busy=false;}
     });
     root.addEventListener('graf:hotkey-settings-refresh',load);

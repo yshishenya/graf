@@ -35,6 +35,8 @@ public struct MeetingDetectionSettingsView: View {
     @State private var settingsAvailable: Bool
     @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     @State private var bridgeStatus: BrowserExtensionBridgeStatus
+    @State private var bridgeRefreshInProgress = false
+    @State private var browserAccessibilityTrusted = MacOSBrowserAccessibilityProvider.isTrusted()
 
     public init(
         store: MeetingDetectionSettingsStore = MeetingDetectionSettingsStore(),
@@ -60,12 +62,16 @@ public struct MeetingDetectionSettingsView: View {
         let _ = localeObserver.locale
         content
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(DesktopDesignTokens.background)
         .tint(DesktopMeetingShellChrome.shellAccentColor)
         .onAppear {
             reloadSettings()
             reloadRegistryTargets()
             bridgeStatus = bridgeInstaller.currentStatus()
+            browserAccessibilityTrusted = MacOSBrowserAccessibilityProvider.isTrusted()
+        }
+        .onReceive(notificationCenter.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            browserAccessibilityTrusted = MacOSBrowserAccessibilityProvider.isTrusted()
         }
         .onReceive(notificationCenter.publisher(for: .twoBrainRecMeetingDetectionSettingsDidChange)) { _ in
             reloadSettings()
@@ -256,7 +262,7 @@ public struct MeetingDetectionSettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Toggle(GrafL10n.tr("meetingDetection.settings.accessibilityToggle"), isOn: browserAccessibilityBinding)
                         .disabled(!settingsAvailable)
-                    if settings.browserAccessibilityEnabled && !MacOSBrowserAccessibilityProvider.isTrusted() {
+                    if settings.browserAccessibilityEnabled && !browserAccessibilityTrusted {
                         HStack(spacing: 12) {
                             Text(GrafL10n.tr("meetingDetection.settings.accessibilityNeedPermission"))
                                 .font(.caption)
@@ -264,6 +270,8 @@ public struct MeetingDetectionSettingsView: View {
                             Button(GrafL10n.tr("meetingDetection.settings.grantAccessButton")) {
                                 MacOSBrowserAccessibilityProvider.requestPermission()
                             }
+                            .buttonStyle(DesktopWebButtonStyle(.secondary))
+                            .controlSize(.small)
                         }
                     }
                     Toggle(GrafL10n.tr("meetingDetection.settings.appleScriptToggle"), isOn: browserScriptingBinding)
@@ -290,19 +298,35 @@ public struct MeetingDetectionSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     HStack(spacing: 12) {
-                        Button(GrafL10n.tr("meetingDetection.settings.refreshBridgeButton")) {
+                        Button {
+                            guard !bridgeRefreshInProgress else { return }
+                            bridgeRefreshInProgress = true
                             let installer = bridgeInstaller
                             Task.detached(priority: .utility) {
                                 let updated = installer.provisionIfNeeded(force: true)
                                 await MainActor.run {
                                     bridgeStatus = updated
+                                    bridgeRefreshInProgress = false
                                 }
                             }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if bridgeRefreshInProgress {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                }
+                                Text(GrafL10n.tr("meetingDetection.settings.refreshBridgeButton"))
+                            }
                         }
+                        .buttonStyle(DesktopWebButtonStyle(.secondary))
+                        .controlSize(.small)
+                        .disabled(bridgeRefreshInProgress)
                         if let storeURL = bridgeStatus.detectedBrowsers.compactMap({ bridgeInstaller.storeURL(for: $0) }).first {
                             Button(GrafL10n.tr("meetingDetection.settings.installExtensionButton")) {
                                 NSWorkspace.shared.open(storeURL)
                             }
+                            .buttonStyle(DesktopWebButtonStyle(.secondary))
+                            .controlSize(.small)
                         }
                         if let privacyURL = URL(string: bridgeInstaller.currentConfig.privacyPolicyUrl),
                            privacyURL.scheme == "https" {

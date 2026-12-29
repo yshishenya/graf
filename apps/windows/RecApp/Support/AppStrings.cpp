@@ -61,8 +61,6 @@ constexpr CatalogEntry kCatalog[] = {
     GRAF_ENTRY(CommonOpen, "Открыть", "Open"),
     GRAF_ENTRY(CommonOpenRecording, "Открыть запись", "Open recording"),
     GRAF_ENTRY(CommonLater, "Позже", "Later"),
-    GRAF_ENTRY(CommonPlay, "Воспроизвести", "Play"),
-    GRAF_ENTRY(CommonPause, "Пауза", "Pause"),
     GRAF_ENTRY(CommonDeleteBoundary,
                "Удалить встречу везде, где ее контролирует GRAF.",
                "Delete this meeting everywhere GRAF controls."),
@@ -93,8 +91,8 @@ constexpr CatalogEntry kCatalog[] = {
                "Microphone access is denied. Open Windows permissions, allow microphone access, "
                "and try recording again."),
     GRAF_ENTRY(OutcomeMicEndpointUnavailable,
-               "Микрофон недоступен. Выберите другое устройство записи в панели «Запись».",
-               "Microphone is unavailable. Choose another input device in the Recording panel."),
+               "Микрофон недоступен. Выберите другое устройство записи в меню «Запись».",
+               "Microphone is unavailable. Choose another input device in the Recording menu."),
     GRAF_ENTRY(OutcomeRenderEndpointUnavailable,
                "Системный звук недоступен. Проверьте устройство воспроизведения в параметрах Windows.",
                "System audio is unavailable. Check your playback device in Windows Settings."),
@@ -345,22 +343,6 @@ constexpr CatalogEntry kCatalog[] = {
                "Update canceled. You can check for updates again anytime."),
     GRAF_ENTRY(UpdateDetailFallback, "Повторите проверку обновлений.", "Check for updates again."),
 
-    // Permission Onboarding Dialog
-    GRAF_ENTRY(PermDialogTitle, "Разрешите запись звука", "Allow audio recording"),
-    GRAF_ENTRY(PermDialogBody,
-               "Для записи вашей речи и системного звука GRAF нужен доступ к микрофону и аудиоустройству Windows.\n\n"
-               "1. Нажмите «Открыть настройки».\n"
-               "2. Включите доступ к микрофону вообще и для GRAF в списке приложений.\n"
-               "3. Вернитесь сюда и нажмите «Проверить еще раз».\n\n"
-               "Если переключатель нельзя включить, возможно, доступ ограничил администратор компьютера.",
-               "To record your voice and system audio, GRAF needs access to your microphone and Windows audio device.\n\n"
-               "1. Click \"Open settings\".\n"
-               "2. Turn on microphone access and enable it for GRAF in the app list.\n"
-               "3. Return here and click \"Check again\".\n\n"
-               "If the toggle is disabled, access may be restricted by your computer's administrator."),
-    GRAF_ENTRY(PermDialogOpenSettings, "Открыть настройки", "Open settings"),
-    GRAF_ENTRY(PermDialogCheckAgain, "Проверить еще раз", "Check again"),
-
     // NativeCapture Readiness, Custody, Storage & Devices
     GRAF_ENTRY(CaptureDefaultDeviceName, "Устройство Windows", "Windows audio device"),
     GRAF_ENTRY(CapturePrivacySaving, "Сохраняем изменение записи микрофона…", "Updating microphone state…"),
@@ -525,6 +507,11 @@ constexpr CatalogEntry kCatalog[] = {
     GRAF_ENTRY(TitleBarZoomInTooltip, "Увеличить масштаб кабинета (Ctrl+=)", "Zoom in (Ctrl+=)"),
     GRAF_ENTRY(TitleBarRecordButton, "Запись", "Record"),
     GRAF_ENTRY(TitleBarRecordTooltip, "Начать запись (Ctrl+Shift+R)", "Start recording (Ctrl+Shift+R)"),
+    GRAF_ENTRY(TitleBarSetupAccess, "Настроить доступ", "Set up access"),
+    GRAF_ENTRY(TitleBarSetupAccessTooltip, "Разрешить доступ к микрофону", "Allow microphone access"),
+    GRAF_ENTRY(TitleBarStopTooltip, "Остановить запись (Ctrl+Shift+S)", "Stop recording (Ctrl+Shift+S)"),
+    GRAF_ENTRY(TitleBarMuteTooltip, "Выключить микрофон (Ctrl+Shift+M)", "Mute microphone (Ctrl+Shift+M)"),
+    GRAF_ENTRY(TitleBarUnmuteTooltip, "Включить микрофон (Ctrl+Shift+M)", "Unmute microphone (Ctrl+Shift+M)"),
     GRAF_ENTRY(TitleBarRecordingOptionsA11y, "Параметры записи", "Recording options"),
     GRAF_ENTRY(TitleBarRecordingOptionsTooltip, "Параметры записи и микрофон", "Recording options and microphone"),
     GRAF_ENTRY(TitleBarAttentionA11y, "Требуется внимание", "Needs attention"),
@@ -576,16 +563,13 @@ constexpr CatalogEntry kCatalog[] = {
     GRAF_ENTRY(FallbackOpenFailedDetail,
                "Повторите загрузку. Нативная запись остается доступной.",
                "Try reloading. Native recording stays available."),
-    GRAF_ENTRY(FallbackOpenFailedDetailWithCode,
-               "Запись доступна отдельно. Повторите загрузку. {0}",
-               "Recording remains available separately. Try reloading. {0}"),
     GRAF_ENTRY(RuntimeUnavailable,
                "Кабинет недоступен · локальная запись сохраняется на компьютере",
                "Workspace unavailable · local recordings stay on this computer"),
     GRAF_ENTRY(RuntimeLoading, "Загружаем кабинет…", "Loading workspace…"),
     GRAF_ENTRY(FallbackLoadingCabinetDetail,
-               "Нативные управление записью и локальная очередь работают независимо.",
-               "Native recording controls and the local queue work independently."),
+               "Управление записью и локальная очередь работают независимо.",
+               "Recording controls and the local queue work independently."),
     GRAF_ENTRY(RuntimeConnecting, "Подключаемся к кабинету…", "Connecting to workspace…"),
     GRAF_ENTRY(AuthReselectTitle, "Нужно выбрать пространство", "Select a workspace"),
     GRAF_ENTRY(AuthSignInTitle, "Нужно войти", "Sign in required"),
@@ -608,15 +592,11 @@ constexpr CatalogEntry kCatalog[] = {
                "Web page open · local recording works independently"),
     GRAF_ENTRY(RuntimeReady, "Кабинет GRAF открыт", "GRAF workspace connected"),
 
-    // AppMain Inspector Panel
-    GRAF_ENTRY(InspectorHide, "Скрыть панель управления", "Hide control panel"),
-    GRAF_ENTRY(InspectorShow, "Показать панель управления", "Show control panel"),
-    GRAF_ENTRY(InspectorShowHelp, "Раскрывает правую панель GRAF", "Expands the GRAF side panel"),
+    // AppMain Recording Flyout & Problem Banner
     GRAF_ENTRY(InspectorCaptureStatusA11y, "Статус записи", "Recording status"),
     GRAF_ENTRY(InspectorCaptureStatusHelp,
                "Текущее состояние нативной записи GRAF",
                "Current status of GRAF native recording"),
-    GRAF_ENTRY(InspectorCaptureStatusPrefix, "Статус записи: {0}", "Recording status: {0}"),
     GRAF_ENTRY(InspectorStartSystemAudioA11y,
                "Начать запись системного звука",
                "Start recording system audio"),
@@ -663,16 +643,10 @@ constexpr CatalogEntry kCatalog[] = {
                "App detection unavailable"),
     GRAF_ENTRY(InspectorConfigureAutoRecord, "Настроить автозапись", "Configure auto-record"),
     GRAF_ENTRY(InspectorLocalCopiesTitle, "Локальные копии", "Local cache"),
-    GRAF_ENTRY(InspectorLocalCopiesDetail,
-               "Запись сохраняется здесь и отправляется сама, когда есть сеть и вход.",
-               "Recordings are saved locally and uploaded automatically when you're online and signed in."),
     GRAF_ENTRY(InspectorLocalQueueLoading, "Локальная очередь загружается…", "Loading local queue…"),
     GRAF_ENTRY(InspectorQuitAfterSaveA11y,
                "Закрыть GRAF после сохранения записи",
                "Quit GRAF after saving recording"),
-    GRAF_ENTRY(InspectorAttentionA11y,
-               "Локальная сохранность: требуется внимание",
-               "Local cache: attention needed"),
     GRAF_ENTRY(InspectorDrainTimeout,
                "Не удалось завершить запись за 5 секунд. Ожидаем безопасного завершения обработки.",
                "Recording didn't finish within 5 seconds. Waiting for processing to complete safely."),
@@ -688,30 +662,6 @@ constexpr CatalogEntry kCatalog[] = {
     GRAF_ENTRY(InspectorActiveBoth,
                "Общий системный звук и локальный микрофон",
                "System audio and local microphone"),
-
-    // AppMain Local Playback
-    GRAF_ENTRY(PlaybackWindowTitle, "Локальная запись", "Local recording"),
-    GRAF_ENTRY(PlaybackChecking, "Проверяем локальную запись…", "Checking local recording…"),
-    GRAF_ENTRY(PlaybackPlayA11y, "Воспроизвести локальную запись", "Play local recording"),
-    GRAF_ENTRY(PlaybackPauseA11y, "Приостановить воспроизведение", "Pause playback"),
-    GRAF_ENTRY(PlaybackRetryA11y, "Повторить открытие локальной записи", "Retry opening local recording"),
-    GRAF_ENTRY(PlaybackSeekA11y, "Позиция воспроизведения", "Playback position"),
-    GRAF_ENTRY(PlaybackSeekHelp,
-               "Используйте клавиши со стрелками для перемотки.",
-               "Use arrow keys to seek."),
-    GRAF_ENTRY(PlaybackOpenBusy,
-               "Запись сейчас недоступна или занята отправкой. Повторите открытие позже.",
-               "This recording is currently unavailable or uploading. Try opening it later."),
-    GRAF_ENTRY(PlaybackClosingPrevious, "Закрываем предыдущую запись…", "Closing previous recording…"),
-    GRAF_ENTRY(PlaybackUnavailableRetry,
-               "Запись недоступна или занята. Нажмите «Повторить», чтобы попробовать снова.",
-               "Recording is unavailable or busy. Click Retry to try again."),
-    GRAF_ENTRY(PlaybackUnavailableStopping,
-               "Запись недоступна или занята. Завершаем воспроизведение…",
-               "Recording is unavailable or busy. Stopping playback…"),
-    GRAF_ENTRY(PlaybackFinished, "Воспроизведение завершено.", "Playback finished."),
-    GRAF_ENTRY(PlaybackEnded, "Запись закончилась", "Recording ended"),
-    GRAF_ENTRY(PlaybackPlaying, "Воспроизведение", "Playing"),
 
     // AppMain Local Send, Claim & Deletion Notices / Dialogs
     GRAF_ENTRY(LocalSendSignIn,
@@ -963,9 +913,6 @@ constexpr CatalogEntry kCatalog[] = {
     GRAF_ENTRY(PluralRecordingsOne, "{0} запись", "{0} recording"),
     GRAF_ENTRY(PluralRecordingsFew, "{0} записи", "{0} recordings"),
     GRAF_ENTRY(PluralRecordingsMany, "{0} записей", "{0} recordings"),
-    GRAF_ENTRY(PluralMinutesOne, "{0} минута", "{0} minute"),
-    GRAF_ENTRY(PluralMinutesFew, "{0} минуты", "{0} minutes"),
-    GRAF_ENTRY(PluralMinutesMany, "{0} минут", "{0} minutes"),
 
     // Local Audio Export Notices
     GRAF_ENTRY(LocalExportSaved, "Аудиофайл сохранен.", "Audio file saved."),

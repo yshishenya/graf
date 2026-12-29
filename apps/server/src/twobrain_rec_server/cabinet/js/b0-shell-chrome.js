@@ -6,8 +6,18 @@
       ? (pinned ? tr("chrome.hide_settings_nav", "Скрыть разделы настроек") : tr("chrome.show_settings_nav", "Показать разделы настроек"))
       : (pinned ? tr("chrome.hide_sidebar", "Скрыть боковую панель") : tr("chrome.show_sidebar", "Показать боковую панель"));
     toggle.setAttribute("aria-label", label);
-    toggle.setAttribute("title", label);
+    toggle.removeAttribute?.("title");
     shell.setAttribute("data-rail-tooltip", label);
+    shell.querySelectorAll?.(".cabinet-sidebar-nav__item, .sidebar-download, .sidebar-app-update")?.forEach((el) => {
+      if (pinned) {
+        if (el.hasAttribute?.("title")) {
+          el.dataset.collapsedTitle = el.getAttribute("title") || "";
+          el.removeAttribute?.("title");
+        }
+      } else if (!el.hasAttribute?.("title") && el.dataset?.collapsedTitle) {
+        el.setAttribute("title", el.dataset.collapsedTitle);
+      }
+    });
   };
 
   const initCabinetRail = () => {
@@ -18,7 +28,7 @@
       shell.dataset.railReady = "true";
       const settingsRail = shell.dataset.activeNav === "settings";
       const expandedMedia = window.matchMedia(
-        settingsRail ? "(min-width: 768px)" : shell.classList.contains("desktop-embedded") ? "(min-width: 1121px)" : "(min-width: 981px)"
+        settingsRail ? "(min-width: 768px)" : shell.classList.contains("desktop-embedded") ? "(min-width: 900px)" : "(min-width: 981px)"
       );
       const narrowMedia = window.matchMedia("(max-width: 640px)");
       const railKey = shell.dataset.activeNav === "settings" ? "graf-settings-rail" : "graf-cabinet-rail";

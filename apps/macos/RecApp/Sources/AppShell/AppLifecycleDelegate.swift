@@ -449,7 +449,10 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.backgroundColor = DesktopDesignTokens.backgroundNSColor
-        window.toolbar = nil
+        let titlebarToolbar = NSToolbar(identifier: NSToolbar.Identifier("graf.main.titlebar"))
+        titlebarToolbar.showsBaselineSeparator = false
+        window.toolbar = titlebarToolbar
+        window.toolbarStyle = .unifiedCompact
         window.minSize = InterfacePreferencesStore.minimumWindowSize
         window.isReleasedWhenClosed = false
         window.isRestorable = false
@@ -633,6 +636,10 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .twoBrainRecOpenMeetingsFromTray, object: nil)
         }
+    }
+
+    func focusMainWindowFromTray() {
+        presentMainWindow(reason: "calendar_tray_detail")
     }
 
     func openLocalCacheFromTray() {

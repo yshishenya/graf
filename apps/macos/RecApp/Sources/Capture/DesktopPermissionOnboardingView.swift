@@ -151,8 +151,14 @@ public struct DesktopPermissionOnboardingView: View {
             }
             footer
         }
-        .frame(width: min(pageWidth, 640))
-        .frame(maxHeight: min(700, max(320, (NSApp.keyWindow?.screen?.visibleFrame.height ?? 860) - 160)))
+        .frame(width: min(pageWidth, 560))
+        .frame(maxHeight: min(680, max(320, (NSApp.keyWindow?.screen?.visibleFrame.height ?? 860) - 160)))
+        .background(DesktopDesignTokens.panel, in: RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous)
+                .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
         .tint(DesktopMeetingShellChrome.shellAccentColor)
         .accessibilityIdentifier(DesktopPermissionOnboardingAccessibilityIdentifier.page)
         .onExitCommand(perform: onDismiss)

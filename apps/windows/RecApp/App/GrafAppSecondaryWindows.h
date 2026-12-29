@@ -28,8 +28,6 @@ struct UpdateWindowViews {
 };
 
 [[nodiscard]] UpdateWindowViews buildUpdateWindowViews(bool isDark);
-[[nodiscard]] winrt::Microsoft::UI::Xaml::Controls::ContentDialog buildPermissionOnboardingDialog(
-    winrt::Microsoft::UI::Xaml::XamlRoot const& xamlRoot);
 
 } // namespace graf::windows::app
 #endif

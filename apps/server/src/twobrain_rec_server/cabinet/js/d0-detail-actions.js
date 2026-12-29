@@ -847,6 +847,8 @@
     document.querySelectorAll("[data-copy-value], [data-copy-target]").forEach((button) => {
       if (button.dataset.copyReady === "true") return;
       button.dataset.copyReady = "true";
+      const originalLabel = button.textContent;
+      let resetTimer = null;
       button.addEventListener("click", async () => {
         const targetId = button.dataset.copyTarget;
         const target = targetId ? document.getElementById(targetId) : null;
@@ -857,13 +859,27 @@
           status.dataset.copyStatus = "true";
           status.setAttribute("role", "status");
           status.setAttribute("aria-live", "polite");
+          if (button.closest(".agent-cmd-bar")) status.className = "sr-only";
           button.parentElement?.append(status);
         }
         try {
           await writeClipboardText(value);
           status.textContent = tr("billing.copied", "Скопировано.");
+          if (button.closest(".agent-cmd-bar")) {
+            status.className = "sr-only";
+            if (resetTimer) window.clearTimeout(resetTimer);
+            button.textContent = `✓ ${tr("billing.copied_short", "Скопировано")}`;
+            button.dataset.copied = "true";
+            resetTimer = window.setTimeout(() => {
+              button.textContent = originalLabel;
+              delete button.dataset.copied;
+            }, 2000);
+          }
         } catch {
           status.textContent = tr("billing.copy_failed", "Не удалось скопировать. Выделите текст вручную.");
+          if (button.closest(".agent-cmd-bar")) {
+            status.className = "agent-copy-error";
+          }
         }
       });
       button.hidden = false;

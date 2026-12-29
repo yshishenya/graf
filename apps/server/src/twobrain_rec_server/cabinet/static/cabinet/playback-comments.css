@@ -69,9 +69,9 @@
   .playback-comments { inset: 12px 12px auto calc(var(--comments-nav-width, 0px) + 12px); width: auto; max-height: calc(100% - 128px); }
   .playback-comment-editor { left: 0; }
 }
-.desktop-embedded { --comments-nav-width: var(--app-rail-width); }
+.desktop-embedded:not(:has(> .detail-page-main)) { --comments-nav-width: var(--app-rail-width); }
 @media (min-width: 641px) {
-  .desktop-embedded.is-rail-pinned { --comments-nav-width: var(--app-sidebar-width); }
+  .desktop-embedded.is-rail-pinned:not(:has(> .detail-page-main)) { --comments-nav-width: var(--app-sidebar-width); }
 }
 @media (prefers-reduced-motion: reduce) {
   .playback-comments *, .playback-comment-editor * { scroll-behavior: auto; transition: none; }

@@ -8,7 +8,7 @@
             data-detail-find-open>
       <span class="meeting-action-item__icon">{{ icons.icon("search") }}</span>
       <span class="meeting-action-item__body"><strong>{{ _("Найти в расшифровке", "Find in transcript") }}</strong></span>
-      <kbd class="meeting-action-item__kbd" aria-hidden="true">⌘F</kbd>
+      <kbd class="meeting-action-item__kbd" aria-hidden="true" data-platform-copy="Ctrl+F">⌘F</kbd>
     </button>
   {% endif %}
   {% if export_dialog_available and (content_export_available or audio_download_available) %}

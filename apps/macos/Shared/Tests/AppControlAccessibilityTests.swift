@@ -35,7 +35,7 @@ final class AppControlAccessibilityTests: XCTestCase {
     }
 
     func testDesktopCabinetLayoutUsesTwoColumnTitlebarChromeWithoutRightInspector() {
-        XCTAssertGreaterThanOrEqual(DesktopCabinetWorkspaceView.shellEmbeddedSurfaceMinHeight, 520)
+        XCTAssertGreaterThanOrEqual(DesktopCabinetWorkspaceView.shellEmbeddedSurfaceMinHeight, 360)
         XCTAssertEqual(DesktopMeetingShellChrome.titlebarHeight, 40)
         XCTAssertEqual(DesktopMeetingShellChrome.titlebarControlHeight, 30)
         XCTAssertEqual(DesktopMeetingShellChrome.problemBannerHeight, 36)

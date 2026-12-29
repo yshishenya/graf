@@ -1,6 +1,7 @@
 #include "WindowsPermissionCompanion.h"
 
 #include "ShellPalette.h"
+#include "WindowChrome.h"
 #include "../Support/AppStrings.h"
 
 #ifdef _WIN32
@@ -113,7 +114,7 @@ void WindowsPermissionCompanion::show(
         WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
         kCompanionClassName,
         windowTitle.c_str(),
-        WS_POPUP | WS_BORDER,
+        WS_POPUP,
         initialRect.x,
         initialRect.y,
         initialRect.width,
@@ -139,27 +140,18 @@ void WindowsPermissionCompanion::show(
             SWP_NOACTIVATE);
     }
 
-    const auto scale = [this](int px) { return MulDiv(px, dpi_, 96); };
-    titleFont_ = CreateFontW(-scale(15), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    bodyFont_ = CreateFontW(-scale(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    badgeFont_ = CreateFontW(-scale(12), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    createFonts();
 
     const std::wstring openSettingsLabel(AppStrings::Text(StringId::CompanionOpenSettingsButton));
     openSettingsButton_ = CreateWindowExW(
         0, L"BUTTON", openSettingsLabel.c_str(),
-        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         0, 0, 100, 28, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kOpenSettingsButtonId)),
         instance, nullptr);
     const std::wstring dismissLabel(AppStrings::Text(StringId::CompanionDismissButton));
     dismissButton_ = CreateWindowExW(
         0, L"BUTTON", dismissLabel.c_str(),
-        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         0, 0, 80, 28, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kDismissButtonId)),
         instance, nullptr);
     if (bodyFont_) {
@@ -183,7 +175,7 @@ void WindowsPermissionCompanion::show(
 
 void WindowsPermissionCompanion::update(const CompanionState& state) {
     const bool wasGranted = state_.granted;
-    const bool themeChanged = state_.darkTheme != state.darkTheme;
+    const bool themeChanged = state_.darkTheme != state.darkTheme || highContrast_ != shellHighContrast();
     state_ = state;
     if (state_.appDisplayName.empty()) state_.appDisplayName = L"GRAF";
     if (!hwnd_ || !IsWindow(hwnd_)) return;
@@ -203,7 +195,7 @@ void WindowsPermissionCompanion::update(const CompanionState& state) {
         autoReturnScheduled_ = true;
         SetTimer(hwnd_, kCompanionAutoReturnTimer, 1200, nullptr);
     }
-    InvalidateRect(hwnd_, nullptr, TRUE);
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 
 void WindowsPermissionCompanion::close() noexcept {
@@ -222,11 +214,36 @@ void WindowsPermissionCompanion::close() noexcept {
     if (backgroundBrush_) { DeleteObject(backgroundBrush_); backgroundBrush_ = nullptr; }
 }
 
+void WindowsPermissionCompanion::createFonts() {
+    if (titleFont_) { DeleteObject(titleFont_); titleFont_ = nullptr; }
+    if (bodyFont_) { DeleteObject(bodyFont_); bodyFont_ = nullptr; }
+    if (badgeFont_) { DeleteObject(badgeFont_); badgeFont_ = nullptr; }
+    DWORD textScale = 100, bytes = sizeof(textScale);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Accessibility", L"TextScaleFactor",
+        RRF_RT_REG_DWORD, nullptr, &textScale, &bytes) != ERROR_SUCCESS) textScale = 100;
+    textScale = std::clamp<DWORD>(textScale, 100, 175);
+    const auto scaleFont = [this, textScale](int px) {
+        return MulDiv(MulDiv(px, dpi_, 96), static_cast<int>(textScale), 100);
+    };
+    titleFont_ = CreateFontW(-scaleFont(15), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    bodyFont_ = CreateFontW(-scaleFont(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    badgeFont_ = CreateFontW(-scaleFont(12), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+}
+
 void WindowsPermissionCompanion::updateThemeBrushes() {
     if (backgroundBrush_) DeleteObject(backgroundBrush_);
-    const auto bg = state_.darkTheme ? ShellNoticePaletteTokens::backgroundDark
-                                     : ShellNoticePaletteTokens::backgroundLight;
-    backgroundBrush_ = CreateSolidBrush(toColorRef(bg));
+    const bool hc = shellHighContrast();
+    highContrast_ = hc;
+    const COLORREF bg = hc ? GetSysColor(COLOR_WINDOW)
+        : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::backgroundDark
+                                      : ShellNoticePaletteTokens::backgroundLight);
+    backgroundBrush_ = CreateSolidBrush(bg);
 }
 
 void WindowsPermissionCompanion::layoutButtons() {
@@ -261,6 +278,38 @@ LRESULT WindowsPermissionCompanion::handleMessage(UINT message, WPARAM wParam, L
     case WM_SIZE:
         layoutButtons();
         return 0;
+    case WM_DPICHANGED: {
+        const int newDpi = HIWORD(wParam);
+        if (newDpi >= 72) {
+            dpi_ = newDpi;
+            createFonts();
+            if (bodyFont_) {
+                if (openSettingsButton_) SendMessageW(openSettingsButton_, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont_), FALSE);
+                if (dismissButton_) SendMessageW(dismissButton_, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont_), FALSE);
+            }
+        }
+        if (const auto* suggested = reinterpret_cast<const RECT*>(lParam)) {
+            SetWindowPos(hwnd_, HWND_TOPMOST, suggested->left, suggested->top,
+                         suggested->right - suggested->left, suggested->bottom - suggested->top,
+                         SWP_NOACTIVATE);
+        }
+        layoutButtons();
+        RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        return 0;
+    }
+    case WM_SYSCOLORCHANGE:
+    case WM_SETTINGCHANGE:
+        updateThemeBrushes();
+        RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        return 0;
+    case WM_DRAWITEM: {
+        const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+        if (item && item->CtlType == ODT_BUTTON) {
+            paintButton(item);
+            return TRUE;
+        }
+        return FALSE;
+    }
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
@@ -297,6 +346,69 @@ LRESULT WindowsPermissionCompanion::handleMessage(UINT message, WPARAM wParam, L
     }
 }
 
+void WindowsPermissionCompanion::paintButton(const DRAWITEMSTRUCT* item) {
+    if (!item) return;
+    const auto scale = [this](int px) { return MulDiv(px, dpi_, 96); };
+    const bool hc = shellHighContrast();
+    const bool primary = static_cast<int>(item->CtlID) == kOpenSettingsButtonId;
+    const bool pressed = (item->itemState & ODS_SELECTED) != 0;
+    const COLORREF cardBg = hc ? GetSysColor(COLOR_WINDOW)
+        : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::backgroundDark
+                                      : ShellNoticePaletteTokens::backgroundLight);
+    if (auto clearBrush = CreateSolidBrush(cardBg)) {
+        FillRect(item->hDC, &item->rcItem, clearBrush);
+        DeleteObject(clearBrush);
+    }
+    COLORREF fill = primary
+        ? (hc ? GetSysColor(COLOR_HIGHLIGHT)
+              : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::accentDark
+                                            : ShellNoticePaletteTokens::accentLight))
+        : (hc ? GetSysColor(COLOR_BTNFACE)
+              : (state_.darkTheme ? RGB(42, 46, 52) : RGB(240, 242, 245)));
+    if (pressed && !hc) {
+        const auto step = [](BYTE c, int d) -> BYTE {
+            const int v = static_cast<int>(c) + d;
+            return static_cast<BYTE>(v < 0 ? 0 : (v > 255 ? 255 : v));
+        };
+        const int delta = state_.darkTheme ? -14 : -18;
+        fill = RGB(step(GetRValue(fill), delta), step(GetGValue(fill), delta), step(GetBValue(fill), delta));
+    }
+    const COLORREF borderCol = hc ? GetSysColor(COLOR_WINDOWTEXT)
+        : primary ? fill
+        : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::borderDark
+                                      : ShellNoticePaletteTokens::borderLight);
+    const COLORREF textCol = primary
+        ? (hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255))
+        : (hc ? GetSysColor(COLOR_BTNTEXT)
+              : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::foregroundDark
+                                            : ShellNoticePaletteTokens::foregroundLight));
+
+    auto brush = CreateSolidBrush(fill);
+    auto pen = CreatePen(PS_SOLID, (std::max)(1, scale(1)), borderCol);
+    auto oldB = SelectObject(item->hDC, brush);
+    auto oldP = SelectObject(item->hDC, pen);
+    const int radius = scale(12);
+    RoundRect(item->hDC, item->rcItem.left, item->rcItem.top, item->rcItem.right, item->rcItem.bottom, radius, radius);
+    wchar_t text[256]{};
+    GetWindowTextW(item->hwndItem, text, 256);
+    auto oldFont = SelectObject(item->hDC, bodyFont_ ? bodyFont_ : GetStockObject(DEFAULT_GUI_FONT));
+    SetBkMode(item->hDC, TRANSPARENT);
+    SetTextColor(item->hDC, textCol);
+    RECT tr = item->rcItem;
+    InflateRect(&tr, -scale(8), 0);
+    DrawTextW(item->hDC, text, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (item->itemState & ODS_FOCUS) {
+        RECT fr = item->rcItem;
+        InflateRect(&fr, -scale(2), -scale(2));
+        DrawFocusRect(item->hDC, &fr);
+    }
+    SelectObject(item->hDC, oldFont);
+    SelectObject(item->hDC, oldP);
+    SelectObject(item->hDC, oldB);
+    DeleteObject(pen);
+    DeleteObject(brush);
+}
+
 void WindowsPermissionCompanion::paint(HDC hdc) {
     RECT rc{};
     GetClientRect(hwnd_, &rc);
@@ -306,17 +418,22 @@ void WindowsPermissionCompanion::paint(HDC hdc) {
 
     const auto scale = [this](int px) { return MulDiv(px, dpi_, 96); };
     const int pad = scale(16);
-    const auto fg = toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::foregroundDark
-                                                : ShellNoticePaletteTokens::foregroundLight);
-    const auto border = toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::borderDark
-                                                    : ShellNoticePaletteTokens::borderLight);
-    const auto accent = toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::accentDark
-                                                    : ShellNoticePaletteTokens::accentLight);
+    const bool hc = shellHighContrast();
+    const COLORREF fg = hc ? GetSysColor(COLOR_WINDOWTEXT)
+        : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::foregroundDark
+                                      : ShellNoticePaletteTokens::foregroundLight);
+    const COLORREF border = hc ? GetSysColor(COLOR_WINDOWTEXT)
+        : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::borderDark
+                                      : ShellNoticePaletteTokens::borderLight);
+    const COLORREF accent = hc ? GetSysColor(COLOR_HIGHLIGHT)
+        : toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::accentDark
+                                      : ShellNoticePaletteTokens::accentLight);
 
     HPEN borderPen = CreatePen(PS_SOLID, 1, border);
     HGDIOBJ oldPen = SelectObject(hdc, borderPen);
     HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+    const int corner = scale(16);
+    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, corner, corner);
     SelectObject(hdc, oldBrush);
     SelectObject(hdc, oldPen);
     DeleteObject(borderPen);

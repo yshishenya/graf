@@ -106,7 +106,7 @@
           {% endfor %}
         </select>
         <details class="summary-format-info">
-          <summary aria-label="{{ _('Создание и обновление итогов', 'Creating and regenerating AI Notes') }}" title="{{ _('Создание и обновление итогов', 'Creating and regenerating AI Notes') }}">?</summary>
+          <summary aria-label="{{ _('Справка о форматах итогов', 'About AI Notes formats') }}">?</summary>
           <div class="summary-format-info-content">
             <p class="summary-format-help" id="summary-format-help">{% if current_outcome_set_id %}{{ _("Выбор другого формата создаст новую версию. Текущие итоги останутся доступны до полной проверки новой версии, после чего она заменит их автоматически.", "Choosing another format generates a new version. Your current AI Notes stay visible until the new version is verified and replaces them automatically.") }}{% elif summary_lifecycle.generation_state in ['preparing', 'updating', 'blocked'] %}{{ _("Готовим итоги. Они появятся здесь автоматически. Расшифровку и запись уже можно открыть.", "Generating AI Notes. They will appear here automatically. You can already view the transcript and recording.") }}{% else %}{{ _("Расшифровка готова. Выберите формат, чтобы подготовить итоги.", "The transcript is ready. Choose a format to generate AI Notes.") }}{% endif %}</p>
           </div>
