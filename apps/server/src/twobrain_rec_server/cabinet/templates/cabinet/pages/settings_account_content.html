@@ -74,7 +74,7 @@
             </div>
             {% set transcription_opts = transcription_language_options(locale=current_locale()) %}
             {% set transcription_opt_values = transcription_opts | map(attribute='value') | list %}
-            <select data-settings-combobox id="account-transcription-language" name="transcription_language">
+            <select id="account-transcription-language" name="transcription_language" data-settings-combobox>
               {% if selected_transcription_lang and selected_transcription_lang not in transcription_opt_values %}
               <option value="{{ selected_transcription_lang }}" selected>{{ transcription_language_label(selected_transcription_lang, locale=current_locale()) }}</option>
               {% endif %}
@@ -89,7 +89,7 @@
               <label class="settings-control-row__title" for="account-summary-language">{{ _("Язык AI-итогов") }}</label>
               <span class="settings-control-row__description">{{ _("Язык протокола и задач после встречи") }}</span>
             </div>
-            <select data-settings-combobox id="account-summary-language" name="summary_output_language">
+            <select id="account-summary-language" name="summary_output_language" data-settings-combobox>
               {% for option in summary_language_options(locale=current_locale()) %}
               <option value="{{ option.value }}"{% if option.value == selected_summary_lang %} selected{% endif %}>{{ option.label }}</option>
               {% endfor %}

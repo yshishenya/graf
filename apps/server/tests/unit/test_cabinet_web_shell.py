@@ -4029,3 +4029,88 @@ def test_billing_usage_approaching_threshold_omits_dangling_or_when_billing_disa
         billing_enabled=False,
     )
     assert "01.01.2027, 00:00 (МСК). Подождать сброса можно без перехода." in neither
+
+
+def test_rebuilt_auth_screens_render_theme_wordmarks_provider_metadata_and_embedded_wait() -> None:
+    from types import SimpleNamespace
+
+    from twobrain_rec_server.cabinet.auth_rendering import render_email_code_page
+    from twobrain_rec_server.cabinet.templates import render_template
+    from twobrain_rec_server.domain.languages import (
+        reset_ui_locale_context,
+        set_ui_locale_context,
+    )
+
+    providers = [
+        SimpleNamespace(provider="yandex", enabled=True, label="Yandex"),
+        SimpleNamespace(provider="vk", enabled=True, label="VK"),
+    ]
+    browser_login = render_login_page(workspace_id=uuid4(), providers=providers, next_path="/meetings")
+    embedded_login = render_login_page(
+        workspace_id=uuid4(), providers=providers, next_path="/desktop/meetings"
+    )
+    signup = render_signup_page(workspace_id=uuid4(), providers=providers, next_path="/meetings")
+    email_code = render_email_code_page(
+        email="synthetic@example.test",
+        state_nonce="synthetic-nonce",
+        next_path="/meetings",
+        code_ttl_seconds=900,
+    )
+    desktop_complete = render_template(
+        "cabinet/auth/desktop_auth_complete.html",
+        deep_link="graf://auth?code=123456",
+        manual_code="482915",
+        manual_code_formatted="482 915",
+        ttl_minutes=5,
+    )
+    referral = render_template(
+        "cabinet/auth/referral_landing.html",
+        state="valid",
+        expires_at_label="15 января 2027",
+    )
+
+    for page in (browser_login, embedded_login, signup, email_code, desktop_complete, referral):
+        assert f'src="{CABINET_STATIC_URL}/graf-wordmark-dark.png"' in page
+        assert f'src="{CABINET_STATIC_URL}/graf-wordmark-light.png"' in page
+        assert 'role="img" aria-label="GRAF"' in page
+        assert "brand-wordmark__image--dark" in page
+        assert "brand-wordmark__image--light" in page
+
+    for provider_id in ("yandex", "vk", "mail_ru", "ok_ru"):
+        assert f'data-provider="{provider_id}"' in browser_login
+    assert '<span class="provider-mark" aria-hidden="true">' in browser_login
+    assert 'class="auth-provider__label"' in browser_login
+    assert "data-auth-methods-stage" in embedded_login
+    assert "desktop-browser-auth-wait__spinner" in embedded_login
+    assert "auth-trial-badge" in embedded_login
+    assert 'class="auth-download__icon"' in browser_login
+    assert email_code.count('placeholder=" "') == 6
+    assert 'class="auth-code-actions"' in email_code
+    assert 'class="auth-status-badge auth-status-badge--success"' in desktop_complete
+    assert "auth-benefits" in referral
+
+    tokens = set_ui_locale_context(locale="en-US", mode="manual")
+    try:
+        en_login = render_login_page(workspace_id=uuid4(), providers=providers, next_path="/meetings")
+        en_complete = render_template(
+            "cabinet/auth/desktop_auth_complete.html",
+            deep_link="graf://auth?code=123456",
+            manual_code="482915",
+            manual_code_formatted="482 915",
+            ttl_minutes=5,
+        )
+        assert "Sign in in one click or with an email code." in en_login
+        assert "Код скопирован" not in en_complete
+        assert "Скопируйте код вручную" not in en_complete
+    finally:
+        reset_ui_locale_context(tokens)
+
+    cabinet_js = (
+        Path(__file__).resolve().parents[2]
+        / "src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js"
+    ).read_text(encoding="utf-8")
+    assert "is-desktop-oauth-waiting" in cabinet_js
+    assert "lastDesktopOAuthTrigger" in cabinet_js
+    assert "if (event.defaultPrevented) return;" in cabinet_js
+    assert 'window.addEventListener("pageshow"' in cabinet_js
+    assert 'link.querySelector(".auth-provider__label")' in cabinet_js

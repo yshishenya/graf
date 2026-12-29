@@ -1,45 +1,60 @@
 {% import "cabinet/auth/_providers.html" as providers_ui %}
-<main class="auth-page">
+<main class="auth-page{% if embedded %} auth-page--embedded{% endif %}">
   <section class="auth-panel" aria-label="{% if invitation_flow %}{{ _('Вход по приглашению', 'Invitation sign in') }}{% else %}{{ _('Вход в кабинет', 'Sign in to GRAF') }}{% endif %}">
     <div class="auth-brand-lockup">
-      <picture class="brand-wordmark brand-wordmark--auth">
-        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
-      </picture>
+      <span class="brand-wordmark brand-wordmark--auth" role="img" aria-label="GRAF">
+        <img class="brand-wordmark__image brand-wordmark__image--dark" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" width="102" height="37" alt="" aria-hidden="true">
+        <img class="brand-wordmark__image brand-wordmark__image--light" src="{{ cabinet_static_url }}/graf-wordmark-light.png" srcset="{{ cabinet_static_url }}/graf-wordmark-light@2x.png 2x" width="102" height="37" alt="" aria-hidden="true">
+      </span>
       <form class="auth-locale-switch" method="post" action="/locale" aria-label="{{ _('Язык интерфейса', 'Interface language') }}">
         <input type="hidden" name="return_to" value="{{ login_href or '/login' }}">
-        <button class="mini-link" type="submit" name="locale" value="{{ 'ru-RU' if current_lang() == 'en' else 'en-US' }}">{{ 'Русский' if current_lang() == 'en' else 'English' }}</button>
+        <button class="mini-link" type="submit" name="locale" value="{{ 'ru-RU' if current_lang() == 'en' else 'en-US' }}">
+          <svg class="auth-locale-switch__icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5M8 1.75c1.8 1.75 2.75 3.9 2.75 6.25S9.8 12.5 8 14.25M8 1.75C6.2 3.5 5.25 5.65 5.25 8S6.2 12.5 8 14.25"/></svg>
+          <span>{{ 'Русский' if current_lang() == 'en' else 'English' }}</span>
+        </button>
       </form>
     </div>
-    <div>
+    <div class="auth-header">
       {% if recovery_mode %}
       <h1>{{ _("Восстановить доступ", "Recover access") }}</h1>
-      <div class="auth-subtitle">{{ _("Вход по email остановлен, чтобы защитить данные ваших аккаунтов.", "Email sign-in is paused to protect your account data.") }}</div>
+      <p class="auth-subtitle">{{ _("Вход по email остановлен, чтобы защитить данные ваших аккаунтов.", "Email sign-in is paused to protect your account data.") }}</p>
       {% elif invitation_flow %}
       <h1>{{ _("Откройте итоги встречи", "Open meeting AI Notes") }}</h1>
-      <div class="auth-subtitle">{{ _("Введите email, на который пришло приглашение. Если аккаунта GRAF еще нет, он создастся автоматически.", "Enter the email where you received the invitation. If you don't have a GRAF account yet, we'll create one automatically.") }}</div>
+      <p class="auth-subtitle">{{ _("Введите email, на который пришло приглашение. Если аккаунта GRAF еще нет, он создастся автоматически.", "Enter the email where you received the invitation. If you don't have a GRAF account yet, we'll create one automatically.") }}</p>
       {% else %}
       <h1>{% if embedded %}{{ _("Войти в GRAF", "Sign in to GRAF") }}{% else %}{{ _("Войти в кабинет", "Sign in to GRAF") }}{% endif %}</h1>
-      <div class="auth-subtitle">{% if embedded %}{{ _("7 дней полного доступа включены — карта не нужна.", "7 days of full access included — no card required.") }}{% else %}{{ _("Введите email и получите одноразовый код. Если аккаунта GRAF еще нет, он создастся автоматически.", "Enter your email to get a one-time code. If you don't have a GRAF account yet, we'll create one automatically.") }}{% endif %}</div>
+      {% if embedded %}
+      <div class="auth-trial-badge">
+        <span class="auth-trial-badge__dot" aria-hidden="true"></span>
+        <span>{{ _("7 дней полного доступа включены — карта не нужна.", "7 days of full access included — no card required.") }}</span>
+      </div>
+      {% else %}
+      <p class="auth-subtitle">{{ _("Войдите в один клик или по коду из письма. Если аккаунта GRAF еще нет, он создастся автоматически.", "Sign in in one click or with an email code. If you don't have a GRAF account yet, we'll create one automatically.") }}</p>
+      {% endif %}
       {% endif %}
     </div>
     {% if embedded %}
     <section class="desktop-browser-auth-wait" data-desktop-browser-auth-panel hidden aria-live="polite">
+      <div class="desktop-browser-auth-wait__spinner" aria-hidden="true"></div>
       <h2>{{ _("Завершите вход в браузере", "Finish sign-in in your browser") }}</h2>
-      <p class="auth-subtitle" data-desktop-browser-auth-status>{{ _("Мы открыли страницу входа в вашем браузере. GRAF откроется сам сразу после подтверждения.", "We opened the sign-in page in your browser. GRAF will open automatically once confirmed.") }}</p>
+      <p class="auth-subtitle desktop-browser-auth-wait__status" data-desktop-browser-auth-status>{{ _("Мы открыли страницу входа в вашем браузере. GRAF откроется сам сразу после подтверждения.", "We opened the sign-in page in your browser. GRAF will open automatically once confirmed.") }}</p>
       <details class="desktop-browser-auth-manual-disclosure">
-        <summary>{{ _("Не открылось? Ввести код вручную", "Didn't open? Enter code manually") }}</summary>
+        <summary>
+          <span>{{ _("Не открылось? Ввести код вручную", "Didn't open? Enter code manually") }}</span>
+          <svg class="desktop-browser-auth-manual-disclosure__chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </summary>
         <form class="auth-form desktop-browser-auth-manual-form" data-desktop-browser-auth-manual-form>
           <label>
             {{ _("6-значный код из браузера", "6-digit code from your browser") }}
-            <input name="manual_code" type="text" inputmode="numeric" pattern="[0-9\s-]{6,9}" maxlength="9" placeholder="123 456" autocomplete="one-time-code" data-desktop-browser-auth-code-input>
+            <input class="desktop-browser-auth-code-input" name="manual_code" type="text" inputmode="numeric" pattern="[0-9\s-]{6,9}" maxlength="9" placeholder="123 456" autocomplete="one-time-code" data-desktop-browser-auth-code-input>
           </label>
           <div class="desktop-browser-auth-actions">
             <button class="primary" type="submit">{{ _("Подтвердить код", "Verify code") }}</button>
           </div>
         </form>
       </details>
-      <div class="desktop-browser-auth-actions">
-        <button class="button quiet" type="button" data-desktop-browser-auth-cancel>{{ _("Отмена", "Cancel") }}</button>
+      <div class="desktop-browser-auth-actions desktop-browser-auth-actions--cancel">
+        <button class="button auth-ghost-button" type="button" data-desktop-browser-auth-cancel>{{ _("Отмена", "Cancel") }}</button>
       </div>
     </section>
     {% endif %}
@@ -49,45 +64,50 @@
       <p>{{ error_message }}</p>
     </section>
     {% endif %}
-    {% if not workspace_configured or active_providers %}
-    <div class="auth-methods">
-      <div class="auth-method-title">{{ _("Способ входа", "Sign-in method") }}</div>
-      {% if not workspace_configured %}
-      <div class="truth-copy">{{ _("Вход временно недоступен. Попробуйте позже.", "Sign-in is temporarily unavailable. Please try again later.") }}</div>
-      {% else %}
-      {{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}
-      {{ providers_ui.planned_list(planned_providers) }}
+    <div class="auth-methods-stage" data-auth-methods-stage>
+      {% if not workspace_configured or active_providers %}
+      <div class="auth-methods">
+        <div class="auth-method-title sr-only">{{ _("Способ входа", "Sign-in method") }}</div>
+        {% if not workspace_configured %}
+        <div class="truth-copy auth-unavailable-note">{{ _("Вход временно недоступен. Попробуйте позже.", "Sign-in is temporarily unavailable. Please try again later.") }}</div>
+        {% else %}
+        {{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}
+        {{ providers_ui.planned_list(planned_providers) }}
+        {% endif %}
+      </div>
+      {% elif recovery_mode %}
+      <div class="auth-secondary">
+        <a class="mini-link" href="{{ login_href or '/login' }}">{{ _("Вернуться на экран обычного входа", "Back to regular sign-in") }}</a>
+      </div>
       {% endif %}
-    </div>
-    {% elif recovery_mode %}
-    <p><a class="mini-link" href="{{ login_href or '/login' }}">{{ _("Вернуться на экран обычного входа", "Back to regular sign-in") }}</a></p>
-    {% endif %}
-    {% if not recovery_mode %}
-    {% if workspace_configured and active_providers %}
-    <div class="auth-divider">{{ _("или", "or") }}</div>
-    {% endif %}
-    <form class="auth-form" action="/login/email/start" method="post">
-      <label>
-        {% if invitation_flow %}{{ _("Почта из приглашения", "Invited email") }}{% else %}{{ _("Рабочая почта", "Work email") }}{% endif %}
-        <input name="email" type="email" value="{{ email_value }}" placeholder="{{ 'name@company.com' if current_lang() == 'en' else 'name@company.ru' }}" autocomplete="email" required>
-      </label>
-      <input type="hidden" name="next" value="{{ next_path }}">
-      <button class="primary" type="submit">{% if invitation_flow %}{{ _("Войти и открыть итоги", "Sign in and open AI Notes") }}{% else %}{{ _("Войти", "Sign in") }}{% endif %}</button>
-    </form>
-    {% endif %}
-    {% if not recovery_mode %}
-    <div class="auth-secondary">
-      {% if invitation_flow %}
-      <div class="auth-signup">{{ _("Новый аккаунт создастся автоматически после подтверждения email.", "A new account will be created automatically after verifying your email.") }}</div>
-      {% else %}
-      <div class="auth-signup">{{ login_methods_sentence }}</div>
+      {% if not recovery_mode %}
+      {% if workspace_configured and active_providers %}
+      <div class="auth-divider">{{ _("или", "or") }}</div>
       {% endif %}
+      <form class="auth-form" action="/login/email/start" method="post">
+        <label>
+          {% if invitation_flow %}{{ _("Почта из приглашения", "Invited email") }}{% else %}{{ _("Рабочая почта", "Work email") }}{% endif %}
+          <input name="email" type="email" value="{{ email_value }}" placeholder="{{ 'name@company.com' if current_lang() == 'en' else 'name@company.ru' }}" autocomplete="email" autocapitalize="off" spellcheck="false" required>
+        </label>
+        <input type="hidden" name="next" value="{{ next_path }}">
+        <button class="primary" type="submit">{% if invitation_flow %}{{ _("Войти и открыть итоги", "Sign in and open AI Notes") }}{% else %}{{ _("Войти", "Sign in") }}{% endif %}</button>
+      </form>
+      {% endif %}
+      {% if not recovery_mode %}
+      <div class="auth-secondary">
+        {% if invitation_flow %}
+        <div class="auth-signup">{{ _("Новый аккаунт создастся автоматически после подтверждения email.", "A new account will be created automatically after verifying your email.") }}</div>
+        {% else %}
+        <div class="auth-signup">{{ login_methods_sentence }}</div>
+        {% endif %}
+      </div>
+      {% endif %}
+      {% if billing_return_path %}<div class="auth-secondary"><a class="mini-link" href="{{ billing_return_path }}">{{ _("Вернуться к оплате", "Back to billing") }}</a></div>{% endif %}
     </div>
-    {% endif %}
-    {% if billing_return_path %}<p><a class="mini-link" href="{{ billing_return_path }}">{{ _("Вернуться к оплате", "Back to billing") }}</a></p>{% endif %}
   </section>
   {% if not embedded %}
   <aside class="auth-download auth-download--browser" aria-label="{{ _('Приложение GRAF', 'GRAF app') }}">
+    <img class="auth-download__icon" src="{{ cabinet_static_url }}/graf-icon.png" alt="" aria-hidden="true" width="28" height="28">
     <span>{{ _("Записывайте встречи в приложении GRAF.", "Record meetings in the GRAF desktop app.") }}</span>
     <a href="/download">{{ _("Скачать приложение GRAF", "Download GRAF app") }}</a>
   </aside>

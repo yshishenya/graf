@@ -4809,8 +4809,8 @@ def test_auth_static_assets_keep_compact_panel_and_six_slot_code_autosubmit() ->
     css = (STATIC_DIR / "cabinet.css").read_text()
     script = (STATIC_DIR / "cabinet.js").read_text()
 
-    assert "--auth-content-width: min(100%, 448px)" in css
-    assert "width: min(520px, 100%)" in css
+    assert "--auth-content-width: min(100%, 380px)" in css
+    assert "width: min(444px, 100%)" in css
     assert "requestSubmit" in script
     assert "data-code-slot" in script
     assert "data-code-hidden" in script

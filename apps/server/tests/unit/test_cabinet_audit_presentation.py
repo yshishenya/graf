@@ -18,8 +18,8 @@ def test_account_locale_is_preserved_and_selectable() -> None:
     )
     assert '<select id="account-locale" name="locale"' in page
     assert '<option value="en-US" selected>English</option>' in page
-    assert '<select id="account-transcription-language" name="transcription_language">' in page
-    assert '<select id="account-summary-language" name="summary_output_language">' in page
+    assert '<select id="account-transcription-language" name="transcription_language"' in page
+    assert '<select id="account-summary-language" name="summary_output_language"' in page
     assert "Другие языки пока недоступны" not in page
     summaries = render_settings_page(category="summaries")
     assert 'id="summary-personal-scope"' in summaries
