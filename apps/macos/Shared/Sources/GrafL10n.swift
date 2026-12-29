@@ -136,15 +136,21 @@ public enum GrafL10n {
                 object: nil,
                 queue: nil
             ) { [weak self] _ in
-                self?.refreshSystemLocale()
+                guard let self, self.refreshSystemLocale() else { return }
+                GrafL10n.postDidChangeNotification()
             }
         }
 
-        func refreshSystemLocale() {
+        @discardableResult
+        func refreshSystemLocale() -> Bool {
             let resolved = GrafLocale.resolveFromPreferredLanguages(Locale.preferredLanguages)
             lock.lock()
+            let effectiveChanged = cachedSystemLocale != resolved
+                && storedMode == .auto
+                && !GrafL10n.isRunningTests
             cachedSystemLocale = resolved
             lock.unlock()
+            return effectiveChanged
         }
 
         func snapshot() -> (locale: GrafLocale?, mode: GrafLocaleMode, systemLocale: GrafLocale) {
