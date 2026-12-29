@@ -29,7 +29,7 @@ public struct DesktopCabinetWorkspaceView: View {
     private let onVisibleRecordings: EmbeddedCabinetWebView.VisibleRecordingsAction
     private let externalCabinetState: Binding<DesktopCabinetState>?
     private let externalNavigationController: EmbeddedCabinetNavigationController?
-    @StateObject private var internalNavigationController = EmbeddedCabinetNavigationController()
+    @State private var internalNavigationController: EmbeddedCabinetNavigationController
     @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     @State private var internalCabinetState: DesktopCabinetState
     @State private var hasFinishedFirstLoad = false
@@ -82,6 +82,9 @@ public struct DesktopCabinetWorkspaceView: View {
         self.onDeleteRecordings = onDeleteRecordings
         self.externalCabinetState = cabinetState
         self.externalNavigationController = navigationController
+        _internalNavigationController = State(
+            initialValue: navigationController ?? EmbeddedCabinetNavigationController()
+        )
         _internalCabinetState = State(initialValue: cabinetState?.wrappedValue ?? resolvedInitialState)
         _currentRoute = currentRoute
     }

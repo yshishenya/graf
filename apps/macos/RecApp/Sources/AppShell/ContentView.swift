@@ -51,7 +51,7 @@ struct ContentView: View {
     @State private var activeCalendarContextEventId: String?
     @State private var activeCalendarMatchAttemptId: String?
     @State private var activeCalendarMatchLocalRecordingId: String?
-    @StateObject private var cabinetNavigationController = EmbeddedCabinetNavigationController()
+    @State private var cabinetNavigationController = EmbeddedCabinetNavigationController()
     @State private var meetingDetectionSettingsStore = MeetingDetectionSettingsStore()
     @State private var meetingDetectionSettings = MeetingDetectionSettings()
     @State private var openingSettings: String?
