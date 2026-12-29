@@ -33,10 +33,10 @@ const {chromium} = require(require.resolve('playwright',{paths:[process.env.GRAF
     const restricted=await page.locator('[data-summary-share-url]').inputValue();
     assert.equal(new URL(restricted).pathname,'/shared-meetings/'+meeting);
     await page.getByRole('combobox',{name:'Общий доступ',exact:true}).selectOption('link');
-    await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
+    await page.getByText('Общий доступ сохранен',{exact:true}).waitFor();
     if(await page.locator('[data-sharing-scope]').inputValue()!=='full_meeting'){
       await page.getByRole('combobox',{name:'Материалы общего доступа'}).selectOption('full_meeting');
-      await page.getByText('Состав материалов изменён',{exact:true}).waitFor();
+      await page.getByText('Состав материалов изменен',{exact:true}).waitFor();
     }
     await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).click();
     await page.getByText('Ссылка скопирована',{exact:true}).waitFor();
@@ -95,13 +95,13 @@ const {chromium} = require(require.resolve('playwright',{paths:[process.env.GRAF
     await reader.getByRole('link',{name:'Мои встречи',exact:true}).waitFor();
     facts.push('login_returns_to_tab_and_position');
     await page.getByRole('combobox',{name:'Материалы общего доступа'}).selectOption('summary_only');
-    await page.getByText('Состав материалов изменён',{exact:true}).waitFor();
+    await page.getByText('Состав материалов изменен',{exact:true}).waitFor();
     await reader.reload();
     assert.equal(await reader.locator('[data-public-transcript]').count(),0);
     assert.equal(await reader.locator('audio').count(),0);
     facts.push('narrowing_removes_transcript_and_audio');
     await page.getByRole('combobox',{name:'Общий доступ',exact:true}).selectOption('invite_only');
-    await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
+    await page.getByText('Общий доступ сохранен',{exact:true}).waitFor();
     const denied=await reader.goto(share);assert.equal(denied.status(),404);
     facts.push('revocation_closes_same_url');
     await owner.close();await guest.close();

@@ -41,7 +41,7 @@
             data-code-slot
           >{% endfor %}
         </div>
-        <div class="code-hint" id="email-code-hint">{{ _("Можно вставить код целиком — вход выполнится автоматически.", "You can paste the full code — sign-in completes automatically.") }}</div>
+        <div class="code-hint" id="email-code-hint">{{ _("Проверьте почту и введите одноразовый код. Можно вставить целиком.", "Check your inbox and enter the one-time code. You can paste the full code.") }}</div>
         <input type="hidden" name="code" value="" data-code-hidden disabled>
         <noscript><label for="email-code-fallback">{{ _("6-значный код", "6-digit code") }}<input class="code-entry-fallback" id="email-code-fallback" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label></noscript>
       </fieldset>

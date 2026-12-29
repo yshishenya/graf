@@ -120,7 +120,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await answer(true);
       workspaceEnabled=true;
       await page.getByRole('combobox',{name:'Общий доступ',exact:true}).selectOption('link');
-      await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
+      await page.getByText('Общий доступ сохранен',{exact:true}).waitFor();
       assert.equal(audience,'link');assert.equal(scope,'full_meeting');
       await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).click();
       await page.getByText('Ссылка скопирована',{exact:true}).waitFor();
@@ -129,7 +129,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await page.getByText('Ссылка скопирована',{exact:true}).waitFor();
       assert.equal(version,savedVersion,'Copy must preserve link version');
       await page.getByRole('combobox',{name:'Материалы общего доступа'}).selectOption('summary_only');
-      await page.getByText('Состав материалов изменён',{exact:true}).waitFor();
+      await page.getByText('Состав материалов изменен',{exact:true}).waitFor();
       assert.equal(scope,'summary_only');
       const external = 'external@example.test';
       const filePermissions = page.locator('[data-sharing-invite-export]');
@@ -190,7 +190,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await panel.evaluate(el=>el.show());
       linkEnabled=false;
       await page.getByRole('combobox',{name:'Общий доступ',exact:true}).selectOption('workspace');
-      await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
+      await page.getByText('Общий доступ сохранен',{exact:true}).waitFor();
       const beforeWorkspaceCopy=mutations.length;
       await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).click();
       await page.getByText('Ссылка скопирована',{exact:true}).waitFor();
@@ -254,7 +254,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await page.getByText('Приглашение отправлено',{exact:true}).waitFor();
       assert.deepEqual(mutations.at(-1).body,{address:external,content_scope:'full_meeting',can_comment:false,can_edit:false,can_download:false,can_export:false});
       await page.getByRole('combobox',{name:'Общий доступ',exact:true}).selectOption('link');
-      await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
+      await page.getByText('Общий доступ сохранен',{exact:true}).waitFor();
       assert.equal(mutations.at(-1).body.content_scope,'full_meeting');
       assert(await page.locator('[data-sharing-scope]').isVisible());
       if(width>=480){if(process.env.GRAF_SHARING_SCREENSHOTS)await panel.screenshot({path:path.join(process.env.GRAF_SHARING_SCREENSHOTS,`full-${width}-${colorScheme}.png`)});assert(panelBox.y+panelBox.height<=cabinetBox.y+cabinetBox.height+1,'Full-meeting sharing must stay above the player '+JSON.stringify(await panel.evaluate(el=>({height:el.clientHeight,scroll:el.scrollHeight}))));}
@@ -295,7 +295,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
         assert.equal(await page.locator('[data-sharing-scope]').inputValue(),'summary_only','Cancelled publication must retain the chosen materials');
         await answer(true);
         await page.locator('[data-sharing-audience]').selectOption(target);
-        await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
+        await page.getByText('Общий доступ сохранен',{exact:true}).waitFor();
         assert.equal(mutations.length,1,'Summary sharing must not require a temporary full-meeting grant');
         assert.equal(mutations[0].body.audience,target);
         assert.equal(mutations[0].body.content_scope,'summary_only');
