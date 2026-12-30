@@ -204,16 +204,18 @@ PostgreSQL instance. Локальные contract/unit/webhook checks и static b
   проверка свежести входа + защита `/billing/handoff` от повышения привилегий по
   FR-018), закрыты в этой же ветке и проверены автотестами; перед открытием PR
   выполняется повторное независимое read-only ревью итогового diff.
-- **T080 остаётся `[ ]`, issue `#4938` остаётся OPEN**, пока не закрыты:
+- **T080 остаётся `[ ]`, issue `#4938` остаётся OPEN** до завершения боевой
+  проверки после слияния PR `#8585`:
   1. Выкладка смерженного PR на `ru-gpu` (Docker-стек **плюс** точечная правка
      на месте двух приватных no-log блоков `location ~ ^/(?:...)/` в
      `/etc/nginx/sites-available/rec.2brain.pro.conf` — **не** перезаписывать
      прямой `:443` / `18085` / `graf-mcp.conf` конфиг `ru-gpu` шаблоном
      `127.0.0.1:10445 proxy_protocol` из репозитория!), затем
-     `sudo nginx -t && sudo systemctl reload nginx` и повторный синтетический
-     live-зонд `/r/...`, `/referral/...` и `/billing/handoff` (с query-параметром
-     `state`) на новом exact SHA с `0` утечками в логах `rec-api` и nginx.
-  2. Актуализация устаревших формулировок X4/X5 в
-     `specs/140-user-account-billing/spec.md`, завершение `T075` (`#4930`) и
-     независимый reviewer-owned проход по 6 открытым пунктам
-     `specs/140-user-account-billing/checklists/security.md` (`11 отмечены / 6 открыты`).
+     `sudo -n nginx -t && sudo -n systemctl reload nginx` и повторный
+     синтетический live-зонд `/r/...`, `/referral/...`, `/referral/skip` и
+     `/billing/handoff` (с query-параметром `state`) на новом exact SHA с `0`
+     утечками в логах `rec-api` и nginx.
+  - Прежние процессные ограничения сняты в `master`: issue `#4930` (`T075`)
+    консолидирован (`NOT_PLANNED`) 2026-12-19, а Spec Kit и гейт
+    reviewer-owned чек-листов удалены в PR `#8583` (`e1eed1a3d`); каталог
+    `specs/` сохранён как архив и источник действующих контрактов.
