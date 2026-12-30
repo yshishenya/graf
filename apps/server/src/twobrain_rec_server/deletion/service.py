@@ -617,37 +617,50 @@ async def fanout_account_close_deletions(
             break
     # Ensure previously initiated deletions and active normalization jobs in this
     # workspace have finished purging before account closure can finalize (F140 T022).
-    incomplete_meetings = list(
-        await db.scalars(
-            select(Meeting)
-            .where(
-                Meeting.workspace_id == workspace_id,
-                Meeting.deleted_at.is_not(None),
-                Meeting.deletion_state.in_(
-                    {
-                        DeletionState.DELETING.value,
-                        DeletionState.RETRYABLE_FAILED.value,
-                    }
-                ),
+    while True:
+        incomplete_meetings = list(
+            await db.scalars(
+                select(Meeting)
+                .where(
+                    Meeting.workspace_id == workspace_id,
+                    or_(
+                        Meeting.deletion_state.in_(
+                            {
+                                DeletionState.DELETING.value,
+                                DeletionState.RETRYABLE_FAILED.value,
+                            }
+                        ),
+                        and_(
+                            Meeting.deleted_at.is_not(None),
+                            or_(
+                                Meeting.deletion_state.is_(None),
+                                Meeting.deletion_state == DeletionState.NONE.value,
+                            ),
+                        ),
+                    ),
+                )
+                .order_by(Meeting.created_at, Meeting.id)
+                .limit(batch_size)
             )
-            .order_by(Meeting.created_at, Meeting.id)
-            .limit(batch_size)
         )
-    )
-    for pending_meeting in incomplete_meetings:
-        if not storage_checked:
-            _ensure_storage_delete_capability(storage)
-            storage_checked = True
-        response = await retry_meeting_deletion(
-            db,
-            meeting=pending_meeting,
-            storage=storage,
-            temporal_client=temporal_client,
-            _allow_in_progress=True,
-            _automatic_reconciliation=True,
-        )
-        if response.lifecycle.state not in _COMPLETED_DELETION_STATES:
-            raise RuntimeError("account_close_deletion_pending")
+        if not incomplete_meetings:
+            break
+        for pending_meeting in incomplete_meetings:
+            if not storage_checked:
+                _ensure_storage_delete_capability(storage)
+                storage_checked = True
+            response = await retry_meeting_deletion(
+                db,
+                meeting=pending_meeting,
+                storage=storage,
+                temporal_client=temporal_client,
+                _allow_in_progress=True,
+                _automatic_reconciliation=True,
+            )
+            if response.lifecycle.state not in _COMPLETED_DELETION_STATES:
+                raise RuntimeError("account_close_deletion_pending")
+        if len(incomplete_meetings) < batch_size:
+            break
 
     from twobrain_rec_server.db.models import PlaybackNormalizationJob
 
@@ -733,7 +746,7 @@ async def retry_meeting_deletion(
         .order_by(LocalPurgeTaskModel.id.asc())
         .with_for_update()
     )
-    await db.scalar(
+    await db.scalars(
         select(MeetingDeletionArtifactState)
         .where(
             MeetingDeletionArtifactState.workspace_id == workspace_id,
@@ -742,6 +755,7 @@ async def retry_meeting_deletion(
             MeetingDeletionArtifactState.artifact_class
             == DeletionArtifactClass.LOCAL_DESKTOP_BUFFER.value,
         )
+        .order_by(MeetingDeletionArtifactState.id.asc())
         .with_for_update()
     )
     report = await db.scalar(
@@ -767,13 +781,51 @@ async def retry_meeting_deletion(
         )
         .with_for_update()
     )
-    if deletion_request is None or meeting.deleted_at is None:
+    if deletion_request is None:
         raise ProblemDetail(
             status=409,
             code="deletion_retry_unavailable",
             title="Deletion retry is not available",
             detail=RETRY_UNAVAILABLE_GUIDANCE,
         )
+    if meeting.deleted_at is None:
+        if (
+            (meeting.deletion_state or DeletionState.NONE.value)
+            not in {DeletionState.DELETING.value, DeletionState.RETRYABLE_FAILED.value}
+            or (deletion_request.state or DeletionState.NONE.value)
+            not in {DeletionState.DELETING.value, DeletionState.RETRYABLE_FAILED.value}
+        ):
+            raise ProblemDetail(
+                status=409,
+                code="deletion_retry_unavailable",
+                title="Deletion retry is not available",
+                detail=RETRY_UNAVAILABLE_GUIDANCE,
+            )
+        tombstone_at = (
+            meeting.deletion_requested_at
+            or deletion_request.accepted_at
+            or deletion_request.created_at
+            or datetime.now(UTC)
+        )
+        meeting.deleted_at = tombstone_at
+        if meeting.deletion_requested_at is None:
+            meeting.deletion_requested_at = tombstone_at
+        meeting.current_outcome_set_id = None
+        deletion_fence = await ensure_deletion_fence(db, meeting=meeting)
+        deletion_epoch = max(1, int(meeting.deletion_epoch or 0), int(deletion_fence.epoch or 0))
+        meeting.deletion_epoch = deletion_epoch
+        if deletion_fence.epoch < deletion_epoch:
+            deletion_fence.epoch = deletion_epoch
+        if deletion_fence.requested_at is None:
+            deletion_fence.requested_at = tombstone_at
+        if deletion_fence.state not in {state.value for state in _COMPLETED_DELETION_STATES}:
+            deletion_fence.state = DeletionState.DELETING.value
+        await logically_release_playback_quota(
+            db,
+            workspace_id=workspace_id,
+            meeting_id=meeting_id,
+        )
+        await _flush_or_fail_closed(db)
     backup_expiry_days = await _backup_expiry_days_for_retry(
         db,
         deletion_request=deletion_request,
@@ -902,7 +954,10 @@ async def retry_meeting_deletion(
                 MeetingDeletionArtifactState.meeting_id == meeting_id,
                 MeetingDeletionArtifactState.deletion_request_id == report_request_id,
             )
-            .order_by(MeetingDeletionArtifactState.artifact_class.asc())
+            .order_by(
+                MeetingDeletionArtifactState.artifact_class.asc(),
+                MeetingDeletionArtifactState.id.asc(),
+            )
             .with_for_update()
         )
     ).all()
@@ -942,6 +997,30 @@ async def retry_meeting_deletion(
             lifecycle=published,
             report_url=f"/api/v1/cabinet/meetings/{meeting_id}/deletion-report",
         )
+    persisted_by_class: dict[str, list[MeetingDeletionArtifactState]] = {}
+    for row in persisted_states:
+        persisted_by_class.setdefault(row.artifact_class, []).append(row)
+    existing_cal_ctx_rows = persisted_by_class.get(
+        DeletionArtifactClass.CALENDAR_CONTEXT.value, []
+    )
+    cal_ctx_deleted_count = await account_meeting_calendar_context_deletion(
+        db,
+        meeting=meeting,
+        actor_user_id=deletion_request.requested_by_user_id,
+        device_id=deletion_request.requested_by_device_id,
+        accounted_at=datetime.now(UTC),
+    )
+    calendar_context_accounted = cal_ctx_deleted_count > 0 or any(
+        row.state == DeletionArtifactState.PURGED.value for row in existing_cal_ctx_rows
+    )
+    previously_purged_classes = {
+        DeletionArtifactClass(row.artifact_class)
+        for row in persisted_states
+        if row.state == DeletionArtifactState.PURGED.value
+        and row.artifact_class in DeletionArtifactClass._value2member_map_
+    }
+    purged_classes = purge_result.purged_classes | previously_purged_classes
+    materialized_classes = purge_result.materialized_classes | previously_purged_classes
     local_purge_state = (
         _aggregate_local_purge_state(local_purge_tasks) if local_purge_tasks else None
     )
@@ -957,22 +1036,22 @@ async def retry_meeting_deletion(
         ),
         backup_expiry_days=backup_expiry_days,
         post_egress_safe_reason=await _post_egress_safe_reason(db, meeting=meeting),
-        outcomes_materialized=DeletionArtifactClass.NOTES_SUMMARY
-        in purge_result.materialized_classes,
-        purged_artifact_classes=purge_result.purged_classes,
-        materialized_artifact_classes=purge_result.materialized_classes,
+        outcomes_materialized=DeletionArtifactClass.NOTES_SUMMARY in materialized_classes,
+        purged_artifact_classes=purged_classes,
+        materialized_artifact_classes=materialized_classes,
+        calendar_context_accounted=calendar_context_accounted,
     )
-    persisted_by_class = {row.artifact_class: row for row in persisted_states}
     for state in artifact_states:
-        persisted = persisted_by_class.get(state.artifact_class)
-        if persisted is None:
+        persisted_rows = persisted_by_class.get(state.artifact_class)
+        if not persisted_rows:
             db.add(state)
             continue
-        persisted.control_scope = state.control_scope
-        persisted.state = state.state
-        persisted.safe_reason = state.safe_reason
-        persisted.metadata_json = state.metadata_json
-        persisted.updated_at = datetime.now(UTC)
+        for persisted in persisted_rows:
+            persisted.control_scope = state.control_scope
+            persisted.state = state.state
+            persisted.safe_reason = state.safe_reason
+            persisted.metadata_json = state.metadata_json
+            persisted.updated_at = datetime.now(UTC)
     report.artifact_summary_json = [_artifact_state_json(state) for state in artifact_states]
     completed_at = datetime.now(UTC)
     report.overall_state = DeletionState.ACTIVE_PURGE_COMPLETE.value
@@ -2779,7 +2858,10 @@ async def deletion_report_response(
             .where(MeetingDeletionArtifactState.workspace_id == meeting.workspace_id)
             .where(MeetingDeletionArtifactState.meeting_id == meeting.id)
             .where(MeetingDeletionArtifactState.deletion_request_id == report.deletion_request_id)
-            .order_by(MeetingDeletionArtifactState.artifact_class.asc())
+            .order_by(
+                MeetingDeletionArtifactState.artifact_class.asc(),
+                MeetingDeletionArtifactState.id.asc(),
+            )
         )
     ).all()
     local_tasks = (

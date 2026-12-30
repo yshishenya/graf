@@ -1539,3 +1539,346 @@ def test_reconcile_deletion_purges_respects_future_retry_across_meeting_files(cl
             assert m2_after.deletion_state in {"active_purge_complete", "purged"}
 
     asyncio.run(exercise())
+
+
+def test_reconcile_legacy_deleting_meeting_without_tombstone_backfills_and_preserves_purged_artifacts(
+    client,
+) -> None:
+    from twobrain_rec_server.db.models import DeletionFence, MeetingOutcomeSet
+    from twobrain_rec_server.db.tenant_context import (
+        MaintenanceTenantContext,
+        apply_tenant_context,
+    )
+
+    seeds = seed_cabinet_meetings(client)
+
+    async def exercise():
+        legacy_requested_at = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
+        async with client.app_state["sessionmaker"]() as db:
+            meeting = await db.get(Meeting, seeds.ready_id)
+            active_meeting = await db.get(Meeting, seeds.processing_id)
+            assert meeting is not None and active_meeting is not None
+            from twobrain_rec_server.db.models import ProcessingResult
+
+            result = await db.scalar(
+                select(ProcessingResult).where(ProcessingResult.meeting_id == meeting.id)
+            )
+            assert result is not None
+            outcome_set = MeetingOutcomeSet(
+                workspace_id=meeting.workspace_id,
+                meeting_id=meeting.id,
+                media_revision_id=result.media_revision_id,
+                processing_result_id=result.id,
+                status="available",
+                generator_version="outcomes-extractive-v1",
+                lifecycle_state="deleted",
+                generated_at=legacy_requested_at,
+            )
+            db.add(outcome_set)
+            await db.flush()
+            meeting.deleted_at = None
+            meeting.deletion_state = "deleting"
+            meeting.deletion_requested_at = legacy_requested_at
+            meeting.deletion_epoch = 0
+            meeting.current_outcome_set_id = outcome_set.id
+            req = MeetingDeletionRequest(
+                workspace_id=meeting.workspace_id,
+                meeting_id=meeting.id,
+                request_source="owner",
+                reason_code="user_requested",
+                confirmation_boundary=BOUNDED_COPY,
+                state="deleting",
+                accepted_at=legacy_requested_at,
+            )
+            db.add(req)
+            await db.flush()
+            db.add(
+                MeetingDeletionReport(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=meeting.id,
+                    deletion_request_id=req.id,
+                    overall_state="deleting",
+                    summary_label="Deleting meeting",
+                    bounded_copy=BOUNDED_COPY,
+                )
+            )
+            db.add(
+                MeetingDeletionArtifactState(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=meeting.id,
+                    deletion_request_id=req.id,
+                    artifact_class="calendar_context",
+                    control_scope="controlled",
+                    state="purged",
+                    safe_reason="Calendar context snapshot purged",
+                )
+            )
+            db.add(
+                MeetingDeletionArtifactState(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=meeting.id,
+                    deletion_request_id=req.id,
+                    artifact_class="export_package",
+                    control_scope="controlled",
+                    state="purged",
+                    safe_reason="Export package purged",
+                )
+            )
+            # Ensure no DeletionFence exists beforehand (matching July 2026 rows).
+            existing_fence = await db.scalar(
+                select(DeletionFence).where(DeletionFence.meeting_id == meeting.id)
+            )
+            if existing_fence is not None:
+                await db.delete(existing_fence)
+            # Non-deleting meeting AND deleting meeting with policy_blocked request must fail closed.
+            bad_req = MeetingDeletionRequest(
+                workspace_id=active_meeting.workspace_id,
+                meeting_id=active_meeting.id,
+                request_source="owner",
+                reason_code="user_requested",
+                confirmation_boundary=BOUNDED_COPY,
+                state="policy_blocked",
+            )
+            db.add(bad_req)
+            await db.flush()
+            active_meeting.deleted_at = None
+            active_meeting.deletion_state = "deleting"
+            db.add(
+                MeetingDeletionReport(
+                    workspace_id=active_meeting.workspace_id,
+                    meeting_id=active_meeting.id,
+                    deletion_request_id=bad_req.id,
+                    overall_state="retryable_failed",
+                    summary_label="test",
+                    bounded_copy=BOUNDED_COPY,
+                )
+            )
+            await db.commit()
+
+        # Negative safety check: deleted_at=None with policy_blocked request stays rejected.
+        async with client.app_state["sessionmaker"]() as db:
+            await apply_tenant_context(
+                db,
+                MaintenanceTenantContext(
+                    operation_name="deletion_purge_reconciliation",
+                    actor_id="test-reconciler",
+                    reason_category="durable_deletion_retry",
+                    feature_area="content_regeneration",
+                ),
+            )
+            active_meeting = await db.get(Meeting, seeds.processing_id)
+            with pytest.raises(deletion_service.ProblemDetail) as exc:
+                await deletion_service.retry_meeting_deletion(
+                    db,
+                    meeting=active_meeting,
+                    storage=client.app_state["storage"],
+                    _allow_in_progress=True,
+                    _automatic_reconciliation=True,
+                )
+            assert exc.value.status == 409
+            assert exc.value.code == "deletion_retry_unavailable"
+            await db.rollback()
+
+            active_after = await db.get(Meeting, seeds.processing_id)
+            assert active_after.deleted_at is None
+            assert active_after.deletion_state == "deleting"
+            # Revert active_meeting back to non-deleting before running reconciler.
+            active_after.deletion_state = "none"
+            await db.commit()
+
+            reconciled = await deletion_service.reconcile_deletion_purges(
+                db,
+                storage=client.app_state["storage"],
+                limit=10,
+            )
+            assert reconciled == 1
+
+            meeting_after = await db.get(Meeting, seeds.ready_id)
+            fence_after = await db.scalar(
+                select(DeletionFence).where(DeletionFence.meeting_id == seeds.ready_id)
+            )
+            cal_state = await db.scalar(
+                select(MeetingDeletionArtifactState).where(
+                    MeetingDeletionArtifactState.meeting_id == seeds.ready_id,
+                    MeetingDeletionArtifactState.artifact_class == "calendar_context",
+                )
+            )
+            export_state = await db.scalar(
+                select(MeetingDeletionArtifactState).where(
+                    MeetingDeletionArtifactState.meeting_id == seeds.ready_id,
+                    MeetingDeletionArtifactState.artifact_class == "export_package",
+                )
+            )
+            notes_state = await db.scalar(
+                select(MeetingDeletionArtifactState).where(
+                    MeetingDeletionArtifactState.meeting_id == seeds.ready_id,
+                    MeetingDeletionArtifactState.artifact_class == "notes_summary",
+                )
+            )
+            assert meeting_after.deletion_state == "active_purge_complete"
+            assert meeting_after.deleted_at == legacy_requested_at
+            assert meeting_after.deletion_epoch == 1
+            assert meeting_after.current_outcome_set_id is None
+            assert fence_after is not None
+            assert fence_after.state == "active_purge_complete"
+            assert fence_after.epoch == 1
+            assert fence_after.requested_at == legacy_requested_at
+            assert fence_after.completed_at is not None
+            assert cal_state is not None and cal_state.state == "purged"
+            assert export_state is not None and export_state.state == "purged"
+            assert notes_state is not None and notes_state.state == "purged"
+
+    asyncio.run(exercise())
+
+
+def test_retry_purges_calendar_context_even_when_existing_artifact_state_is_not_applicable(
+    client,
+) -> None:
+    from twobrain_rec_server.db.tenant_context import (
+        MaintenanceTenantContext,
+        apply_tenant_context,
+    )
+
+    seeds = seed_cabinet_meetings(client)
+    _seed_synthetic_calendar_context(client, seeds.ready_id)
+
+    async def exercise():
+        legacy_requested_at = datetime(2026, 7, 17, 12, 0, tzinfo=UTC)
+        async with client.app_state["sessionmaker"]() as db:
+            meeting = await db.get(Meeting, seeds.ready_id)
+            assert meeting is not None
+            meeting.deleted_at = None
+            meeting.deletion_state = "deleting"
+            meeting.deletion_requested_at = legacy_requested_at
+            meeting.deletion_epoch = 0
+            req = MeetingDeletionRequest(
+                workspace_id=meeting.workspace_id,
+                meeting_id=meeting.id,
+                request_source="owner",
+                reason_code="user_requested",
+                confirmation_boundary=BOUNDED_COPY,
+                state="deleting",
+                accepted_at=legacy_requested_at,
+            )
+            db.add(req)
+            await db.flush()
+            db.add(
+                MeetingDeletionReport(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=meeting.id,
+                    deletion_request_id=req.id,
+                    overall_state="deleting",
+                    summary_label="Deleting meeting",
+                    bounded_copy=BOUNDED_COPY,
+                )
+            )
+            db.add(
+                MeetingDeletionArtifactState(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=meeting.id,
+                    deletion_request_id=req.id,
+                    artifact_class="calendar_context",
+                    control_scope="controlled",
+                    state="not_applicable",
+                    safe_reason="Calendar context not materialized",
+                )
+            )
+            await db.commit()
+
+        async with client.app_state["sessionmaker"]() as db:
+            await apply_tenant_context(
+                db,
+                MaintenanceTenantContext(
+                    operation_name="deletion_purge_reconciliation",
+                    actor_id="test-reconciler",
+                    reason_category="durable_deletion_retry",
+                    feature_area="content_regeneration",
+                ),
+            )
+            reconciled = await deletion_service.reconcile_deletion_purges(
+                db,
+                storage=client.app_state["storage"],
+                limit=10,
+            )
+            assert reconciled == 1
+            cal_state = await db.scalar(
+                select(MeetingDeletionArtifactState).where(
+                    MeetingDeletionArtifactState.meeting_id == seeds.ready_id,
+                    MeetingDeletionArtifactState.artifact_class == "calendar_context",
+                )
+            )
+            context_link = await db.scalar(
+                select(RecordingCalendarContextLink).where(
+                    RecordingCalendarContextLink.meeting_id == seeds.ready_id
+                )
+            )
+            assert cal_state is not None and cal_state.state == "purged"
+            assert context_link is not None and context_link.context_state == "deleted"
+
+    asyncio.run(exercise())
+
+
+def test_fanout_account_close_includes_legacy_deleting_meeting_without_deleted_at(
+    client,
+) -> None:
+    from twobrain_rec_server.db.tenant_context import (
+        MaintenanceTenantContext,
+        apply_tenant_context,
+    )
+
+    seeds = seed_cabinet_meetings(client)
+
+    async def exercise():
+        legacy_requested_at = datetime(2026, 7, 16, 12, 0, tzinfo=UTC)
+        async with client.app_state["sessionmaker"]() as db:
+            meeting = await db.get(Meeting, seeds.ready_id)
+            assert meeting is not None
+            workspace_id = meeting.workspace_id
+            meeting.deleted_at = None
+            meeting.deletion_state = "deleting"
+            meeting.deletion_requested_at = legacy_requested_at
+            meeting.deletion_epoch = 0
+            req = MeetingDeletionRequest(
+                workspace_id=workspace_id,
+                meeting_id=meeting.id,
+                request_source="owner",
+                reason_code="user_requested",
+                confirmation_boundary=BOUNDED_COPY,
+                state="deleting",
+                accepted_at=legacy_requested_at,
+            )
+            db.add(req)
+            await db.flush()
+            db.add(
+                MeetingDeletionReport(
+                    workspace_id=workspace_id,
+                    meeting_id=meeting.id,
+                    deletion_request_id=req.id,
+                    overall_state="deleting",
+                    summary_label="Deleting meeting",
+                    bounded_copy=BOUNDED_COPY,
+                )
+            )
+            await db.commit()
+
+        async with client.app_state["sessionmaker"]() as db:
+            await apply_tenant_context(
+                db,
+                MaintenanceTenantContext(
+                    operation_name="deletion_purge_reconciliation",
+                    actor_id="test-account-close",
+                    reason_category="account_close",
+                    feature_area="billing",
+                ),
+            )
+            await deletion_service.fanout_account_close_deletions(
+                db,
+                workspace_id=workspace_id,
+                storage=client.app_state["storage"],
+            )
+            meeting_after = await db.get(Meeting, seeds.ready_id)
+            assert meeting_after.deletion_state == "active_purge_complete"
+            assert meeting_after.deleted_at == legacy_requested_at
+            assert meeting_after.deletion_epoch == 1
+
+    asyncio.run(exercise())

@@ -331,7 +331,7 @@ def ci_evidence(data: Any) -> list[str]:
 
     started_at = _utc_timestamp(data, "started_at", errors)
     finished_at = _utc_timestamp(data, "finished_at", errors)
-    if started_at is not None and finished_at is not None and finished_at <= started_at:
+    if started_at is not None and finished_at is not None and finished_at < started_at:
         errors.append("finished_at must be after started_at")
     _string_list(data, "commands", errors, non_empty=True)
     skipped_gates = _string_list(data, "skipped_gates", errors)

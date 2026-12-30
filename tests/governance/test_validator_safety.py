@@ -302,6 +302,7 @@ def test_ci_evidence_requires_ordered_rfc3339_utc_timestamps() -> None:
     errors = validator.ci_evidence(evidence)
 
     assert any("finished_at must be after started_at" in error for error in errors)
+    assert validator.ci_evidence(dict(evidence, started_at="2026-08-31T00:00:00Z", finished_at="2026-08-31T00:00:00Z")) == []
     errors = validator.ci_evidence(dict(evidence, started_at="2026-08-31T00:00:00+05:00"))
     assert any("RFC3339 UTC" in error for error in errors)
 

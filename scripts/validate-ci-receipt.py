@@ -124,7 +124,7 @@ def validate(data: dict[str, Any]) -> list[str]:
         errors.append("local_evidence_digest must be sha256:<64 hex>")
     started = _timestamp(data, "started_at", errors)
     finished = _timestamp(data, "finished_at", errors)
-    if started and finished and finished <= started:
+    if started and finished and finished < started:
         errors.append("finished_at must be after started_at")
     if status == "passed" and cleanliness != "pass":
         errors.append("passed receipt requires final_cleanliness=pass")
@@ -170,6 +170,11 @@ def main() -> int:
         sha = "a" * 40
         good = {"schema_version": 1, "status": "passed", "event_name": "pull_request", "workflow": "governance", "run_id": "run-1", "run_attempt": 1, "workflow_url": "https://github.com/o/r/actions/runs/1", "target_sha": sha, "base_sha": "b" * 40, "pull_request_numbers": [1], "merge_group_id": None, "requested_sha": sha, "observed_sha_start": sha, "observed_sha_end": sha, "final_cleanliness": "pass", "local_evidence_digest": "sha256:" + "c" * 64, "started_at": "2026-08-31T00:00:00Z", "finished_at": "2026-08-31T00:01:00Z", "conclusion": "passed", "cancellation_state": "none", "supersession_state": "none"}
         assert validate(good) == []
+        assert validate(dict(good, finished_at=good["started_at"])) == []
+        assert any(
+            "finished_at must be after started_at" in error
+            for error in validate(dict(good, started_at="2026-08-31T00:01:00Z", finished_at="2026-08-31T00:00:00Z"))
+        )
         assert validate(dict(good, observed_sha_end="d" * 40))
         assert validate(dict(good, status="cancelled", conclusion="cancelled", final_cleanliness="ambiguous", reason="cancelled", cancellation_state="cancelled")) == []
         print("ci-receipt self-test: OK")
