@@ -480,5 +480,6 @@ def _login_error_message(error: str | None, *, link_flow: bool = False) -> str |
         "share_invitation_email_required": t("Введите email, на который пришло приглашение.", "Enter the email address that received this invitation."),
         "share_invitation_unavailable": t("Приглашение больше недоступно. Запросите новое.", "This invitation is no longer available. Ask for a new one."),
         "share_recipient_mismatch": t("Этот аккаунт не совпадает с приглашенным адресом. Войдите с другим аккаунтом.", "This account does not match the invited email address. Sign in with another account."),
+        "auth_session_mismatched": t("Сессия входа не привязана к этому устройству. Попробуйте войти снова.", "This sign-in session is not linked to this device. Please try signing in again."),
     }
     return messages.get(error, t("Не удалось открыть сессию кабинета. Попробуйте войти снова.", "Could not start a workspace session. Please try signing in again."))
