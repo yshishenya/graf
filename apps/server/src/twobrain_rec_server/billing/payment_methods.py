@@ -174,6 +174,11 @@ def load_billing_encryption_keyring(
     dedicated_path = getattr(settings, "billing_payment_method_encryption_key_file", None)
     shared_path = getattr(settings, "credential_encryption_key_file", None)
     if dedicated_path is not None:
+        # "billing-v1" is reserved for the shared credential_encryption_key_file;
+        # a dedicated billing key must use a distinct version so legacy billing-v1
+        # records remain readable.
+        if current_version == "billing-v1":
+            return None
         current_key = key_reader(dedicated_path)
         if current_key is None:
             return None
@@ -215,8 +220,9 @@ def load_billing_encryption_keyring(
     # key while the shared credential key stays untouched for other features.
     if dedicated_path is not None and "billing-v1" not in keys and shared_path is not None:
         legacy_v1_key = key_reader(shared_path)
-        if legacy_v1_key is not None:
-            keys["billing-v1"] = legacy_v1_key
+        if legacy_v1_key is None:
+            return None
+        keys["billing-v1"] = legacy_v1_key
     try:
         return BillingEncryptionKeyring(current_version=current_version, keys=keys)
     except PaymentMethodEncryptionError:

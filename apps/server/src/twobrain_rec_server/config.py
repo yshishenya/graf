@@ -724,6 +724,14 @@ class Settings(BaseSettings):
             if not version_re.fullmatch(version):
                 raise ValueError(f"{field_name} is invalid")
         if (
+            self.billing_payment_method_encryption_key_file is not None
+            and self.billing_payment_method_key_version == "billing-v1"
+        ):
+            raise ValueError(
+                "billing_payment_method_encryption_key_file requires "
+                "billing_payment_method_key_version other than billing-v1"
+            )
+        if (
             self.billing_payment_method_previous_key_file is not None
             and self.billing_payment_method_previous_key_version
             == self.billing_payment_method_key_version

@@ -130,6 +130,24 @@ def test_load_billing_encryption_keyring_supports_rotation_and_fails_closed(tmp_
             billing_payment_method_key_version="billing-v2",
         )
 
+    # A dedicated billing key must not reuse billing-v1 (reserved for the shared key).
+    assert (
+        load_billing_encryption_keyring(
+            SimpleNamespace(
+                credential_encryption_key_file=shared_v1_file,
+                billing_payment_method_encryption_key_file=v2_file,
+                billing_payment_method_key_version="billing-v1",
+            )
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="other than billing-v1"):
+        Settings(
+            credential_encryption_key_file=shared_v1_file,
+            billing_payment_method_encryption_key_file=v2_file,
+            billing_payment_method_key_version="billing-v1",
+        )
+
     # Dedicated billing-v2 automatically keeps legacy billing-v1 readable from
     # the untouched shared credential key.
     dual_ring = load_billing_encryption_keyring(

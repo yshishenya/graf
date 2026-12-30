@@ -1167,10 +1167,9 @@ def test_renewal_charge_rotates_saved_payment_method_key_in_place(
     new_key_file.write_bytes(new_key)
 
     settings = client.app.state.settings
-    settings.credential_encryption_key_file = new_key_file
+    settings.credential_encryption_key_file = old_key_file
+    settings.billing_payment_method_encryption_key_file = new_key_file
     settings.billing_payment_method_key_version = "billing-v2"
-    settings.billing_payment_method_previous_key_file = old_key_file
-    settings.billing_payment_method_previous_key_version = "billing-v1"
 
     old_sealed = BillingEncryptionKeyring("billing-v1", {"billing-v1": old_key}).seal(
         "pm_rotate_runtime_123"
