@@ -117,8 +117,10 @@ public enum GrafL10n {
         private let lock = NSLock()
         private var storedLocale: GrafLocale?
         private var storedMode: GrafLocaleMode
+        private var cachedSystemLocale: GrafLocale
 
         init() {
+            self.cachedSystemLocale = GrafLocale.resolveFromPreferredLanguages(Locale.preferredLanguages)
             if GrafL10n.isRunningTests {
                 self.storedLocale = nil
                 self.storedMode = .auto
@@ -129,12 +131,32 @@ public enum GrafL10n {
                 self.storedLocale = nil
                 self.storedMode = .auto
             }
+            NotificationCenter.default.addObserver(
+                forName: NSLocale.currentLocaleDidChangeNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                guard let self, self.refreshSystemLocale() else { return }
+                GrafL10n.postDidChangeNotification()
+            }
         }
 
-        func snapshot() -> (locale: GrafLocale?, mode: GrafLocaleMode) {
+        @discardableResult
+        func refreshSystemLocale() -> Bool {
+            let resolved = GrafLocale.resolveFromPreferredLanguages(Locale.preferredLanguages)
+            lock.lock()
+            let effectiveChanged = cachedSystemLocale != resolved
+                && storedMode == .auto
+                && !GrafL10n.isRunningTests
+            cachedSystemLocale = resolved
+            lock.unlock()
+            return effectiveChanged
+        }
+
+        func snapshot() -> (locale: GrafLocale?, mode: GrafLocaleMode, systemLocale: GrafLocale) {
             lock.lock()
             defer { lock.unlock() }
-            return (storedLocale, storedMode)
+            return (storedLocale, storedMode, cachedSystemLocale)
         }
 
         @discardableResult
@@ -150,7 +172,7 @@ public enum GrafL10n {
 
     private static let state = State()
 
-    public static var isRunningTests: Bool {
+    public static let isRunningTests: Bool = {
         let env = ProcessInfo.processInfo.environment
         if env["XCTestConfigurationFilePath"] != nil
             || env["XCTestBundlePath"] != nil
@@ -159,21 +181,22 @@ public enum GrafL10n {
         }
         return NSClassFromString("XCTestCase") != nil
             || ProcessInfo.processInfo.processName.hasPrefix("swiftpm-testing-helper")
-    }
+    }()
 
     /// Current effective locale taking `@TaskLocal` test overrides, persisted manual preference,
-    /// XCTest default (`.ru`), and OS preferred languages into account.
+    /// XCTest default (`.ru`), and cached OS preferred languages into account.
     public static var currentLocale: GrafLocale {
         if let override = taskLocalLocale {
             return override
         }
         let snapshot = state.snapshot()
-        return resolveEffectiveLocale(
-            storedLocale: snapshot.locale,
-            storedMode: snapshot.mode,
-            preferredLanguages: Locale.preferredLanguages,
-            isRunningTests: isRunningTests
-        )
+        if snapshot.mode == .manual, let storedLocale = snapshot.locale {
+            return storedLocale
+        }
+        if isRunningTests {
+            return .ru
+        }
+        return snapshot.systemLocale
     }
 
     /// Current effective locale selection mode (`auto` or `manual`).

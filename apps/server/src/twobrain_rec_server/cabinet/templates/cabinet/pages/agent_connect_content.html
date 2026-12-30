@@ -17,7 +17,7 @@
         <div class="agent-consent-summary__row">
           <span class="agent-consent-summary__label">{{ _("Программа", "App") }}</span>
           <div class="agent-consent-summary__value">
-            <strong>«{{ client_name }}»</strong>
+            <strong>{% if current_lang() == 'en' %}"{{ client_name }}"{% else %}«{{ client_name }}»{% endif %}</strong>
             {% if verified_host and verified_label %}
             <span class="agent-trust agent-trust--verified">{{ agent_icons.verified_icon() }}<span>{{ _("Проверен домен {label} ({host})", "Verified domain {label} ({host})", label=verified_label, host=verified_host) }}</span></span>
             {% elif verified_host %}

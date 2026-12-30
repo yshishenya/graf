@@ -4,11 +4,12 @@
   <a
     class="auth-provider"
     href="{{ provider.href }}"
+    data-provider="{{ provider.provider }}"
     data-desktop-oauth-provider="{{ provider.oauth_provider or provider.provider }}"
     {% if provider.oauth_auth_provider %}data-desktop-oauth-auth-provider="{{ provider.oauth_auth_provider }}"{% endif %}
   >
-    <span class="provider-mark">{{ provider.mark }}</span>
-    <span>{{ provider.label }}</span>
+    <span class="provider-mark" aria-hidden="true">{{ provider.mark }}</span>
+    <span class="auth-provider__label">{{ provider.label }}</span>
   </a>
   {% endfor %}
 </div>

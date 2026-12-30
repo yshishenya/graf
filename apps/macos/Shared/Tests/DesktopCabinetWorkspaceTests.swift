@@ -19,6 +19,179 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
     }
 
     @MainActor
+    func testNavigationControllerDoesNotPublishUnchangedStateOrSynchronouslyDuringSwiftUIUpdate() async throws {
+        let origin = try XCTUnwrap(URL(string: "https://graf.example.test"))
+        let meetingsURL = origin.appendingPathComponent("desktop/meetings")
+        let routePolicy = DesktopCabinetRoutePolicy(baseURL: origin)
+        let fallbackRequest = URLRequest(url: meetingsURL)
+        let webView = WKWebView(frame: .zero)
+        let controller = EmbeddedCabinetNavigationController()
+
+        var changeCount = 0
+        let cancellable = controller.objectWillChange.sink {
+            changeCount += 1
+        }
+        defer { cancellable.cancel() }
+
+        // Deferred attach during makeNSView must not synchronously publish inside SwiftUI's update pass.
+        controller.attach(
+            webView: webView,
+            routePolicy: routePolicy,
+            fallbackRequest: fallbackRequest,
+            initialRequest: fallbackRequest,
+            sessionExpired: false,
+            deferPublish: true
+        )
+        XCTAssertEqual(changeCount, 0, "attach(deferPublish: true) must not emit synchronous objectWillChange")
+        XCTAssertTrue(controller.isNavigating(to: fallbackRequest))
+
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(controller.isLoading)
+        XCTAssertGreaterThanOrEqual(changeCount, 1)
+
+        // Repeated updateConfiguration calls with unchanged state must emit ZERO objectWillChange events,
+        // preventing the SwiftUI updateNSView -> syncNavigationState -> objectWillChange infinite loop.
+        changeCount = 0
+        for _ in 0..<10 {
+            controller.updateConfiguration(
+                routePolicy: routePolicy,
+                fallbackRequest: fallbackRequest,
+                sessionExpired: false,
+                deferPublish: true
+            )
+        }
+        XCTAssertEqual(changeCount, 0)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(changeCount, 0, "Unchanged updateConfiguration must never emit objectWillChange")
+    }
+
+    @MainActor
+    func testMountedDesktopMeetingShellAndCabinetWorkspaceSettleWithoutSwiftUIUpdateLoop() async throws {
+        _ = NSApplication.shared
+
+        final class RenderTrigger: ObservableObject {
+            @Published var tick = 0
+        }
+
+        struct ShellHostView: View {
+            @ObservedObject var trigger: RenderTrigger
+            let configuration: DesktopCabinetConfiguration
+            let navigationController: EmbeddedCabinetNavigationController
+            let notificationPresenter: DesktopNotificationPresenter
+
+            var body: some View {
+                let _ = trigger.tick
+                DesktopMeetingShellView(
+                    session: nil,
+                    uploadQueueItems: [],
+                    cabinetConfigured: true,
+                    cabinetState: .ready,
+                    navigationController: navigationController
+                ) {
+                    DesktopCabinetWorkspaceView(
+                        configuration: configuration,
+                        cabinetState: .constant(.ready),
+                        navigationController: navigationController,
+                        notificationPresenter: notificationPresenter,
+                        initialState: .ready
+                    )
+                }
+                .environment(\.desktopNotificationCard, notificationPresenter.card)
+            }
+        }
+
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
+        let listening = expectation(description: "loopback cabinet server ready")
+        listener.stateUpdateHandler = { state in
+            if case .ready = state { listening.fulfill() }
+        }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { _, _, _, _ in
+                let body = "<!doctype html><html><body>ok</body></html>"
+                let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
+            }
+        }
+        listener.start(queue: .global())
+        defer { listener.cancel() }
+        await fulfillment(of: [listening], timeout: 5)
+
+        let port = try XCTUnwrap(listener.port)
+        let origin = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port.rawValue)"))
+        let configuration = DesktopCabinetConfiguration(baseURL: origin)
+        let navigationController = EmbeddedCabinetNavigationController()
+        let notificationPresenter = DesktopNotificationPresenter(
+            store: .init(defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))),
+            model: DesktopControlModel()
+        )
+        let trigger = RenderTrigger()
+
+        var totalEmits = 0
+        let cancellable = navigationController.objectWillChange.sink {
+            totalEmits += 1
+        }
+        defer { cancellable.cancel() }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let hostingView = NSHostingView(
+            rootView: ShellHostView(
+                trigger: trigger,
+                configuration: configuration,
+                navigationController: navigationController,
+                notificationPresenter: notificationPresenter
+            )
+        )
+        window.contentView = hostingView
+        window.orderFront(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        hostingView.layoutSubtreeIfNeeded()
+
+        // Wait until the loopback document finishes loading and navigation state settles.
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while Date() < deadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+            if !navigationController.isLoading && navigationController.canReload {
+                break
+            }
+        }
+        XCTAssertFalse(navigationController.isLoading, "Initial loopback document should finish loading")
+        XCTAssertLessThanOrEqual(
+            totalEmits,
+            16,
+            "Initial shell + embedded cabinet mount must not spin in a SwiftUI objectWillChange loop (saw \(totalEmits) emits)"
+        )
+
+        // Force 5 full SwiftUI re-renders (calling EmbeddedCabinetWebView.updateNSView each time):
+        // unchanged navigation state must emit ZERO objectWillChange events.
+        totalEmits = 0
+        for _ in 0..<5 {
+            trigger.tick += 1
+            hostingView.layoutSubtreeIfNeeded()
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        try await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(
+            totalEmits,
+            0,
+            "Repeated SwiftUI view updates with unchanged navigation state must emit zero objectWillChange events"
+        )
+    }
+
+    @MainActor
     func testRealCabinetUserAgentSurvivesFormPostAndRedirect() async throws {
         _ = NSApplication.shared
         let parameters = NWParameters.tcp
@@ -1569,14 +1742,11 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
     }
 
     @MainActor
-    func testNativeNavigationControlsFitCompactMacTitlebarWithoutClipping() {
-        XCTAssertLessThanOrEqual(DesktopCabinetNavigationControls.preferredHeight, 28)
-        XCTAssertLessThanOrEqual(
-            DesktopCabinetNavigationControls.buttonHeight,
-            DesktopCabinetNavigationControls.preferredHeight - 4
-        )
-        XCTAssertGreaterThanOrEqual(DesktopCabinetNavigationControls.preferredWidth, 120)
-        XCTAssertLessThanOrEqual(DesktopCabinetNavigationControls.symbolSize, 14)
+    func testUnifiedTitlebarChromeGeometryFitsCompactMacTitlebarWithoutClipping() {
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarHeight, 40)
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarControlHeight, 30)
+        XCTAssertLessThan(DesktopMeetingShellChrome.titlebarControlHeight, DesktopMeetingShellChrome.titlebarHeight)
+        XCTAssertGreaterThanOrEqual(DesktopMeetingShellChrome.titlebarTrafficLightsInset, 72)
     }
 
     func testNativeNavigationShortcutsAreHumanReadableAndUnique() {
@@ -2047,18 +2217,6 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
                 "\(state)"
             )
         }
-    }
-
-    func testProductWorkspaceLayoutKeepsMeetingsBeforeDiagnostics() {
-        let order = DesktopCabinetLayoutPolicy.defaultSectionOrder
-
-        XCTAssertEqual(order.first, .meetings)
-        XCTAssertTrue(order.contains(.capture))
-        XCTAssertTrue(order.contains(.localAudioReadiness))
-        XCTAssertLessThan(
-            try XCTUnwrap(order.firstIndex(of: .meetings)),
-            try XCTUnwrap(order.firstIndex(of: .localAudioReadiness))
-        )
     }
 
     func testInstalledRuntimeEvidenceUsesApplicationsBundlePath() {

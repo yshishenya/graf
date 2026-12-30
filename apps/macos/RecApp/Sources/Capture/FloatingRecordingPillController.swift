@@ -269,6 +269,7 @@ public final class FloatingRecordingPillController: NSObject {
 
     private func hideAll() {
         stopElapsedTimer()
+        pillView?.resetDragState()
         calloutDismissTask?.cancel()
         calloutDismissTask = nil
         calloutPanel?.orderOut(nil)
@@ -307,6 +308,7 @@ public final class FloatingRecordingPillController: NSObject {
             frame: NSRect(origin: .zero, size: initialFrame.size),
             onToggleMicrophone: { [weak self] in self?.onToggleMicrophone() },
             onStopRecording: { [weak self] in self?.onStopRecording() },
+            onOpenMainWindow: { [weak self] in self?.onOpenMainWindow() },
             onDragOriginChanged: { [weak self] delta in self?.movePanel(by: delta) },
             onDragEnded: { [weak self] in self?.snapAndPersistPanel() },
             onContextMenu: { [weak self] in self?.makeContextMenu() ?? NSMenu() }
@@ -426,10 +428,11 @@ public final class FloatingRecordingPillController: NSObject {
                 calloutPanel?.animator().alphaValue = 1
             }
         }
+        let noticeSequence = notice.sequence
         calloutDismissTask?.cancel()
         calloutDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(2600))
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, self.lastNoticeSequence == noticeSequence else { return }
             if self.reduceMotion {
                 self.calloutPanel?.orderOut(nil)
             } else {
@@ -438,7 +441,8 @@ public final class FloatingRecordingPillController: NSObject {
                     self.calloutPanel?.animator().alphaValue = 0
                 }, completionHandler: { [weak self] in
                     Task { @MainActor [weak self] in
-                        self?.calloutPanel?.orderOut(nil)
+                        guard let self, self.lastNoticeSequence == noticeSequence else { return }
+                        self.calloutPanel?.orderOut(nil)
                     }
                 })
             }
@@ -540,7 +544,7 @@ public final class FloatingRecordingPillController: NSObject {
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.panel?.isVisible == true else { return }
-                self.pillView?.update(
+                self.pillView?.updateElapsed(
                     snapshot: self.currentSnapshot,
                     elapsedText: self.elapsedText(for: self.currentSnapshot)
                 )
@@ -580,11 +584,13 @@ private final class FloatingPillContentView: NSView {
     private var trackingArea: NSTrackingArea?
     private var dragStartScreen: NSPoint?
     private var didDrag = false
+    private var cursorPushed = false
     private var isHovered = false
     private var pulseInstalled = false
 
     private let onToggleMicrophone: () -> Void
     private let onStopRecording: () -> Void
+    private let onOpenMainWindow: () -> Void
     private let onDragOriginChanged: (NSPoint) -> Void
     private let onDragEnded: () -> Void
     private let onContextMenu: () -> NSMenu
@@ -593,12 +599,14 @@ private final class FloatingPillContentView: NSView {
         frame: NSRect,
         onToggleMicrophone: @escaping () -> Void,
         onStopRecording: @escaping () -> Void,
+        onOpenMainWindow: @escaping () -> Void,
         onDragOriginChanged: @escaping (NSPoint) -> Void,
         onDragEnded: @escaping () -> Void,
         onContextMenu: @escaping () -> NSMenu
     ) {
         self.onToggleMicrophone = onToggleMicrophone
         self.onStopRecording = onStopRecording
+        self.onOpenMainWindow = onOpenMainWindow
         self.onDragOriginChanged = onDragOriginChanged
         self.onDragEnded = onDragEnded
         self.onContextMenu = onContextMenu
@@ -614,8 +622,10 @@ private final class FloatingPillContentView: NSView {
 
         logoView.wantsLayer = true
         logoView.frame = NSRect(x: (frame.width - 22) / 2, y: 104, width: 22, height: 22)
+        logoView.onPress = onOpenMainWindow
         logoView.setAccessibilityElement(true)
-        logoView.setAccessibilityRole(.image)
+        logoView.setAccessibilityRole(.button)
+        logoView.setAccessibilityLabel(GrafL10n.tr("tray.openGraf"))
         addSubview(logoView)
 
         micButton.frame = NSRect(x: (frame.width - 36) / 2, y: 56, width: 36, height: 36)
@@ -664,28 +674,70 @@ private final class FloatingPillContentView: NSView {
         updateGripVisibility()
     }
 
-    override func mouseDown(with event: NSEvent) {
-        dragStartScreen = NSEvent.mouseLocation
+    func resetDragState() {
+        if cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+        dragStartScreen = nil
         didDrag = false
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        resetDragState()
+        dragStartScreen = NSEvent.mouseLocation
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+        addCursorRect(logoView.frame.insetBy(dx: -4, dy: -4), cursor: .pointingHand)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let previous = dragStartScreen else { return }
         let current = NSEvent.mouseLocation
         let delta = NSPoint(x: current.x - previous.x, y: current.y - previous.y)
-        if abs(delta.x) > 1 || abs(delta.y) > 1 { didDrag = true }
+        if !didDrag && (abs(delta.x) > 1 || abs(delta.y) > 1) {
+            didDrag = true
+            if !cursorPushed {
+                NSCursor.closedHand.push()
+                cursorPushed = true
+            }
+        }
+        guard didDrag else { return }
         dragStartScreen = current
         onDragOriginChanged(delta)
     }
 
     override func mouseUp(with event: NSEvent) {
-        if didDrag { onDragEnded() }
-        dragStartScreen = nil
-        didDrag = false
+        let wasDragging = didDrag
+        resetDragState()
+        if wasDragging {
+            onDragEnded()
+        } else {
+            let localPoint = convert(event.locationInWindow, from: nil)
+            if logoView.frame.insetBy(dx: -4, dy: -4).contains(localPoint) {
+                onOpenMainWindow()
+            }
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         onContextMenu()
+    }
+
+    func updateElapsed(snapshot: DesktopControlSnapshot, elapsedText: String) {
+        let state = snapshot.session?.state
+        let statusDescription = state == .paused
+            ? GrafL10n.format("pill.status.paused", ["elapsed": elapsedText])
+            : (state == .degraded
+                ? GrafL10n.format("pill.status.degraded", ["elapsed": elapsedText])
+                : (state == .starting
+                    ? GrafL10n.tr("pill.status.starting")
+                    : GrafL10n.format("pill.status.recording", ["elapsed": elapsedText])))
+        logoView.toolTip = statusDescription
+        logoView.setAccessibilityLabel(statusDescription)
+        self.toolTip = GrafL10n.format("pill.tooltipWithMenuHint", ["status": statusDescription])
     }
 
     func update(snapshot: DesktopControlSnapshot, elapsedText: String) {
@@ -700,23 +752,18 @@ private final class FloatingPillContentView: NSView {
 
         let dotColor: NSColor
         if isPaused || isDegraded {
-            dotColor = NSColor(srgbRed: 0.941, green: 0.655, blue: 0.259, alpha: 1) // #F0A742
+            dotColor = isDark
+                ? NSColor(srgbRed: 0.941, green: 0.655, blue: 0.259, alpha: 1) // #F0A742
+                : NSColor(srgbRed: 0.604, green: 0.357, blue: 0.0, alpha: 1)   // #9A5B00
         } else if isStarting {
-            dotColor = NSColor(srgbRed: 0.671, green: 0.600, blue: 1.000, alpha: 1)
+            dotColor = isDark
+                ? NSColor(srgbRed: 0.671, green: 0.600, blue: 1.000, alpha: 1) // #AB99FF
+                : NSColor(srgbRed: 0.384, green: 0.282, blue: 0.835, alpha: 1) // #6248D5
         } else {
             dotColor = NSColor(srgbRed: 0.922, green: 0.227, blue: 0.255, alpha: 1) // #EB3A41
         }
         logoView.tintColor = dotColor
-        let statusDescription = isPaused
-            ? GrafL10n.format("pill.status.paused", ["elapsed": elapsedText])
-            : (isDegraded
-                ? GrafL10n.format("pill.status.degraded", ["elapsed": elapsedText])
-                : (isStarting
-                    ? GrafL10n.tr("pill.status.starting")
-                    : GrafL10n.format("pill.status.recording", ["elapsed": elapsedText])))
-        logoView.toolTip = statusDescription
-        logoView.setAccessibilityLabel(statusDescription)
-        self.toolTip = GrafL10n.format("pill.tooltipWithMenuHint", ["status": statusDescription])
+        updateElapsed(snapshot: snapshot, elapsedText: elapsedText)
 
         let shouldPulse = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && (state == .active || isPaused || isDegraded)
         if shouldPulse && !pulseInstalled {
@@ -823,8 +870,15 @@ private final class GrafPillLogoView: NSView {
     var tintColor: NSColor = NSColor(srgbRed: 0.922, green: 0.227, blue: 0.255, alpha: 1) {
         didSet { needsDisplay = true }
     }
+    var onPress: (() -> Void)?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onPress else { return false }
+        onPress()
+        return true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard bounds.width > 0, bounds.height > 0 else { return }
@@ -870,6 +924,11 @@ private final class FloatingGripView: NSView {
 
 private final class PillRoundButton: NSButton {
     private let size: CGFloat
+    private var baseBackgroundColor: NSColor = .clear
+    private var isHovered = false
+    private var isPressed = false
+    private var trackingArea: NSTrackingArea?
+
     init(size: CGFloat) {
         self.size = size
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
@@ -884,8 +943,47 @@ private final class PillRoundButton: NSButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) не поддерживается") }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        refreshInteractiveAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        isPressed = false
+        refreshInteractiveAppearance()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        isPressed = true
+        refreshInteractiveAppearance()
+        super.mouseDown(with: event)
+        isPressed = false
+        refreshInteractiveAppearance()
+    }
+
+    override func resetCursorRects() {
+        if isEnabled {
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
+    }
+
     func configure(symbolName: String, backgroundColor: NSColor, iconColor: NSColor, borderColor: NSColor?) {
-        layer?.backgroundColor = backgroundColor.cgColor
+        baseBackgroundColor = backgroundColor
         layer?.borderWidth = borderColor == nil ? 0 : 1.5
         layer?.borderColor = borderColor?.cgColor
         let symbolConfig = NSImage.SymbolConfiguration(pointSize: size >= 36 ? 15 : 12, weight: .semibold)
@@ -893,7 +991,25 @@ private final class PillRoundButton: NSButton {
         image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(symbolConfig)
         contentTintColor = iconColor
-        alphaValue = isEnabled ? 1.0 : 0.45
+        refreshInteractiveAppearance()
+    }
+
+    private func refreshInteractiveAppearance() {
+        guard isEnabled else {
+            layer?.backgroundColor = baseBackgroundColor.cgColor
+            alphaValue = 0.45
+            return
+        }
+        alphaValue = isPressed ? 0.82 : 1.0
+        if isHovered || isPressed {
+            let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let blendTarget: NSColor = isDark ? .white : .black
+            let fraction: CGFloat = isPressed ? 0.16 : 0.10
+            let adjusted = baseBackgroundColor.blended(withFraction: fraction, of: blendTarget) ?? baseBackgroundColor
+            layer?.backgroundColor = adjusted.cgColor
+        } else {
+            layer?.backgroundColor = baseBackgroundColor.cgColor
+        }
     }
 }
 

@@ -10,6 +10,7 @@ struct LocalCacheCleanupPrompt: Identifiable, Equatable {
 
 struct LocalCacheStatusCardView: View {
     let status: LocalCacheStatusPresentation?
+    var isLoading: Bool = false
     let onSetAutoEvictionEnabled: (Bool) -> Void
     let onRefresh: () -> Void
 
@@ -69,6 +70,13 @@ struct LocalCacheStatusCardView: View {
                     )
                 )
 
+                if status.budgetBytes > 0 {
+                    let fraction = min(1.0, max(0.0, Double(status.usedBytes) / Double(status.budgetBytes)))
+                    ProgressView(value: fraction)
+                        .tint(status.showsAutomaticCleanupWarning ? DesktopDesignTokens.amber : DesktopDesignTokens.accentSolid)
+                        .accessibilityHidden(true)
+                }
+
                 Text(LocalCacheCleanupCopy.cacheExplanation)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -123,6 +131,14 @@ struct LocalCacheStatusCardView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("local-cache-last-freed")
+                }
+            } else if isLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(GrafL10n.tr("localCache.surface.loadingStatus"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text(GrafL10n.tr("localCache.surface.statusUnavailable"))
@@ -181,17 +197,22 @@ struct LocalCacheCleanupConfirmationView: View {
             Text(LocalCacheCleanupCopy.spaceLine(size: formattedBytes))
                 .font(.callout.weight(.medium))
             HStack(spacing: 12) {
+                Spacer()
                 Button(LocalCacheCleanupCopy.cancelTitle, action: onCancel)
                     .buttonStyle(DesktopWebButtonStyle(.secondary))
-                    .frame(minHeight: 40)
+                    .keyboardShortcut(.cancelAction)
                     .disabled(isRunning)
                     .accessibilityIdentifier("local-cache-cleanup-cancel")
-                Button(
-                    LocalCacheCleanupCopy.confirmButtonTitle(size: formattedBytes),
-                    action: onConfirm
-                )
+                Button(action: onConfirm) {
+                    HStack(spacing: 6) {
+                        if isRunning {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                        Text(LocalCacheCleanupCopy.confirmButtonTitle(size: formattedBytes))
+                    }
+                }
                 .buttonStyle(DesktopWebButtonStyle(.destructive))
-                .frame(minHeight: 40)
                 .disabled(isRunning)
                 .accessibilityIdentifier("local-cache-cleanup-confirm")
             }
@@ -285,6 +306,7 @@ struct LocalCachePanelView: View {
                     }
                     LocalCacheStatusCardView(
                         status: status,
+                        isLoading: refreshInProgress && status == nil,
                         onSetAutoEvictionEnabled: { enabled in
                             onSetAutoEvictionEnabled(enabled)
                             Task { await refresh() }
@@ -298,8 +320,9 @@ struct LocalCachePanelView: View {
             }
         }
         .padding(20)
-        .frame(width: 560, height: 560, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: 560)
+        .frame(minHeight: 360, maxHeight: 560, alignment: .topLeading)
+        .background(DesktopDesignTokens.background)
         .onAppear {
             if status == nil { status = initialStatus }
         }

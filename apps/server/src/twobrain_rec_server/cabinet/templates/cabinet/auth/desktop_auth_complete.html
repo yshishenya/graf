@@ -1,26 +1,35 @@
 <main class="auth-page">
   <section class="auth-panel" aria-label="{{ _('Вход в приложение GRAF', 'Sign in to the GRAF app') }}">
     <div class="auth-brand-lockup">
-      <picture class="brand-wordmark brand-wordmark--auth">
-        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
-      </picture>
+      <span class="brand-wordmark brand-wordmark--auth" role="img" aria-label="GRAF">
+        <img class="brand-wordmark__image brand-wordmark__image--dark" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" width="102" height="37" alt="" aria-hidden="true">
+        <img class="brand-wordmark__image brand-wordmark__image--light" src="{{ cabinet_static_url }}/graf-wordmark-light.png" srcset="{{ cabinet_static_url }}/graf-wordmark-light@2x.png 2x" width="102" height="37" alt="" aria-hidden="true">
+      </span>
     </div>
-    <div>
+    <div class="auth-header">
+      <div class="auth-status-badge auth-status-badge--success" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>
+      </div>
       <h1>{{ _("Вход выполнен", "Signed in") }}</h1>
-      <div class="auth-subtitle">{{ _("Возвращаемся в приложение GRAF. Эту вкладку можно закрыть после открытия приложения.", "Returning to the GRAF app. You can close this tab once the app opens.") }}</div>
+      <p class="auth-subtitle">{{ _("Возвращаемся в приложение GRAF. Эту вкладку можно закрыть после открытия приложения.", "Returning to the GRAF app. You can close this tab once the app opens.") }}</p>
     </div>
     <div class="auth-actions">
-      <a class="primary button" href="{{ deep_link }}" data-desktop-auth-open-link>{{ _("Открыть GRAF", "Open GRAF") }}</a>
+      <a class="primary button auth-primary-cta" href="{{ deep_link }}" data-desktop-auth-open-link>{{ _("Открыть GRAF", "Open GRAF") }}</a>
     </div>
-    <div class="auth-divider">{{ _("если приложение не открылось", "if the app did not open") }}</div>
-    <div class="desktop-auth-fallback" data-desktop-auth-manual-box>
-      <p class="auth-subtitle">{{ _("Введите этот одноразовый код в окне GRAF (действует {minutes} мин.):", "Enter this one-time code in the GRAF window (valid for {minutes} min):", minutes=ttl_minutes) }}</p>
-      <div class="desktop-auth-code-row">
-        <code class="desktop-auth-code" data-desktop-auth-manual-code aria-label="{{ _('Одноразовый код переноса', 'One-time handoff code') }}">{{ manual_code_formatted }}</code>
-        <button class="button quiet" type="button" data-desktop-auth-copy="{{ manual_code }}" data-copied-text="{{ _('Код скопирован. Вставьте его в окне GRAF.', 'Code copied. Paste it into the GRAF window.') }}" data-manual-copy-prefix="{{ _('Скопируйте код вручную: ', 'Copy the code manually: ') }}">{{ _("Скопировать", "Copy") }}</button>
+    <details class="desktop-browser-auth-manual-disclosure desktop-auth-fallback-disclosure">
+      <summary>
+        <span>{{ _("Приложение не открылось? Получить код вручную", "App didn't open? Get a manual code") }}</span>
+        <svg class="desktop-browser-auth-manual-disclosure__chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+      </summary>
+      <div class="desktop-auth-fallback" data-desktop-auth-manual-box>
+        <p class="auth-subtitle">{{ _("Введите этот одноразовый код в окне GRAF (действует {minutes} мин.):", "Enter this one-time code in the GRAF window (valid for {minutes} min):", minutes=ttl_minutes) }}</p>
+        <div class="desktop-auth-code-row">
+          <code class="desktop-auth-code" data-desktop-auth-manual-code aria-label="{{ _('Одноразовый код переноса', 'One-time handoff code') }}">{{ manual_code_formatted }}</code>
+          <button class="button auth-copy-button" type="button" data-desktop-auth-copy="{{ manual_code }}" data-copied-label="{{ _('Скопировано', 'Copied') }}" data-copied-text="{{ _('Код скопирован. Вставьте его в окне GRAF.', 'Code copied. Paste it into the GRAF window.') }}" data-manual-copy-prefix="{{ _('Скопируйте код вручную: ', 'Copy the code manually: ') }}">{{ _("Скопировать", "Copy") }}</button>
+        </div>
+        <p class="desktop-auth-copy-status" role="status" aria-live="polite" data-desktop-auth-copy-status></p>
       </div>
-      <p class="muted" role="status" aria-live="polite" data-desktop-auth-copy-status></p>
-    </div>
+    </details>
   </section>
 </main>
 <script>
@@ -34,13 +43,23 @@
   var copyBtn = document.querySelector("[data-desktop-auth-copy]");
   var copyStatus = document.querySelector("[data-desktop-auth-copy-status]");
   if (copyBtn) {
+    var defaultLabel = copyBtn.textContent || "";
+    var resetTimer = null;
     copyBtn.addEventListener("click", function () {
       var raw = copyBtn.getAttribute("data-desktop-auth-copy") || "";
-      var copiedText = copyBtn.getAttribute("data-copied-text") || "Код скопирован. Вставьте его в окне GRAF.";
-      var manualPrefix = copyBtn.getAttribute("data-manual-copy-prefix") || "Скопируйте код вручную: ";
+      var copiedLabel = copyBtn.getAttribute("data-copied-label") || defaultLabel;
+      var copiedText = copyBtn.getAttribute("data-copied-text") || "";
+      var manualPrefix = copyBtn.getAttribute("data-manual-copy-prefix") || "";
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(raw).then(function () {
+          copyBtn.textContent = "\u2713 " + copiedLabel;
+          copyBtn.classList.add("is-copied");
           if (copyStatus) copyStatus.textContent = copiedText;
+          if (resetTimer) window.clearTimeout(resetTimer);
+          resetTimer = window.setTimeout(function () {
+            copyBtn.textContent = defaultLabel;
+            copyBtn.classList.remove("is-copied");
+          }, 2200);
         }).catch(function () {
           if (copyStatus) copyStatus.textContent = manualPrefix + raw;
         });

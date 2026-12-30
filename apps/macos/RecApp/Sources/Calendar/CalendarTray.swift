@@ -303,7 +303,9 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         switch model.recordingState {
         case .idle:
-            addItem(SystemAudioStatusLabels.recordButtonTitle, action: #selector(startRecording), id: "graf.menu.start")
+            let startItem = addItem(SystemAudioStatusLabels.recordButtonTitle, action: #selector(startRecording), id: "graf.menu.start")
+            startItem.keyEquivalent = "r"
+            startItem.keyEquivalentModifierMask = [.command, .shift]
         case .failed:
             addItem(GrafL10n.tr("tray.retryRecording"), action: #selector(startRecording), id: "graf.menu.retry")
             if let reason = DesktopControlModel.shared.snapshot.blocker?
@@ -326,14 +328,19 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         case .starting:
             addItem(GrafTrayRecordingState.starting.label ?? GrafL10n.tr("captureStatus.starting"), id: "graf.menu.starting", informational: true)
         case .recording, .paused, .degraded:
-            addItem(SystemAudioStatusLabels.stopButtonTitle, action: #selector(stopRecording), id: "graf.menu.stop")
+            let stopItem = addItem(SystemAudioStatusLabels.stopButtonTitle, action: #selector(stopRecording), id: "graf.menu.stop")
+            stopItem.keyEquivalent = "s"
+            stopItem.keyEquivalentModifierMask = [.command, .shift]
             if model.recordingState != .degraded {
                 let muted = model.recordingState == .paused
-                let item = addItem(muted ? SystemAudioStatusLabels.resumeButtonTitle : SystemAudioStatusLabels.pauseButtonTitle,
+                let hotkeySuffix = DesktopControlModel.shared.snapshot.globalHotkeyLabel.map { " (\($0))" } ?? ""
+                let baseTitle = muted ? SystemAudioStatusLabels.resumeButtonTitle : SystemAudioStatusLabels.pauseButtonTitle
+                let item = addItem(baseTitle,
                                    action: muted ? #selector(unmuteMicrophone) : #selector(muteMicrophone),
                                    id: muted ? "graf.menu.unmute" : "graf.menu.mute")
-                item.toolTip = muted ? SystemAudioStatusLabels.resumeButtonAccessibilityLabel
+                let baseTip = muted ? SystemAudioStatusLabels.resumeButtonAccessibilityLabel
                                     : SystemAudioStatusLabels.pauseButtonAccessibilityLabel
+                item.toolTip = baseTip + hotkeySuffix
             }
         case .stopping:
             addItem(GrafTrayRecordingState.stopping.label ?? GrafL10n.tr("captureStatus.stopping"), id: "graf.menu.stopping", informational: true)
@@ -367,7 +374,9 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
             }
             menu.addItem(.separator())
         }
-        let focusItem = addItem(GrafL10n.tr("menu.focusNotification"), action: #selector(focusNotification), id: "graf.menu.notification-focus")
+        let focusItem = addItem(GrafL10n.tr("menu.focusNotification"),
+                                action: canFocusNotification() ? #selector(focusNotification) : nil,
+                                id: "graf.menu.notification-focus")
         focusItem.isEnabled = canFocusNotification()
         let historyTitle = GrafL10n.tr("tray.recentNotifications")
         let historyItem = addItem(historyTitle, id: "graf.menu.notification-history")
@@ -615,11 +624,12 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
 @MainActor
 final class GrafRecordingLightView: NSView {
     private var microphoneMuted = false
+    private var lightColor: NSColor = .systemRed
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.systemRed.setFill()
+        lightColor.setFill()
         NSBezierPath(ovalIn: NSRect(x: 6.5, y: 6.5, width: 9, height: 9)).fill()
         if microphoneMuted {
             NSGraphicsContext.saveGraphicsState()
@@ -632,6 +642,14 @@ final class GrafRecordingLightView: NSView {
 
     func update(state: GrafTrayRecordingState, reduceMotion: Bool) {
         microphoneMuted = state == .paused
+        switch state {
+        case .degraded:
+            lightColor = .systemOrange
+        case .stopping:
+            lightColor = .secondaryLabelColor
+        default:
+            lightColor = .systemRed
+        }
         needsDisplay = true
         isHidden = state == .idle || state == .starting || state == .failed
         let animate = !reduceMotion && (state == .recording || state == .paused || state == .degraded)

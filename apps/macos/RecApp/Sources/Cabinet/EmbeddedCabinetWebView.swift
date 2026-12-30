@@ -177,10 +177,35 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
 
     private var checkingSettings = false
     private var settingsNavigationApproved = false
+    private var effectiveIsLoading = false
+    private var deferredSyncScheduled = false
+
+    fileprivate var isEffectivelyLoading: Bool { effectiveIsLoading }
+
+    private func setLoading(_ nextLoading: Bool, deferPublish: Bool = false) {
+        effectiveIsLoading = nextLoading
+        if deferPublish {
+            if isLoading != nextLoading {
+                scheduleDeferredSync()
+            }
+        } else if isLoading != nextLoading {
+            isLoading = nextLoading
+        }
+    }
+
+    private func scheduleDeferredSync() {
+        guard !deferredSyncScheduled else { return }
+        deferredSyncScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.deferredSyncScheduled = false
+            self.syncNavigationState(deferPublish: false)
+        }
+    }
 
     private func deferForSettings(_ action: @escaping @MainActor () -> Void) -> Bool {
         if settingsNavigationApproved { return false }
-        guard let webView, !isLoading else { return false }
+        guard let webView, !effectiveIsLoading else { return false }
         guard !checkingSettings else { return true }
         checkingSettings = true
         syncNavigationState()
@@ -199,7 +224,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
 
     public func goBack() {
         if deferForSettings({ [weak self] in self?.goBack() }) { return }
-        guard !isLoading, let webView, let routePolicy else { return }
+        guard !effectiveIsLoading, let webView, let routePolicy else { return }
         syntheticForwardRequest = nil
         let backItem = preferredBackItem(for: webView, routePolicy: routePolicy)
         let decision = EmbeddedCabinetNavigationPolicy.backDecision(
@@ -209,27 +234,27 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
             routePolicy: routePolicy,
             sessionExpired: sessionExpired
         )
-        isLoading = true
+        setLoading(true)
         switch decision {
         case .history:
             if let backItem {
                 prepareControllerNavigation(targetURL: backItem.url, kind: .back)
                 guard let navigation = webView.go(to: backItem) else {
                     clearControllerNavigationTarget()
-                    isLoading = false
+                    setLoading(false)
                     syncNavigationState()
                     return
                 }
                 beginControllerNavigation(navigation, targetURL: backItem.url)
             } else {
                 clearControllerNavigationTarget()
-                isLoading = false
+                setLoading(false)
                 syncNavigationState()
             }
         case .meetingsList:
             guard let fallbackRequest else {
                 clearControllerNavigationTarget()
-                isLoading = false
+                setLoading(false)
                 return
             }
             if let currentURL = webView.url,
@@ -246,27 +271,27 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
                 syntheticForwardRequest = nil
                 syntheticLoadInFlight = false
                 clearControllerNavigationTarget()
-                isLoading = false
+                setLoading(false)
                 syncNavigationState()
                 return
             }
             beginControllerNavigation(navigation, targetURL: fallbackRequest.url)
         case .unavailable:
             clearControllerNavigationTarget()
-            isLoading = false
+            setLoading(false)
             syncNavigationState()
         }
     }
 
     public func goForward() {
         if deferForSettings({ [weak self] in self?.goForward() }) { return }
-        guard !isLoading, canGoForward, let webView, let routePolicy else { return }
+        guard !effectiveIsLoading, canGoForward, let webView, let routePolicy else { return }
         if let forwardItem = preferredForwardItem(for: webView, routePolicy: routePolicy) {
-            isLoading = true
+            setLoading(true)
             prepareControllerNavigation(targetURL: forwardItem.url, kind: .forward)
             guard let navigation = webView.go(to: forwardItem) else {
                 clearControllerNavigationTarget()
-                isLoading = false
+                setLoading(false)
                 syncNavigationState()
                 return
             }
@@ -280,12 +305,12 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
             return
         }
         syntheticForwardRequest = nil
-        isLoading = true
+        setLoading(true)
         prepareControllerNavigation(targetURL: forwardRequest.url, kind: .forward)
         observeNavigationRequest(forwardRequest, webView: webView)
         guard let navigation = webView.load(forwardRequest) else {
             clearControllerNavigationTarget()
-            isLoading = false
+            setLoading(false)
             syncNavigationState()
             return
         }
@@ -294,15 +319,15 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
 
     public func reload() {
         if deferForSettings({ [weak self] in self?.reload() }) { return }
-        guard !isLoading, canReload, let webView, let routePolicy,
+        guard !effectiveIsLoading, canReload, let webView, let routePolicy,
               isSafeHistoryDocument(webView.url, routePolicy: routePolicy),
               (!sessionExpired || !isProtectedMeetingRoute(webView.url, routePolicy: routePolicy))
         else { return }
-        isLoading = true
+        setLoading(true)
         prepareControllerNavigation(targetURL: webView.url, kind: .reload)
         guard let navigation = webView.reload() else {
             clearControllerNavigationTarget()
-            isLoading = false
+            setLoading(false)
             syncNavigationState()
             return
         }
@@ -311,7 +336,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
 
     public func goHome() {
         if deferForSettings({ [weak self] in self?.goHome() }) { return }
-        guard !isLoading,
+        guard !effectiveIsLoading,
               canGoHome,
               let webView,
               let fallbackRequest,
@@ -321,7 +346,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         syntheticForwardRequest = nil
         syntheticMeetingsListURL = homeURL
         syntheticLoadInFlight = true
-        isLoading = true
+        setLoading(true)
         prepareControllerNavigation(targetURL: homeURL, kind: .home)
         observeNavigationRequest(fallbackRequest, webView: webView)
         guard let navigation = webView.load(fallbackRequest) else {
@@ -329,7 +354,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
             syntheticForwardRequest = nil
             syntheticLoadInFlight = false
             clearControllerNavigationTarget()
-            isLoading = false
+            setLoading(false)
             syncNavigationState()
             return
         }
@@ -341,7 +366,8 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         routePolicy: DesktopCabinetRoutePolicy,
         fallbackRequest: URLRequest,
         initialRequest: URLRequest,
-        sessionExpired: Bool
+        sessionExpired: Bool,
+        deferPublish: Bool = false
     ) {
         self.webView = webView
         self.routePolicy = routePolicy
@@ -363,14 +389,15 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         sessionBoundaryPending = false
         controllerNavigationPending = false
         observeNavigationRequest(initialRequest, webView: webView)
-        isLoading = true
-        syncNavigationState()
+        setLoading(true, deferPublish: deferPublish)
+        syncNavigationState(deferPublish: deferPublish)
     }
 
-    fileprivate func updateConfiguration(
+    func updateConfiguration(
         routePolicy: DesktopCabinetRoutePolicy,
         fallbackRequest: URLRequest,
-        sessionExpired: Bool
+        sessionExpired: Bool,
+        deferPublish: Bool = false
     ) {
         self.routePolicy = routePolicy
         self.fallbackRequest = fallbackRequest
@@ -378,7 +405,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
             finishedHistoryItem = nil
             self.sessionExpired = true
         }
-        syncNavigationState()
+        syncNavigationState(deferPublish: deferPublish)
     }
 
     fileprivate func markSessionExpired(webView: WKWebView) {
@@ -413,15 +440,9 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         unsafeHistoryItems.removeAllObjects()
         finishedHistoryItem = nil
         pendingHistoryRequestIsSafe = nil
+        effectiveIsLoading = false
         // Commands are already detached; publish after SwiftUI finishes dismantling its graph.
-        Task { @MainActor [weak self] in
-            guard let self, self.webView == nil else { return }
-            self.canGoBack = false
-            self.canGoForward = false
-            self.canReload = false
-            self.canGoHome = false
-            self.isLoading = false
-        }
+        scheduleDeferredSync()
     }
 
     fileprivate func isAttached(to webView: WKWebView) -> Bool {
@@ -435,8 +456,8 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         window.makeFirstResponder(webView)
     }
 
-    fileprivate func isNavigating(to request: URLRequest) -> Bool {
-        guard isLoading, let url = request.url else { return false }
+    func isNavigating(to request: URLRequest) -> Bool {
+        guard effectiveIsLoading, let url = request.url else { return false }
         return activeNavigationURL == url || pendingNavigationURL == url
     }
 
@@ -444,7 +465,8 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         webView: WKWebView,
         navigation: WKNavigation?,
         targetURL: URL? = nil,
-        controllerInitiated: Bool = false
+        controllerInitiated: Bool = false,
+        deferPublish: Bool = false
     ) {
         guard self.webView === webView else { return }
         guard let navigation else {
@@ -454,8 +476,8 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
             pendingNavigationURL = nil
             clearControllerNavigationTarget()
             controllerNavigationPending = false
-            isLoading = false
-            syncNavigationState()
+            setLoading(false, deferPublish: deferPublish)
+            syncNavigationState(deferPublish: deferPublish)
             return
         }
         if invalidNavigations.contains(navigation) {
@@ -469,8 +491,8 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         activeNavigationURL = targetURL ?? pendingNavigationURL ?? activeNavigationURL
         pendingNavigationURL = nil
         controllerNavigationPending = controllerInitiated || controllerNavigationPending
-        isLoading = true
-        syncNavigationState()
+        setLoading(true, deferPublish: deferPublish)
+        syncNavigationState(deferPublish: deferPublish)
     }
 
     fileprivate func navigationDidCommit(webView: WKWebView, navigation: WKNavigation?) {
@@ -514,7 +536,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         pendingNavigationURL = nil
         clearControllerNavigationTarget()
         controllerNavigationPending = false
-        isLoading = false
+        setLoading(false)
         sessionBoundaryPending = false
         if let url = webView.url, let routePolicy {
             let wasSessionExpired = sessionExpired
@@ -558,7 +580,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         syntheticMeetingsListURL = nil
         syntheticForwardRequest = nil
         syntheticLoadInFlight = false
-        isLoading = false
+        setLoading(false)
         syncNavigationState()
         return true
     }
@@ -579,14 +601,14 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         syntheticMeetingsListURL = nil
         syntheticForwardRequest = nil
         syntheticLoadInFlight = false
-        isLoading = false
+        setLoading(false)
         syncNavigationState()
         return true
     }
 
     fileprivate func shouldAllowBackForwardNavigation(to url: URL, in webView: WKWebView) -> Bool {
         guard self.webView === webView, let routePolicy else { return false }
-        guard !isLoading || controllerNavigationPending else { return false }
+        guard !effectiveIsLoading || controllerNavigationPending else { return false }
         guard syntheticMeetingsListURL != webView.url else { return false }
         let isControllerTarget = controllerNavigationPending
             && pendingControllerNavigationTargetURL == url
@@ -619,7 +641,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
 
     fileprivate func shouldAllowReload(in webView: WKWebView) -> Bool {
         guard self.webView === webView, let routePolicy else { return false }
-        guard !isLoading || controllerNavigationPending else { return false }
+        guard !effectiveIsLoading || controllerNavigationPending else { return false }
         let pendingReload = controllerNavigationPending
             && pendingControllerNavigationKind == .reload
             && pendingControllerNavigationTargetURL == webView.url
@@ -691,7 +713,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         syntheticMeetingsListURL = nil
         syntheticForwardRequest = nil
         syntheticLoadInFlight = false
-        isLoading = false
+        setLoading(false)
         syncNavigationState()
     }
 
@@ -733,16 +755,12 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         syncNavigationState()
     }
 
-    private func syncNavigationState() {
+    private func computeNavigationState(loading: Bool) -> (back: Bool, forward: Bool, reload: Bool, home: Bool) {
         guard !checkingSettings, let webView, let routePolicy else {
-            canGoBack = false
-            canGoForward = false
-            canReload = false
-            canGoHome = false
-            return
+            return (false, false, false, false)
         }
         let backItem = preferredBackItem(for: webView, routePolicy: routePolicy)
-        canGoBack = !isLoading && !(
+        let nextCanGoBack = !loading && !(
             syntheticMeetingsListURL == webView.url
         ) && EmbeddedCabinetNavigationPolicy.backDecision(
                 currentURL: webView.url,
@@ -753,16 +771,36 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
             ) != .unavailable
         let forwardItem = preferredForwardItem(for: webView, routePolicy: routePolicy)
         let syntheticForwardRequest = preferredSyntheticForwardRequest(for: webView, routePolicy: routePolicy)
-        canGoForward = !isLoading
+        let nextCanGoForward = !loading
             && (syntheticMeetingsListURL != webView.url || syntheticForwardRequest != nil)
             && (forwardItem != nil || syntheticForwardRequest != nil)
-        canReload = !isLoading
+        let nextCanReload = !loading
             && isSafeHistoryDocument(webView.url, routePolicy: routePolicy)
             && (!sessionExpired || !isProtectedMeetingRoute(webView.url, routePolicy: routePolicy))
-        canGoHome = !isLoading
+        let nextCanGoHome = !loading
             && !sessionExpired
             && webView.url != fallbackRequest?.url
             && isSafeHomeDocument(fallbackRequest?.url, routePolicy: routePolicy)
+        return (nextCanGoBack, nextCanGoForward, nextCanReload, nextCanGoHome)
+    }
+
+    private func syncNavigationState(deferPublish: Bool = false) {
+        let next = computeNavigationState(loading: effectiveIsLoading)
+        let changed = isLoading != effectiveIsLoading
+            || canGoBack != next.back
+            || canGoForward != next.forward
+            || canReload != next.reload
+            || canGoHome != next.home
+        guard changed else { return }
+        if deferPublish {
+            scheduleDeferredSync()
+            return
+        }
+        if isLoading != effectiveIsLoading { isLoading = effectiveIsLoading }
+        if canGoBack != next.back { canGoBack = next.back }
+        if canGoForward != next.forward { canGoForward = next.forward }
+        if canReload != next.reload { canReload = next.reload }
+        if canGoHome != next.home { canGoHome = next.home }
     }
 
     private func beginControllerNavigation(_ navigation: WKNavigation, targetURL: URL?) {
@@ -771,7 +809,7 @@ public final class EmbeddedCabinetNavigationController: ObservableObject {
         activeNavigationURL = targetURL
         pendingNavigationURL = nil
         controllerNavigationPending = true
-        isLoading = true
+        setLoading(true)
         syncNavigationState()
     }
 
@@ -1279,6 +1317,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
     private let onVisibleRecordings: VisibleRecordingsAction
     private let fallbackRequest: URLRequest
     private let navigationController: EmbeddedCabinetNavigationController
+    private let recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)?
+    private let onSelectRecordingMicrophone: ((String?) -> Void)?
+    private let recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)?
+    private let onOpenLocalCache: (() -> Void)?
     @Binding private var cabinetState: DesktopCabinetState
     @Binding private var currentRoute: URL?
 
@@ -1292,6 +1334,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         showsAppUpdateBadge: Bool = false,
         onCheckForUpdates: @escaping CheckForUpdatesAction = {},
         onOpenMeetingDetectionSettings: @escaping OpenMeetingDetectionSettingsAction = {},
+        recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)? = nil,
+        onSelectRecordingMicrophone: ((String?) -> Void)? = nil,
+        recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)? = nil,
+        onOpenLocalCache: (() -> Void)? = nil,
         localRecordingRows: [EmbeddedCabinetLocalRecordingRow] = [],
         deletionOperations: [RecordingDeletionOperation] = [],
         recoveryRequired: Bool = false,
@@ -1310,6 +1356,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         self.showsAppUpdateBadge = showsAppUpdateBadge
         self.onCheckForUpdates = onCheckForUpdates
         self.onOpenMeetingDetectionSettings = onOpenMeetingDetectionSettings
+        self.recordingMicrophoneSettingsProvider = recordingMicrophoneSettingsProvider
+        self.onSelectRecordingMicrophone = onSelectRecordingMicrophone
+        self.recordingLocalCacheSettingsProvider = recordingLocalCacheSettingsProvider
+        self.onOpenLocalCache = onOpenLocalCache
         self.localRecordingRows = localRecordingRows
         self.deletionOperations = deletionOperations
         self.recoveryRequired = recoveryRequired
@@ -1606,11 +1656,16 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             fallbackRequest: fallbackRequest,
             initialRequest: request,
             sessionExpired: cabinetState == .expiredSession
-                || cabinetState == .workspaceReselectionRequired
+                || cabinetState == .workspaceReselectionRequired,
+            deferPublish: true
         )
         context.coordinator.update(
             showsAppUpdateBadge: showsAppUpdateBadge,
             onCheckForUpdates: onCheckForUpdates,
+            recordingMicrophoneSettingsProvider: recordingMicrophoneSettingsProvider,
+            onSelectRecordingMicrophone: onSelectRecordingMicrophone,
+            recordingLocalCacheSettingsProvider: recordingLocalCacheSettingsProvider,
+            onOpenLocalCache: onOpenLocalCache,
             localRecordingRows: localRecordingRows,
             deletionOperations: deletionOperations,
             recoveryRequired: recoveryRequired,
@@ -1625,7 +1680,8 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             webView: webView,
             navigation: navigation,
             targetURL: request.url,
-            controllerInitiated: true
+            controllerInitiated: true,
+            deferPublish: true
         )
         return container
     }
@@ -1635,6 +1691,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         context.coordinator.update(
             showsAppUpdateBadge: showsAppUpdateBadge,
             onCheckForUpdates: onCheckForUpdates,
+            recordingMicrophoneSettingsProvider: recordingMicrophoneSettingsProvider,
+            onSelectRecordingMicrophone: onSelectRecordingMicrophone,
+            recordingLocalCacheSettingsProvider: recordingLocalCacheSettingsProvider,
+            onOpenLocalCache: onOpenLocalCache,
             localRecordingRows: localRecordingRows,
             deletionOperations: deletionOperations,
             recoveryRequired: recoveryRequired,
@@ -1646,7 +1706,8 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             routePolicy: routePolicy,
             fallbackRequest: fallbackRequest,
             sessionExpired: cabinetState == .expiredSession
-                || cabinetState == .workspaceReselectionRequired
+                || cabinetState == .workspaceReselectionRequired,
+            deferPublish: true
         )
         EmbeddedCabinetZoomBridge.apply(workspaceZoom, to: container.webView)
         context.coordinator.applyUpdateVisibility(to: container.webView)
@@ -1823,6 +1884,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         public func update(
             showsAppUpdateBadge: Bool,
             onCheckForUpdates: @escaping CheckForUpdatesAction,
+            recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)? = nil,
+            onSelectRecordingMicrophone: ((String?) -> Void)? = nil,
+            recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)? = nil,
+            onOpenLocalCache: (() -> Void)? = nil,
             localRecordingRows: [EmbeddedCabinetLocalRecordingRow],
             deletionOperations: [RecordingDeletionOperation],
             recoveryRequired: Bool,
@@ -1832,6 +1897,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         ) {
             self.showsAppUpdateBadge = showsAppUpdateBadge
             self.onCheckForUpdates = onCheckForUpdates
+            recordingSettingsBridge.microphoneSettingsProvider = recordingMicrophoneSettingsProvider
+            recordingSettingsBridge.onSelectMicrophone = onSelectRecordingMicrophone
+            recordingSettingsBridge.localCacheSettingsProvider = recordingLocalCacheSettingsProvider
+            recordingSettingsBridge.onOpenLocalCache = onOpenLocalCache
             self.localRecordingRows = localRecordingRows
             self.deletionOperations = deletionOperations
             self.recoveryRequired = recoveryRequired
@@ -1935,7 +2004,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
 
         @MainActor
         public func applyUpdateVisibility(to webView: WKWebView) {
-            guard !navigationController.isLoading else { return }
+            guard !navigationController.isEffectivelyLoading else { return }
             let url = webView.url
             let generation = scriptEvaluationGeneration
             let script = EmbeddedCabinetUpdateBridge.visibilityScript(showsBadge: showsAppUpdateBadge)
@@ -1959,7 +2028,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
 
         @MainActor
         public func applyLocalRecordingRows(to webView: WKWebView) {
-            guard !navigationController.isLoading else { return }
+            guard !navigationController.isEffectivelyLoading else { return }
             let url = webView.url
             let generation = scriptEvaluationGeneration
             let script = EmbeddedCabinetLocalRecordingBridge.rowsScript(localRecordingRows, operations: deletionOperations, recoveryRequired: recoveryRequired)
@@ -3187,7 +3256,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
     public enum EmbeddedCabinetZoomBridge {
         @MainActor
         public static func apply(_ preference: WorkspaceZoomPreference, to webView: WKWebView) {
-            webView.pageZoom = CGFloat(preference.value)
+            let targetZoom = CGFloat(preference.value)
+            if webView.pageZoom != targetZoom {
+                webView.pageZoom = targetZoom
+            }
         }
     }
 }

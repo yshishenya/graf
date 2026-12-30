@@ -383,17 +383,3 @@ public enum DesktopCabinetWorkspace {
         ].contains(decision.route.kind)
     }
 }
-
-public enum DesktopCabinetLayoutSection: String, Equatable, Sendable {
-    case capture
-    case meetings
-    case localAudioReadiness
-}
-
-public enum DesktopCabinetLayoutPolicy {
-    public static let defaultSectionOrder: [DesktopCabinetLayoutSection] = [
-        .meetings,
-        .capture,
-        .localAudioReadiness
-    ]
-}

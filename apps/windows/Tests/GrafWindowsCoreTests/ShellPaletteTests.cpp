@@ -112,12 +112,45 @@ void testContrastOfTextOnItsOwnSurface() {
             // Приглушённый текст — только там, где он крупнее или вспомогательный.
             assert(ratio(findColor(L"GrafMutedTextBrush", isDark), background) >= 3.0);
         }
-        // Текст на полосе записи и на акцентной кнопке — белый в обеих темах.
+        // Текст на полосе записи, акцентной, предупреждающей и красной кнопке «Остановить»
+        // должен держать контраст >= 4.5:1 в обеих темах.
         assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
                      findColor(L"GrafRecordingStripBrush", isDark)) >= 4.5);
         assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
                      findColor(L"GrafAccentSolidBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
+                     findColor(L"GrafAccentPressedBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
+                     findColor(L"GrafDangerSolidBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
+                     findColor(L"GrafDangerHoverBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
+                     findColor(L"GrafDangerPressedBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafWarningButtonFgBrush", isDark),
+                     findColor(L"GrafWarningButtonBgBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafWarningButtonFgBrush", isDark),
+                     findColor(L"GrafWarningButtonHoverBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafWarningButtonFgBrush", isDark),
+                     findColor(L"GrafWarningButtonPressedBrush", isDark)) >= 4.5);
     }
+}
+
+void testAlphaBlendedPaletteForGdiAndDwm() {
+    using graf::windows::shellPaletteBlendedRgb;
+    // GrafLineSoftBrush = 0xFFFFFF @ 0.10 поверх GrafBackgroundBrush (0x17181B) не должен
+    // превращаться в чистый белый 0xFFFFFF — только мягкий тёмный контур.
+    const auto darkBorder = shellPaletteBlendedRgb(L"GrafLineSoftBrush", L"GrafBackgroundBrush", true, 0);
+    assert(darkBorder != 0xFFFFFF);
+    assert(((darkBorder >> 16) & 0xFF) < 0x40);
+    assert(((darkBorder >> 8) & 0xFF) < 0x40);
+    assert((darkBorder & 0xFF) < 0x40);
+
+    // В светлой теме 0x121823 @ 0.13 поверх 0xFFFFFF — мягкая светлая линия, не чёрная.
+    const auto lightDivider = shellPaletteBlendedRgb(L"GrafLineSoftBrush", L"GrafPanelBrush", false, 0);
+    assert(lightDivider != 0x121823);
+    assert(((lightDivider >> 16) & 0xFF) > 0xC0);
+    assert(((lightDivider >> 8) & 0xFF) > 0xC0);
+    assert((lightDivider & 0xFF) > 0xC0);
 }
 
 void testResolutionOfTheAnnouncedTheme() {
@@ -141,6 +174,7 @@ int main() {
     testBothThemesAreComplete();
     testValuesMatchTheCabinetPalette();
     testContrastOfTextOnItsOwnSurface();
+    testAlphaBlendedPaletteForGdiAndDwm();
     testResolutionOfTheAnnouncedTheme();
     return 0;
 }

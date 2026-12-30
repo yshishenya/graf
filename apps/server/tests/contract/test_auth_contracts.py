@@ -1132,8 +1132,8 @@ def test_throttled_browser_provider_start_precedes_state_growth_and_adapter(
     assert response.headers.get("referrer-policy") == "no-referrer"
     assert response.headers.get("cache-control") == "private, no-store"
     assert "Слишком много попыток" in response.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert re.search(r'<a\b[^>]*class="auth-provider"[^>]*href="/login/yandex/start\?next=%2Fmeetings"', response.text)
+    assert re.search(r'<a\b[^>]*class="auth-provider"[^>]*href="/login/vk/start\?next=%2Fmeetings"', response.text)
     assert asyncio.run(count_states()) == before
     assert captured_scopes == [
         (

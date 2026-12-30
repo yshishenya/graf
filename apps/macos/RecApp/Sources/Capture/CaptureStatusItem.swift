@@ -1,140 +1,16 @@
 import SwiftUI
 import TwoBrainRecShared
 
-public struct CaptureStatusItem: View {
-    @Environment(\.desktopNotificationCard) private var notificationCard
-    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
-    private let session: CaptureSession?
-    private let stopDisabled: Bool
-    private let pauseDisabled: Bool
-    private let onStop: () -> Void
-    private let onPause: () -> Void
-    private let onResume: () -> Void
-
-    public init(
-        session: CaptureSession?,
-        stopDisabled: Bool = false,
-        pauseDisabled: Bool = false,
-        onStop: @escaping () -> Void,
-        onPause: @escaping () -> Void = {},
-        onResume: @escaping () -> Void = {}
-    ) {
-        self.session = session
-        self.stopDisabled = stopDisabled
-        self.pauseDisabled = pauseDisabled
-        self.onStop = onStop
-        self.onPause = onPause
-        self.onResume = onResume
-    }
-
-    public var body: some View {
-        let _ = localeObserver.locale
-        if let session {
-            statusSurface(for: session)
-        } else {
-            EmptyView()
-        }
-    }
-
-    @MainActor
-    @ViewBuilder
-    private func statusSurface(for session: CaptureSession) -> some View {
-        let canStop = Self.shouldEnableStopButton(for: session, stopDisabled: stopDisabled)
-        let showsStopAction = Self.showsStopAction(for: session)
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: Self.indicatorSystemImage(for: session))
-                    .foregroundStyle(Self.indicatorColor(for: session))
-                Text(Self.statusLabel(for: session))
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(Self.accessibilityLabel(for: session))
-            .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.statusSurface)
-            .accessibilityRemoveTraits(.isSelected)
-
-            if showsStopAction {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    if ShortRecordingHint.isShown(for: session, now: context.date) {
-                        Text(ShortRecordingHint.text)
-                            .font(.caption)
-                            .foregroundStyle(DesktopDesignTokens.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.shortRecordingHint)
-                    }
-                }
-            }
-
-            if showsStopAction {
-                VStack(spacing: 8) {
-                    if Self.showsPauseButton(for: session) {
-                        Button(action: onPause) {
-                            Label(SystemAudioStatusLabels.pauseButtonTitle, systemImage: "mic.slash")
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(DesktopWebButtonStyle(.secondary))
-                        .frame(maxWidth: .infinity, minHeight: DesktopMeetingShellChrome.controlHeight)
-                        .disabled(!Self.shouldEnablePauseButton(for: session, pauseDisabled: pauseDisabled))
-                        .accessibilityLabel(SystemAudioStatusLabels.pauseButtonAccessibilityLabel)
-                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.pauseButton)
-                        .help(SystemAudioStatusLabels.pauseButtonAccessibilityLabel)
-                    }
-
-                    if Self.showsResumeButton(for: session) {
-                        Button(action: onResume) {
-                            Label(SystemAudioStatusLabels.resumeButtonTitle, systemImage: "mic")
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(DesktopWebButtonStyle(.secondary))
-                        .frame(maxWidth: .infinity, minHeight: DesktopMeetingShellChrome.controlHeight)
-                        .disabled(!Self.shouldEnableResumeButton(for: session, pauseDisabled: pauseDisabled))
-                        .accessibilityLabel(SystemAudioStatusLabels.resumeButtonAccessibilityLabel)
-                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.resumeButton)
-                        .help(SystemAudioStatusLabels.resumeButtonAccessibilityLabel)
-                    }
-
-                    Button(action: onStop) {
-                        Label(SystemAudioStatusLabels.stopButtonTitle, systemImage: "stop.fill")
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(DesktopWebButtonStyle(.destructive))
-                    .frame(maxWidth: .infinity, minHeight: DesktopMeetingShellChrome.controlHeight)
-                    .disabled(!canStop || stopDisabled)
-                    .accessibilityLabel(SystemAudioStatusLabels.stopButtonAccessibilityLabel)
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.stopButton)
-                    .help(SystemAudioStatusLabels.stopButtonAccessibilityLabel)
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(8)
-        .accessibilityElement(children: .contain)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(.thickMaterial)
-        )
-        .opacity(statusOpacity(for: session))
-        .background {
-            if Self.showsStopButton(for: session) {
-                DesktopNotificationProtectedRegion(card: notificationCard).allowsHitTesting(false)
-            }
-        }
-    }
-
-    /// Единый значок индикатора записи для плашки, рейки и заголовка окна.
+public enum CaptureStatusItem {
+    /// Единый значок индикатора записи для заголовка окна и панели меню.
     /// Берется из `CaptureStatusPresentation`, как подпись и цвет.
     public static func indicatorSystemImage(for session: CaptureSession?) -> String {
         CaptureStatusPresentation.indicatorSystemImage(for: session)
     }
 
-    /// Единый цвет индикатора записи для плашки, рейки и заголовка окна:
-    /// красный — идет запись или сбой, желтый — ограничение или микрофон
-    /// выключен, серый — записи нет. Цвет берется из тона состояния.
+    /// Единый цвет индикатора записи: красный — идет запись или сбой,
+    /// желтый — ограничение или микрофон выключен, серый — записи нет.
+    @MainActor
     public static func indicatorColor(for session: CaptureSession) -> Color {
         if session.state == .stopped || session.state == .finalized || session.visibleIndicatorState == .hidden {
             return DesktopDesignTokens.muted
@@ -144,18 +20,11 @@ public struct CaptureStatusItem: View {
         return CaptureControlView.color(for: tone)
     }
 
-    private func statusOpacity(for session: CaptureSession) -> Double {
-        if session.state == .stopped || session.state == .finalized {
-            return 1
-        }
-        return session.visibleIndicatorState == .hidden ? 0.6 : 1
-    }
-
     public static func statusLabel(for session: CaptureSession) -> String {
         CaptureStatusPresentation.resolve(session: session).title
     }
 
-    // ponytail: attribution stays bounded to approved session evidence; per-process audio attribution needs a separate capture contract.
+    // Attribution stays bounded to approved session evidence; per-process audio attribution needs a separate capture contract.
     public static func sourceDisplayName(for session: CaptureSession) -> String? {
         guard showsSource(for: session) else { return nil }
         guard let rawSource = session.triggerEvidence["sourceDisplayName"]?

@@ -4,6 +4,21 @@
     <div class="settings-page__content">
     {{ ui.settings_header(_("Запись встреч", "Meeting recording")) }}
     {% if embedded %}
+    <section class="settings-section recording-microphone-section" aria-labelledby="recording-microphone-title" data-recording-microphone-section hidden>
+      <div class="settings-section__heading">
+        <div class="settings-heading-label"><h2 id="recording-microphone-title">{{ _("Микрофон", "Microphone") }}</h2></div>
+      </div>
+      <div class="recording-settings-card">
+        <label class="settings-control-row recording-microphone-row">
+          <span class="settings-control-row__copy">
+            <span class="settings-control-row__title">{{ _("Микрофон для записи", "Recording microphone") }}</span>
+            <span class="settings-control-row__description" data-recording-microphone-status>{{ _("Используется при ручной и автоматической записи.", "Used for manual and automatic recording.") }}</span>
+          </span>
+          <select data-settings-combobox class="recording-microphone-select" data-recording-microphone-select aria-label="{{ _('Микрофон для записи', 'Recording microphone') }}"></select>
+        </label>
+        <p class="recording-microphone-note" data-recording-microphone-note hidden role="status" aria-live="polite"></p>
+      </div>
+    </section>
     <section class="settings-section hotkey-settings-section" aria-labelledby="hotkey-settings-title" data-hotkey-settings hidden>
       <div class="settings-section__heading">
         <div class="recording-rules-intro">
@@ -60,6 +75,21 @@
       <template data-recording-settings-select><select data-settings-combobox><option value="always">{{ _("Всегда", "Always") }}</option><option value="ask">{{ _("Спрашивать", "Ask") }}</option><option value="never">{{ _("Никогда", "Never") }}</option></select></template>
       <p class="muted" role="status" aria-live="polite" data-recording-settings-status><span data-platform-copy="{{ _('Загрузка настроек этого компьютера…', 'Loading settings for this computer…') }}">{{ _("Загрузка настроек этого Mac…", "Loading settings for this Mac…") }}</span></p>
       <button type="button" class="button quiet" data-recording-settings-retry hidden>{{ _("Повторить загрузку", "Retry loading") }}</button>
+    </section>
+    <section class="settings-section recording-local-cache-section" aria-labelledby="recording-local-cache-title" data-recording-local-cache-section hidden>
+      <div class="settings-section__heading">
+        <div class="settings-heading-label"><h2 id="recording-local-cache-title">{{ _("Локальные копии", "Local copies") }}</h2></div>
+      </div>
+      <div class="recording-settings-card">
+        <div class="settings-action-row recording-local-cache-row">
+          <div class="settings-action-row__copy">
+            <p class="recording-local-cache-summary" data-recording-local-cache-summary></p>
+            <p class="muted recording-local-cache-free" data-recording-local-cache-free hidden></p>
+            <p class="recording-local-cache-warning" data-recording-local-cache-warning hidden></p>
+          </div>
+          <button type="button" class="button quiet" data-recording-local-cache-open hidden>{{ _("Управлять копиями…", "Manage copies…") }}</button>
+        </div>
+      </div>
     </section>
     {% else %}
     <section class="settings-section settings-action-row" aria-labelledby="recording-handoff-title" data-recording-handoff>

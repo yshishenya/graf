@@ -46,6 +46,8 @@ std::optional<Action> actionFromToken(std::string_view token) noexcept {
     if (token == "read") return Action::read;
     if (token == "set") return Action::set;
     if (token == "setAll") return Action::setAll;
+    if (token == "setMicrophone") return Action::setMicrophone;
+    if (token == "openLocalCache") return Action::openLocalCache;
     return std::nullopt;
 }
 
@@ -54,6 +56,8 @@ std::string_view actionToken(Action action) noexcept {
     case Action::read: return "read";
     case Action::set: return "set";
     case Action::setAll: return "setAll";
+    case Action::setMicrophone: return "setMicrophone";
+    case Action::openLocalCache: return "openLocalCache";
     }
     return "read";
 }
@@ -110,6 +114,13 @@ bool isSettingsRoute(std::string_view url) noexcept {
 }
 
 std::string settingsReply(const std::vector<Target>& targets) {
+    return settingsReply(targets, std::nullopt, std::nullopt);
+}
+
+std::string settingsReply(const std::vector<Target>& targets,
+                          const std::optional<MicrophoneSnapshot>& microphone,
+                          const std::optional<LocalCacheSnapshot>& localCache) {
+    const auto boolean = [](bool value) { return value ? "true" : "false"; };
     std::string result = "{\"version\":1,\"targets\":[";
     bool first = true;
     for (const auto& target : targets) {
@@ -127,7 +138,131 @@ std::string settingsReply(const std::vector<Target>& targets) {
         result += quoteJson(target.rule);
         result += "}";
     }
-    result += "]}";
+    result += "]";
+    if (microphone) {
+        result += ",\"microphone\":{\"selectedID\":";
+        result += quoteJson(microphone->selectedId);
+        result += ",\"defaultLabel\":";
+        result += quoteJson(microphone->defaultLabel.empty()
+            ? AppStrings::TextUtf8(StringId::InspectorMicDefaultWindows)
+            : std::string_view(microphone->defaultLabel));
+        result += ",\"inputs\":[";
+        bool firstInput = true;
+        for (const auto& input : microphone->inputs) {
+            if (input.id.empty()) continue;
+            if (!firstInput) result += ",";
+            firstInput = false;
+            result += "{\"id\":";
+            result += quoteJson(input.id);
+            result += ",\"name\":";
+            result += quoteJson(input.name.empty() ? input.id : input.name);
+            result += "}";
+        }
+        result += "],\"status\":";
+        result += microphone->status.empty() ? "null" : quoteJson(microphone->status);
+        result += ",\"note\":";
+        result += microphone->note.empty() ? "null" : quoteJson(microphone->note);
+        result += ",\"disabled\":";
+        result += boolean(microphone->disabled);
+        result += "}";
+    }
+    if (localCache) {
+        result += ",\"localCache\":{\"summary\":";
+        result += quoteJson(localCache->summary);
+        result += ",\"freeSpace\":";
+        result += localCache->freeSpace.empty() ? "null" : quoteJson(localCache->freeSpace);
+        result += ",\"warning\":";
+        result += localCache->warning.empty() ? "null" : quoteJson(localCache->warning);
+        result += ",\"canOpenManager\":";
+        result += boolean(localCache->canOpenManager);
+        result += "}";
+    }
+    result += "}";
+    return result;
+}
+
+std::optional<RecordingRequest> parseRecordingRequest(std::string_view json, std::string_view currentNonce) {
+    if (json.size() > 4096 || currentNonce.empty()) return std::nullopt;
+    const auto fields = DesktopApiClient::jsonObjectFields(json);
+    if (!fields) return std::nullopt;
+    const auto value = [&](std::string_view key) -> std::string_view {
+        const auto it = fields->find(key); return it == fields->end() ? std::string_view{} : it->second;
+    };
+    const auto decodeBounded = [](std::string_view raw, std::size_t maxDecodedBytes) -> std::optional<std::string> {
+        if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"') return std::nullopt;
+        std::string decoded;
+        if (!json_detail::decodeString(raw, maxDecodedBytes * 6 + 2, false, [&](char byte) {
+                if (decoded.size() <= maxDecodedBytes) decoded += byte;
+            })) {
+            return std::nullopt;
+        }
+        if (decoded.size() > maxDecodedBytes) return std::nullopt;
+        return decoded;
+    };
+    if (value("version") != "1" || value("nonce") != quoteJson(currentNonce)) return std::nullopt;
+    const auto actionTokenText = decodeBounded(value("action"), 32);
+    if (!actionTokenText) return std::nullopt;
+    const auto action = actionFromToken(*actionTokenText);
+    if (!action) return std::nullopt;
+    RecordingRequest result;
+    result.action = *action;
+    if (*action == Action::read || *action == Action::openLocalCache) {
+        return fields->size() == 3 ? std::optional<RecordingRequest>(result) : std::nullopt;
+    }
+    if (*action == Action::set) {
+        if (fields->size() != 5) return std::nullopt;
+        const auto targetId = decodeBounded(value("targetID"), 256);
+        const auto rule = decodeBounded(value("rule"), 16);
+        if (!targetId || targetId->empty() || !rule || !isRule(*rule)) return std::nullopt;
+        result.targetId = *targetId;
+        result.rule = *rule;
+        return result;
+    }
+    if (*action == Action::setAll) {
+        if (fields->size() != 4) return std::nullopt;
+        const auto rule = decodeBounded(value("rule"), 16);
+        if (!rule || !isRule(*rule)) return std::nullopt;
+        result.rule = *rule;
+        return result;
+    }
+    if (*action == Action::setMicrophone) {
+        if (fields->size() != 4) return std::nullopt;
+        const auto mic = decodeBounded(value("microphoneID"), 512);
+        if (!mic) return std::nullopt;
+        for (const char byte : *mic) {
+            const auto ch = static_cast<unsigned char>(byte);
+            if (ch < 0x20 || ch == 0x7F) return std::nullopt;
+        }
+        if (!mic->empty()) {
+            const auto isSpace = [](char ch) {
+                return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+            };
+            if (isSpace(mic->front()) || isSpace(mic->back())) return std::nullopt;
+        }
+        result.microphoneId = *mic;
+        return result;
+    }
+    return std::nullopt;
+}
+
+std::optional<RecordingPayload> parseRecordingPayload(std::string_view json, std::string_view currentNonce) {
+    if (json.size() > 8192) return std::nullopt;
+    const auto fields = DesktopApiClient::jsonObjectFields(json);
+    if (!fields || fields->size() != 3) return std::nullopt;
+    const auto handler = fields->find("handler"), id = fields->find("requestId"), request = fields->find("request");
+    if (handler == fields->end() || handler->second != "\"grafRecordingSettings\"" ||
+        id == fields->end() || request == fields->end()) {
+        return std::nullopt;
+    }
+    RecordingPayload result;
+    const auto parsed = std::from_chars(id->second.data(), id->second.data() + id->second.size(), result.requestId);
+    if (parsed.ec != std::errc{} || parsed.ptr != id->second.data() + id->second.size() ||
+        result.requestId == 0 || result.requestId > 9007199254740991ULL) {
+        return std::nullopt;
+    }
+    const auto inner = parseRecordingRequest(request->second, currentNonce);
+    if (!inner) return std::nullopt;
+    result.request = *inner;
     return result;
 }
 

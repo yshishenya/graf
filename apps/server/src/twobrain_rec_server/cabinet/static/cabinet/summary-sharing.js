@@ -141,7 +141,10 @@
     const status = find('[data-share-status]'), title = find('[data-summary-share-title]');
     const copy = find('[data-summary-share-copy]');
     let general = null, link = null, busy = false;
-    const setStatus = (text, error=false) => { status.textContent = text; status.dataset.tone = error ? 'error' : 'neutral'; };
+    const setStatus = (text, tone='neutral') => {
+      status.textContent = text;
+      status.dataset.tone = tone === true ? 'error' : (tone === false ? 'neutral' : tone);
+    };
     function close() {
       dismissPeople();
       dialog.close();
@@ -189,8 +192,8 @@
         : publicAudience && data.state === 'expired'
           ? tr('share.copy_extend', 'Продлить и скопировать ссылку')
           : tr('share.copy_link', 'Скопировать ссылку');
-      if (publicAudience && data.state === 'expired') setStatus(tr('share.link_expired', 'Срок ссылки истёк. Продлите его, чтобы снова открыть доступ.'));
-      if (publicAudience && data.state === 'replacement_required') setStatus(tr('share.link_replacement_required', 'Чтобы скопировать прежнюю ссылку, нужен её адрес. Здесь можно явно заменить её.'));
+      if (publicAudience && data.state === 'expired') setStatus(tr('share.link_expired', 'Срок ссылки истек. Продлите его, чтобы снова открыть доступ.'));
+      if (publicAudience && data.state === 'replacement_required') setStatus(tr('share.link_replacement_required', 'Чтобы скопировать прежнюю ссылку, нужен ее адрес. Здесь можно явно заменить ее.'));
     }
     async function loadLink() { try { renderLink(await api('/link')); } catch (error) { setStatus(errorText(error), true); } }
     async function copyURL(value) {
@@ -199,7 +202,7 @@
       const field = find('[data-summary-share-url]');
       field.value = shareURL.href;
       const label = find('[data-summary-share-url-label]');
-      try { await navigator.clipboard.writeText(shareURL.href); label.hidden = true; setStatus(tr('share.link_copied', 'Ссылка скопирована')); }
+      try { await navigator.clipboard.writeText(shareURL.href); label.hidden = true; setStatus(tr('share.link_copied', 'Ссылка скопирована'), 'success'); }
       catch (_) { label.hidden = false; field.focus(); field.select(); setStatus(tr('share.select_and_copy_link', 'Выделите и скопируйте ссылку.')); }
     }
     copy.addEventListener('click', () => action(async () => {
@@ -219,7 +222,7 @@
         : await api('/link', {method:'POST',body:options});
       renderLink(data);
       await loadGeneral();
-      if (data.state !== 'active' || !data.share_url) { setStatus(tr('share.link_unavailable_settings', 'Ссылка пока недоступна. Проверьте её настройки.'), true); return; }
+      if (data.state !== 'active' || !data.share_url) { setStatus(tr('share.link_unavailable_settings', 'Ссылка пока недоступна. Проверьте ее настройки.'), true); return; }
       await copyURL(data.share_url);
     }));
     dialog.querySelectorAll('[data-summary-link-action]').forEach(button => button.addEventListener('click', () => action(async () => {
@@ -279,7 +282,7 @@
         method:'POST',
         body:{audience:value,expected_fingerprint:general.fingerprint,content_scope:scope.value,template_key:currentTemplateKey(),expires_in_days:Number(find('[data-summary-share-expiry]').value)}
       }));
-      setStatus(tr('share.general_saved', 'Общий доступ сохранён'));
+      setStatus(tr('share.general_saved', 'Общий доступ сохранен'), 'success');
     }));
     scope.addEventListener('change', () => action(async () => {
       const value = scope.value;
@@ -296,7 +299,7 @@
       } else {
         renderGeneral(await meetingAPI('/sharing/general-access', {method:'POST',body:{audience:general.audience,expected_fingerprint:general.fingerprint,content_scope:value,template_key:currentTemplateKey()}}));
       }
-      setStatus(tr('share.scope_changed', 'Состав материалов изменён'));
+      setStatus(tr('share.scope_updated', 'Состав материалов изменен'), 'success');
     }));
     const accessList = find('[data-sharing-access-list]'), accessSummary = find('[data-sharing-access-summary]');
     async function loadAccess() {
@@ -492,7 +495,10 @@
     let attendees = [], selected = [], batch = null, busy = false, closed = false, returnFocus = null;
     let pollTimer = null, searchTimer = null, searchRevision = 0, sendKey = null, frozenPayload = null, retryUnconfirmed = false;
     try { sendKey = sessionStorage.getItem(storageKey); } catch (_) { /* Memory still prevents repeat clicks. */ }
-    const setStatus = (text, error=false) => { status.textContent = text; status.dataset.tone = error ? 'error' : 'neutral'; };
+    const setStatus = (text, tone='neutral') => {
+      status.textContent = text;
+      status.dataset.tone = tone === true ? 'error' : (tone === false ? 'neutral' : tone);
+    };
     const rememberKey = value => {
       sendKey = value;
       if (!value) frozenPayload = null;

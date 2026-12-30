@@ -450,8 +450,8 @@
         const save = document.createElement("button");
         save.className = "button quiet upload-activity-action";
         save.type = "button";
-        save.textContent = "Сохранить аудио";
-        save.setAttribute("aria-label", `Сохранить аудио ${displayTitle}`);
+        save.textContent = tr("local.save_audio", "Сохранить аудио");
+        save.setAttribute("aria-label", tr("local.save_audio_aria", "Сохранить аудио {title}", { title: displayTitle }));
         save.dataset.grafLocalRecordingAction = "save";
         save.dataset.grafLocalRecordingId = item.id;
         actions.append(save);
@@ -1017,6 +1017,8 @@
         ? tr("list.deselect_all", "Снять выбор")
         : tr("list.select_all", "Выбрать все");
     }
+    const clearButton = toolbar.querySelector("[data-clear-selection]");
+    if (clearButton) clearButton.hidden = allSelected;
     allRows().forEach((row) => {
       const selected = row.querySelector("[data-meeting-select]")?.checked === true;
       row.classList.toggle("is-selected", selected);
@@ -2114,6 +2116,12 @@
         window.setTimeout(commit, 0);
       };
       slots.forEach((slot, index) => {
+        slot.addEventListener("focus", () => {
+          if (typeof slot.select === "function") slot.select();
+        });
+        slot.addEventListener("mouseup", (event) => {
+          if (slot.value && typeof event.preventDefault === "function") event.preventDefault();
+        });
         slot.addEventListener("input", () => {
           const digits = sanitize(slot.value);
           if (digits.length > 1) {
@@ -2681,8 +2689,12 @@
       target.searchParams.set("next", contextual);
       link.href = target.href;
     });
+    window.addEventListener("pageshow", () => {
+      document.body.classList.remove("auth-leaving");
+    });
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     page.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       const link = event.target.closest("a[href]");
       if (!link) return;
       if (link.getAttribute("aria-disabled") === "true") return;
@@ -7664,9 +7676,10 @@
     sync();
     return api;
   };
-  // Close on viewport movement, but keep keyboard scrolling inside the menu.
+  // Close on viewport movement, but keep keyboard scrolling inside the menu and text scrolling inside its input.
   const closeMovedSettingsComboboxes = event => {
     document.querySelectorAll('.settings-combobox__popup:not([hidden])').forEach(popup => {
+      if (event.type === 'scroll' && event.target instanceof HTMLInputElement && popup.parentElement?.contains(event.target)) return;
       if (!(event.target instanceof Node) || !popup.contains(event.target)) popup.dispatchEvent(new Event('settings:close'));
     });
   };
@@ -7697,6 +7710,9 @@
         const value=await Promise.race([bridge.postMessage({version:1,nonce:identity,action,...fields}),
           new Promise((_,reject)=>timer=setTimeout(()=>reject(new Error('timeout')),15000))]);
         if(!root.isConnected||nonce()!==identity||value?.version!==1)throw new Error('scope');
+        if(typeof value.error==='string'&&value.error.trim()&&!Array.isArray(value.targets)&&!value.preferences){
+          const error=new Error('native_error');error.nativeMessage=value.error.trim();throw error;
+        }
         snapshotValues(value); // Validate the native payload before showing it.
         snapshot=value;return value;
       }finally{clearTimeout(timer);}
@@ -7707,7 +7723,8 @@
       if(queueIdentity!==owner){disconnect();queueIdentity=owner;}
       if(loading)return;
       if(queue?.pending()){if(await queue.flush())return load();return;}
-      const editing=root.querySelector('input[role="combobox"][aria-expanded="true"]:focus');
+      const editingScope=(typeof root.closest==='function'&&root.closest('.settings-page'))||root;
+      const editing=editingScope.querySelector('input[role="combobox"][aria-expanded="true"]:focus');
       if(editing){editing.addEventListener('blur',load,{once:true});return;}
       loading=(async()=>{
         try {
@@ -7743,10 +7760,10 @@
       })();await loading;
     };
     retry.addEventListener('click',()=>queue?.pending()?queue.retry(root.dataset.state==='conflict'):load());
-    return {load,disconnect,edit:values=>queue?.edit(values),async action(action){
-      if(queue?.pending()&&!await queue.flush())return;
-      try{const current=await post(action);render(current);status.textContent=current.error||current.message||'';}
-      catch(_){status.textContent=tr('settings.native_action_failed','Не удалось выполнить действие. Повторите попытку.');}
+    return {load,disconnect,edit:values=>queue?.edit(values),async action(action,fields={}){
+      if(queue?.pending()&&!await queue.flush()){if(snapshot)render(snapshot);return {ok:false,message:''};}
+      try{const current=await post(action,fields);render(current);const msg=current.error||current.message||'';status.textContent=msg;return {ok:!current.error,message:msg};}
+      catch(error){if(snapshot)render(snapshot);const msg=error?.nativeMessage||tr('settings.native_action_failed','Не удалось выполнить действие. Повторите попытку.');status.textContent=msg;return {ok:false,message:msg};}
     }};
   };
 
@@ -7757,6 +7774,15 @@
     const controls=root.querySelector('[data-recording-settings-controls]'),list=root.querySelector('[data-recording-settings-targets]');
     const all=root.querySelector('[data-recording-settings-all]'),search=root.querySelector('[data-recording-settings-search]');
     const status=root.querySelector('[data-recording-settings-status]'),retry=root.querySelector('[data-recording-settings-retry]');
+    const micSection=document.querySelector('[data-recording-microphone-section]');
+    const micSelect=document.querySelector('[data-recording-microphone-select]');
+    const micStatus=document.querySelector('[data-recording-microphone-status]');
+    const micNote=document.querySelector('[data-recording-microphone-note]');
+    const cacheSection=document.querySelector('[data-recording-local-cache-section]');
+    const cacheSummary=document.querySelector('[data-recording-local-cache-summary]');
+    const cacheFree=document.querySelector('[data-recording-local-cache-free]');
+    const cacheWarning=document.querySelector('[data-recording-local-cache-warning]');
+    const cacheOpen=document.querySelector('[data-recording-local-cache-open]');
     const rows=new Map();let targets=[];
     const filter=()=>{const query=normalizeSettingSearch(search.value);let visible=0;for(const row of rows.values()){row.hidden=!normalizeSettingSearch(row.firstElementChild.textContent).includes(query);if(!row.hidden)visible++;}root.querySelector('[data-recording-settings-empty]').hidden=visible>0||!rows.size;};
     const appCombo=createSettingsCombobox(search,
@@ -7765,6 +7791,37 @@
     const values=snapshot=>{
       if(!Array.isArray(snapshot.targets)||snapshot.targets.some(t=>typeof t.id!=='string'||typeof t.name!=='string'||!['always','ask','never'].includes(t.rule)))throw new Error('unsupported');
       return Object.fromEntries(snapshot.targets.map(t=>[t.id,t.rule]));
+    };
+    const renderMicrophone=microphone=>{
+      if(!micSection||!micSelect)return;
+      if(!microphone||typeof microphone!=='object'||!Array.isArray(microphone.inputs)){micSection.hidden=true;return;}
+      const selected=typeof microphone.selectedID==='string'?microphone.selectedID:'';
+      const defaultLabel=typeof microphone.defaultLabel==='string'&&microphone.defaultLabel?microphone.defaultLabel:platformText(tr('settings.recording_default_mic_mac','По умолчанию macOS'),tr('settings.recording_default_mic_win','По умолчанию Windows'));
+      const items=[{id:'',name:defaultLabel},...microphone.inputs.filter(item=>item&&typeof item.id==='string'&&typeof item.name==='string')];
+      if(selected&&!items.some(item=>item.id===selected))items.push({id:selected,name:tr('settings.recording_mic_unavailable','Выбранный микрофон недоступен')});
+      const signature=items.map(item=>`${item.id}\u0000${item.name}`).join('\u0001');
+      if(micSelect.dataset.optionsSignature!==signature){
+        micSelect.replaceChildren(...items.map(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.name;return option;}));
+        micSelect.dataset.optionsSignature=signature;
+      }
+      micSelect.value=selected;
+      micSelect.disabled=microphone.disabled===true;
+      micSelect.dispatchEvent(new Event('settings:sync'));
+      if(micStatus)micStatus.textContent=typeof microphone.status==='string'&&microphone.status?microphone.status:tr('settings.recording_mic_status_default','Используется при ручной и автоматической записи.');
+      if(micNote){const note=typeof microphone.note==='string'?microphone.note.trim():'';micNote.dataset.tone='warning';micNote.textContent=note;micNote.hidden=!note;}
+      micSection.hidden=false;
+    };
+    const renderLocalCache=localCache=>{
+      if(!cacheSection)return;
+      if(!localCache||typeof localCache!=='object'){cacheSection.hidden=true;return;}
+      const summary=typeof localCache.summary==='string'?localCache.summary.trim():'';
+      const freeSpace=typeof localCache.freeSpace==='string'?localCache.freeSpace.trim():'';
+      const warning=typeof localCache.warning==='string'?localCache.warning.trim():'';
+      if(cacheSummary)cacheSummary.textContent=summary||tr('settings.recording_local_cache_default','Временные аудиокопии хранятся локально до подтверждения сервером.');
+      if(cacheFree){cacheFree.textContent=freeSpace;cacheFree.hidden=!freeSpace;}
+      if(cacheWarning){cacheWarning.textContent=warning;cacheWarning.hidden=!warning;}
+      if(cacheOpen)cacheOpen.hidden=localCache.canOpenManager!==true;
+      cacheSection.hidden=false;
     };
     const render=snapshot=>{
       targets=snapshot.targets;
@@ -7777,17 +7834,38 @@
         const appTitle=row.firstElementChild;appTitle.textContent=target.name;appTitle.dataset.appInitial=([...target.name.trim()][0]||'•').toUpperCase();
         const select=row.querySelector('select');select.setAttribute('aria-label',tr('settings.autorecord_aria','Автозапись: {name}',{name:target.name}));select.value=target.rule;
       }
+      renderMicrophone(snapshot.microphone);
+      renderLocalCache(snapshot.localCache);
       const rules=new Set(targets.map(t=>t.rule));all.value=rules.size===1?targets[0].rule:'';all.disabled=!targets.length;controls.hidden=false;filter();appCombo.sync();initSettingsComboboxes();
+      micSelect?.dispatchEvent(new Event('settings:sync'));
     };
     const controller=nativeSettingsQueue(root,'grafRecordingSettings',()=>recordingSettingsNonce,values,render,status,retry);
     search.addEventListener('input',filter);
     root.addEventListener('change',event=>{if(event.target===all)controller.edit(Object.fromEntries(targets.map(t=>[t.id,all.value])));else if(event.target.dataset.recordingTarget)controller.edit({[event.target.dataset.recordingTarget]:event.target.value});});
+    let micSavedTimer=null;
+    micSelect?.addEventListener('change',async()=>{
+      if(micSavedTimer){window.clearTimeout(micSavedTimer);micSavedTimer=null;}
+      const res=await controller.action('setMicrophone',{microphoneID:micSelect.value});
+      if(!micNote)return;
+      if(!res.ok&&res.message){
+        micNote.dataset.tone='warning';
+        micNote.textContent=res.message;
+        micNote.hidden=false;
+      }else if(res.ok&&micNote.hidden){
+        micNote.dataset.tone='ok';
+        micNote.textContent=tr('settings.recording_mic_saved','Микрофон сохранен.');
+        micNote.hidden=false;
+        micSavedTimer=window.setTimeout(()=>{if(micNote.dataset.tone==='ok'){micNote.textContent='';micNote.hidden=true;}},2200);
+      }
+    });
+    cacheOpen?.addEventListener('click',()=>{void controller.action('openLocalCache');});
     root.addEventListener('graf:recording-settings-refresh',controller.load);controller.load();
   };
   window.GRAFRecordingSettings={connect(nonce){recordingSettingsNonce=nonce;initRecordingSettings();this.refresh();},refresh(){document.querySelector('[data-recording-settings]')?.dispatchEvent(new Event('graf:recording-settings-refresh'));}};
 
   let hotkeySettingsNonce = null;
   const initHotkeySettings = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const root=document.querySelector('[data-hotkey-settings]');if(!root||root.dataset.ready==='true')return;
     root.dataset.ready='true';
     const recordBtn=root.querySelector('[data-hotkey-record]');
@@ -7807,7 +7885,7 @@
     const renderCaps=(list,disabled=false)=>{
       capsEl.replaceChildren();
       if(disabled||!Array.isArray(list)||!list.length){
-        const span=document.createElement('span');span.className='hotkey-recorder__empty';span.textContent='Не назначено';capsEl.append(span);return;
+        const span=document.createElement('span');span.className='hotkey-recorder__empty';span.textContent=tr('hotkey.unassigned','Не назначено');capsEl.append(span);return;
       }
       for(const cap of list){const kbd=document.createElement('kbd');kbd.className='hotkey-cap';kbd.textContent=cap;capsEl.append(kbd);}
     };
@@ -7822,7 +7900,7 @@
       recordBtn.classList.toggle('has-conflict',snapshot.conflict===true&&!capturing);
       recordBtn.setAttribute('aria-pressed',capturing?'true':'false');
       resetBtn.hidden=snapshot.mode==='default';
-      toggleBtn.textContent=isDisabled?'Включить':'Выключить';
+      toggleBtn.textContent=isDisabled?tr('hotkey.enable','Включить'):tr('hotkey.disable','Выключить');
       const tone=['ok','info','warning','error','muted'].includes(snapshot.tone)?snapshot.tone:'ok';
       const isAlert=tone==='error'||tone==='warning';
       feedback.dataset.tone=tone;
@@ -7865,7 +7943,7 @@
       }catch(_){
         capturing=false;
         try{await post('suspend',{active:false});}catch(_){}
-        showActionError('Не удалось сохранить сочетание. Повторите попытку.');
+        showActionError(tr('hotkey.save_failed','Не удалось сохранить сочетание. Повторите попытку.'));
       }finally{busy=false;}
     });
     resetBtn.addEventListener('click',async()=>{
@@ -7875,7 +7953,7 @@
         try{await post('suspend',{active:false});}catch(_){}
         render(await post('reset'));
       }catch(_){
-        showActionError('Не удалось сбросить сочетание. Повторите попытку.');
+        showActionError(tr('hotkey.reset_failed','Не удалось сбросить сочетание. Повторите попытку.'));
       }finally{busy=false;}
     });
     toggleBtn.addEventListener('click',async()=>{
@@ -7885,7 +7963,7 @@
         try{await post('suspend',{active:false});}catch(_){}
         render(await post(current.mode==='disabled'?'reset':'disable'));
       }catch(_){
-        showActionError('Не удалось изменить состояние клавиши. Повторите попытку.');
+        showActionError(tr('hotkey.toggle_failed','Не удалось изменить состояние клавиши. Повторите попытку.'));
       }finally{busy=false;}
     });
     root.addEventListener('graf:hotkey-settings-refresh',load);
@@ -7953,7 +8031,8 @@
       if(identity!==notificationSettingsNonce){disconnect();identity=notificationSettingsNonce;}
       if(loading){refreshPending=true;return loading;}
       if(queue?.pending()){if(await queue.flush())return load();return;}
-      const editing=root.querySelector('input[role="combobox"][aria-expanded="true"]:focus');
+      const editingScope=(typeof root.closest==='function'&&root.closest('.settings-page'))||root;
+      const editing=editingScope.querySelector('input[role="combobox"][aria-expanded="true"]:focus');
       if(editing){editing.addEventListener('blur',load,{once:true});return;}
       const owner=notificationSettingsNonce,epoch=generation;
       loading=(async()=>{
@@ -8845,8 +8924,18 @@
       ? (pinned ? tr("chrome.hide_settings_nav", "Скрыть разделы настроек") : tr("chrome.show_settings_nav", "Показать разделы настроек"))
       : (pinned ? tr("chrome.hide_sidebar", "Скрыть боковую панель") : tr("chrome.show_sidebar", "Показать боковую панель"));
     toggle.setAttribute("aria-label", label);
-    toggle.setAttribute("title", label);
+    toggle.removeAttribute?.("title");
     shell.setAttribute("data-rail-tooltip", label);
+    shell.querySelectorAll?.(".cabinet-sidebar-nav__item, .sidebar-download, .sidebar-app-update")?.forEach((el) => {
+      if (pinned) {
+        if (el.hasAttribute?.("title")) {
+          el.dataset.collapsedTitle = el.getAttribute("title") || "";
+          el.removeAttribute?.("title");
+        }
+      } else if (!el.hasAttribute?.("title") && el.dataset?.collapsedTitle) {
+        el.setAttribute("title", el.dataset.collapsedTitle);
+      }
+    });
   };
 
   const initCabinetRail = () => {
@@ -8857,7 +8946,7 @@
       shell.dataset.railReady = "true";
       const settingsRail = shell.dataset.activeNav === "settings";
       const expandedMedia = window.matchMedia(
-        settingsRail ? "(min-width: 768px)" : shell.classList.contains("desktop-embedded") ? "(min-width: 1121px)" : "(min-width: 981px)"
+        settingsRail ? "(min-width: 768px)" : shell.classList.contains("desktop-embedded") ? "(min-width: 900px)" : "(min-width: 981px)"
       );
       const narrowMedia = window.matchMedia("(max-width: 640px)");
       const railKey = shell.dataset.activeNav === "settings" ? "graf-settings-rail" : "graf-cabinet-rail";
@@ -10453,6 +10542,8 @@
     document.querySelectorAll("[data-copy-value], [data-copy-target]").forEach((button) => {
       if (button.dataset.copyReady === "true") return;
       button.dataset.copyReady = "true";
+      const originalLabel = button.textContent;
+      let resetTimer = null;
       button.addEventListener("click", async () => {
         const targetId = button.dataset.copyTarget;
         const target = targetId ? document.getElementById(targetId) : null;
@@ -10463,13 +10554,27 @@
           status.dataset.copyStatus = "true";
           status.setAttribute("role", "status");
           status.setAttribute("aria-live", "polite");
+          if (button.closest(".agent-cmd-bar")) status.className = "sr-only";
           button.parentElement?.append(status);
         }
         try {
           await writeClipboardText(value);
           status.textContent = tr("billing.copied", "Скопировано.");
+          if (button.closest(".agent-cmd-bar")) {
+            status.className = "sr-only";
+            if (resetTimer) window.clearTimeout(resetTimer);
+            button.textContent = `✓ ${tr("billing.copied_short", "Скопировано")}`;
+            button.dataset.copied = "true";
+            resetTimer = window.setTimeout(() => {
+              button.textContent = originalLabel;
+              delete button.dataset.copied;
+            }, 2000);
+          }
         } catch {
           status.textContent = tr("billing.copy_failed", "Не удалось скопировать. Выделите текст вручную.");
+          if (button.closest(".agent-cmd-bar")) {
+            status.className = "agent-copy-error";
+          }
         }
       });
       button.hidden = false;
@@ -10762,6 +10867,7 @@
     appDisplayName: "GRAF",
   };
   let desktopBrowserAuthNonce = "";
+  let lastDesktopOAuthTrigger = null;
 
   const sendOnboardingBridge = (action, extra = {}) => {
     const handler = window.webkit?.messageHandlers?.grafOnboarding;
@@ -10825,25 +10931,51 @@
     },
     showWaiting(providerLabel) {
       const panel = document.querySelector("[data-desktop-browser-auth-panel]");
+      const authPanel = panel?.closest(".auth-panel");
       const status = document.querySelector("[data-desktop-browser-auth-status]");
       if (!panel) return;
+      delete panel.dataset.state;
       if (status) {
+        delete status.dataset.state;
         status.textContent = providerLabel
           ? tr("onboarding.auth_opened_provider", "Мы открыли вход через {provider} в вашем браузере. После подтверждения GRAF откроется сам.", { provider: providerLabel })
           : tr("onboarding.auth_opened", "Мы открыли страницу входа в вашем браузере. После подтверждения GRAF откроется сам.");
       }
       panel.hidden = false;
+      if (authPanel) authPanel.classList.add("is-desktop-oauth-waiting");
+      panel.setAttribute("tabindex", "-1");
+      panel.focus();
     },
     showError(message) {
       const panel = document.querySelector("[data-desktop-browser-auth-panel]");
+      const authPanel = panel?.closest(".auth-panel");
       const status = document.querySelector("[data-desktop-browser-auth-status]");
       if (!panel || !status) return;
       panel.hidden = false;
+      panel.dataset.state = "error";
+      if (authPanel) authPanel.classList.add("is-desktop-oauth-waiting");
+      status.dataset.state = "error";
       status.textContent = message || tr("onboarding.auth_code_failed", "Не удалось подтвердить код. Попробуйте еще раз.");
+      panel.setAttribute("tabindex", "-1");
+      panel.focus();
     },
     hideWaiting() {
       const panel = document.querySelector("[data-desktop-browser-auth-panel]");
-      if (panel) panel.hidden = true;
+      const authPanel = panel?.closest(".auth-panel");
+      const status = document.querySelector("[data-desktop-browser-auth-status]");
+      if (panel) {
+        delete panel.dataset.state;
+        const disclosure = panel.querySelector(".desktop-browser-auth-manual-disclosure");
+        if (disclosure) disclosure.open = false;
+        const codeInput = panel.querySelector("[data-desktop-browser-auth-code-input]");
+        if (codeInput) codeInput.value = "";
+        panel.hidden = true;
+      }
+      if (status) delete status.dataset.state;
+      if (authPanel) authPanel.classList.remove("is-desktop-oauth-waiting");
+      const trigger = lastDesktopOAuthTrigger;
+      lastDesktopOAuthTrigger = null;
+      if (trigger && typeof trigger.focus === "function") trigger.focus();
     },
   };
 
@@ -10858,9 +10990,10 @@
           return;
         }
         event.preventDefault();
+        lastDesktopOAuthTrigger = link;
         const provider = link.dataset.desktopOauthProvider || "";
         const authProvider = link.dataset.desktopOauthAuthProvider || "";
-        const label = (link.textContent || "").trim();
+        const label = (link.querySelector(".auth-provider__label")?.textContent || link.textContent || "").trim();
         window.GRAFDesktopAuth.showWaiting(label);
         handler.postMessage({
           version: 1,

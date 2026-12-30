@@ -2,8 +2,8 @@
 
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
   <div class="cabinet-workspace">
-    <header class="cabinet-topbar">
-      <div class="cabinet-titleline">
+    <header class="cabinet-topbar shared-with-me-topbar">
+      <div class="cabinet-titleline page-title">
         <h1>{{ _("Поделились со мной", "Shared with me") }}</h1>
         <p class="muted">{{ _("Встречи, к которым у вас сейчас есть доступ.", "Meetings currently shared with you.") }}</p>
       </div>
@@ -19,7 +19,7 @@
           {% if item.parallel_meeting_href %}<p class="muted">{{ _("У вас есть своя запись этой встречи ({duration})", "You have your own recording of this meeting ({duration})", duration=item.parallel_meeting_duration_label) }} · <a href="{{ item.parallel_meeting_href }}">{{ _("Открыть мою", "Open mine") }}</a></p>{% endif %}
         </div>
         <div class="action-row">
-          <a class="quiet" href="{{ item.href }}" aria-label="{{ _('Открыть встречу {title}', 'Open meeting {title}', title=item.title) }}">{{ _("Открыть", "Open") }}</a>
+          <a class="button quiet" href="{{ item.href }}" aria-label="{{ _('Открыть встречу {title}', 'Open meeting {title}', title=item.title) }}">{{ _("Открыть", "Open") }}</a>
           {% if item.sender_user_id and item.workspace_id %}<button type="button" class="button quiet" data-shared-opt-out-sender="{{ item.sender_user_id }}" data-shared-opt-out-workspace="{{ item.workspace_id }}" title="{{ _('Отключить автоматические письма с итогами от этого отправителя', 'Turn off automatic AI Notes emails from this sender') }}">{{ _("Не получать авто-письма", "Mute auto-emails") }}</button>{% endif %}
           {% if item.grant_id %}<button type="button" class="button quiet" data-shared-hide-grant="{{ item.grant_id }}" data-shared-hide-workspace="{{ item.workspace_id }}">{{ _("Скрыть", "Hide") }}</button>{% endif %}
         </div>

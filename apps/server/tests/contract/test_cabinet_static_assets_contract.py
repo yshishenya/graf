@@ -1611,10 +1611,10 @@ def test_cabinet_rail_initial_state_uses_surface_breakpoints() -> None:
     css = (STATIC_DIR / "cabinet.css").read_text()
     for marker in [
         "const expandedMedia = window.matchMedia(",
-        '"(min-width: 1121px)" : "(min-width: 981px)"',
+        '"(min-width: 900px)" : "(min-width: 981px)"',
     ]:
         assert marker in script
-    assert "@media (max-width: 1120px)" in css
+    assert "@media (max-width: 899px)" in css
 
     rail_source = script[
         script.index("const initCabinetRail") : script.index("let cabinetTooltipsReady")
@@ -1854,7 +1854,7 @@ global.window = {
   htmx: null,
   location: global.location,
   matchMedia(query) {
-    const breakpoint = embedded ? 1121 : 981;
+    const breakpoint = embedded ? 900 : 981;
     const matches = query === `(min-width: ${breakpoint}px)` && width >= breakpoint;
     return { matches, addEventListener() {} };
   },
@@ -1863,7 +1863,7 @@ global.window = {
   setTimeout,
 };
 vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
-const expectedPinned = explicitPinned || width >= (embedded ? 1121 : 981);
+const expectedPinned = explicitPinned || width >= (embedded ? 900 : 981);
 if (shell.classList.contains("is-rail-pinned") !== expectedPinned) {
   throw new Error(`wrong initial class for ${surface} ${width}`);
 }
@@ -1888,9 +1888,9 @@ if ((toggle.listeners.get("click") || []).length !== 1) throw new Error("duplica
         ("browser", 1280, "default"),
         ("browser", 981, "default"),
         ("browser", 980, "default"),
-        ("embedded", 1121, "default"),
-        ("embedded", 1120, "default"),
-        ("embedded", 1120, "pinned"),
+        ("embedded", 900, "default"),
+        ("embedded", 899, "default"),
+        ("embedded", 899, "pinned"),
         ("embedded", 720, "default"),
     ]
     for surface, width, pin_state in cases:
@@ -4809,8 +4809,8 @@ def test_auth_static_assets_keep_compact_panel_and_six_slot_code_autosubmit() ->
     css = (STATIC_DIR / "cabinet.css").read_text()
     script = (STATIC_DIR / "cabinet.js").read_text()
 
-    assert "--auth-content-width: min(100%, 448px)" in css
-    assert "width: min(520px, 100%)" in css
+    assert "--auth-content-width: min(100%, 380px)" in css
+    assert "width: min(444px, 100%)" in css
     assert "requestSubmit" in script
     assert "data-code-slot" in script
     assert "data-code-hidden" in script
@@ -4973,7 +4973,7 @@ def test_feature_104_css_uses_shared_density_focus_and_responsive_contracts() ->
         "outline: 2px solid var(--focus-ring);",
         ".meeting-row.cabinet-row:hover,\n.meeting-row.cabinet-row:focus-within",
         "grid-template-columns: var(--app-rail-width) minmax(0, 1fr);",
-        "@media (max-width: 1120px)",
+        "@media (max-width: 899px)",
         ".manual-upload-trigger > span",
         ".desktop-embedded .cabinet-list-controls .manual-upload-trigger {",
         "grid-column: auto;",
@@ -5207,7 +5207,7 @@ def test_meeting_list_css_binds_target_geometry_contrast_and_motion_contracts() 
         "text-overflow: ellipsis;",
         ".meeting-date {",
         "white-space: nowrap;",
-        "@media (max-width: 1120px)",
+        "@media (max-width: 899px)",
         "@media (max-width: 860px)",
         "@media (hover: none), (pointer: coarse)",
         "@media (prefers-reduced-motion: reduce)",

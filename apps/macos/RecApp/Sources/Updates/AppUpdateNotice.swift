@@ -28,38 +28,41 @@ public struct AppUpdateNotice: View {
                     updateButton
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(DesktopDesignTokens.accentSurface)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(DesktopDesignTokens.accentBorder)
+                    .frame(height: 1)
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("graf.appUpdate.notice")
         }
     }
 
     private var copy: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(presentation.bannerTitle, systemImage: "arrow.down.circle")
-                .font(.callout.weight(.semibold))
+        VStack(alignment: .leading, spacing: 2) {
+            Label(presentation.bannerTitle, systemImage: "arrow.down.circle.fill")
+                .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .semibold))
+                .foregroundStyle(DesktopDesignTokens.text)
             Text(presentation.message ?? GrafL10n.tr("update.noticeDefaultMessage"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: DesktopDesignTokens.FontSize.caption))
+                .foregroundStyle(DesktopDesignTokens.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }
 
     private var updateButton: some View {
-        Button(action: onUpdate) {
-            Text(presentation.bannerActionTitle)
-                .frame(minHeight: 40)
-                .padding(.horizontal, 8)
-        }
-        .buttonStyle(.bordered)
-        .tint(DesktopDesignTokens.accentSolid)
-        .disabled(!isActionEnabled)
-        .keyboardShortcut("u", modifiers: [.command, .shift])
-        .help(GrafL10n.tr("update.noticeButtonHelp"))
-        .accessibilityLabel(GrafL10n.tr("update.noticeButtonA11y"))
-        .accessibilityIdentifier("graf.appUpdate.open")
+        Button(presentation.bannerActionTitle, action: onUpdate)
+            .buttonStyle(DesktopWebButtonStyle(.primary))
+            .controlSize(.small)
+            .disabled(!isActionEnabled)
+            .keyboardShortcut("u", modifiers: [.command, .shift])
+            .help(GrafL10n.tr("update.noticeButtonHelp"))
+            .accessibilityLabel(GrafL10n.tr("update.noticeButtonA11y"))
+            .accessibilityIdentifier("graf.appUpdate.open")
     }
 }

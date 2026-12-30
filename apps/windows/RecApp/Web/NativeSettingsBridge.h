@@ -23,14 +23,16 @@ namespace graf::windows::NativeSettingsBridge {
 inline constexpr std::string_view kRecordingSettingsHandler = "grafRecordingSettings";
 // Local cards do not require an OS toast permission.
 inline constexpr std::string_view kNotificationSettingsHandler = "grafNotificationSettings";
-// F296/T131: manual "Освободить место" and "Локальный кэш" auto-eviction toggle.
+// F296/T131: manual "Освободить место" and "Локальные копии" auto-eviction toggle.
 inline constexpr std::string_view kLocalCacheHandler = "grafLocalCache";
 // F308: one-click local detection and connection for MCP AI agents.
 inline constexpr std::string_view kAgentConnectorsHandler = "grafAgentConnectors";
 
 // The actions the page sends. `read` is what it sends first and after every save;
-// `set` and `setAll` are its two ways of saving an edit.
-enum class Action { read, set, setAll };
+// `set` and `setAll` save auto-record rules; `setMicrophone` selects the input
+// device; `openLocalCache` opens native local-copies management. Capture
+// start/stop commands never cross this bridge.
+enum class Action { read, set, setAll, setMicrophone, openLocalCache };
 [[nodiscard]] std::optional<Action> actionFromToken(std::string_view token) noexcept;
 [[nodiscard]] std::string_view actionToken(Action action) noexcept;
 
@@ -49,10 +51,53 @@ struct Target {
     std::string rule;
 };
 
+struct MicrophoneInput {
+    std::string id;
+    std::string name;
+};
+
+struct MicrophoneSnapshot {
+    std::string selectedId; // empty == system default
+    std::string defaultLabel;
+    std::vector<MicrophoneInput> inputs;
+    std::string status;
+    std::string note;
+    bool disabled = false;
+};
+
+struct LocalCacheSnapshot {
+    std::string summary;
+    std::string freeSpace;
+    std::string warning;
+    bool canOpenManager = true;
+};
+
+struct RecordingRequest {
+    Action action = Action::read;
+    std::string targetId;
+    std::string rule;
+    std::string microphoneId;
+};
+
+struct RecordingPayload {
+    std::uint64_t requestId = 0;
+    RecordingRequest request;
+};
+
+// Inner request and outer payload parsers from original raw JSON (preserves
+// duplicate keys and integer-vs-float distinction unlike WinRT Stringify).
+[[nodiscard]] std::optional<RecordingRequest> parseRecordingRequest(
+    std::string_view json, std::string_view currentNonce);
+[[nodiscard]] std::optional<RecordingPayload> parseRecordingPayload(
+    std::string_view json, std::string_view currentNonce);
+
 // The reply the page validates before it shows or saves anything. A reply that is
 // missing a target, misnames a field or carries an unknown rule is discarded by
 // the page, so the shape has exactly one definition.
 [[nodiscard]] std::string settingsReply(const std::vector<Target>& targets);
+[[nodiscard]] std::string settingsReply(const std::vector<Target>& targets,
+                                        const std::optional<MicrophoneSnapshot>& microphone,
+                                        const std::optional<LocalCacheSnapshot>& localCache);
 
 // Truncate UTF-8 text to at most `maxBytes` without splitting a multi-byte codepoint.
 [[nodiscard]] std::string_view truncateUtf8(std::string_view value, std::size_t maxBytes) noexcept;

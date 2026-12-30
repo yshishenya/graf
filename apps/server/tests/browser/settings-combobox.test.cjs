@@ -5,7 +5,10 @@ const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const cabinet = path.join(__dirname, '../../src/twobrain_rec_server/cabinet');
 const assets = path.join(cabinet, 'static/cabinet');
-const recording = fs.readFileSync(path.join(cabinet, 'templates/cabinet/pages/settings_recording_content.html'), 'utf8').split(/^\s*{% if embedded %}\s*$/m)[1].split(/^\s*{% else %}\s*$/m)[0];
+const renderJinja = source => execFileSync(path.join(__dirname, '../../.venv/bin/python'), ['-c',
+ `import sys; from jinja2 import Environment, FileSystemLoader; env = Environment(loader=FileSystemLoader(sys.argv[1]), autoescape=True); env.globals['_'] = lambda ru, en=None: ru; print(env.from_string('{% import "cabinet/components/primitives.html" as ui %}'+sys.stdin.read()).render())`,
+ path.join(cabinet, 'templates')], {input: source, encoding: 'utf8'});
+const recording = renderJinja(fs.readFileSync(path.join(cabinet, 'templates/cabinet/pages/settings_recording_content.html'), 'utf8').split(/^\s*{% if embedded %}\s*$/m)[1].split(/^\s*{% else %}\s*$/m)[0]);
 (async () => {
  const engine = process.env.BROWSER === 'webkit' ? webkit : chromium;
  const browser = await engine.launch({headless:true});
@@ -230,14 +233,12 @@ const recording = fs.readFileSync(path.join(cabinet, 'templates/cabinet/pages/se
   extra.on('pageerror',error=>errors.push(error.message));
   const summarySource=fs.readFileSync(path.join(cabinet,'templates/cabinet/pages/settings_summaries_content.html'),'utf8');
   const notificationSource=fs.readFileSync(path.join(cabinet,'templates/cabinet/pages/settings_notifications_content.html'),'utf8').split(/^\s*{% if embedded %}\s*$/m)[1].split(/^\s*{% else %}\s*$/m)[0];
-  const summaryHTML=summarySource.replace(/{% for format in summary_formats %}([\s\S]*?){% endfor %}/g,(_,body)=>
+  const summaryHTML=renderJinja(summarySource.replace(/{% for format in summary_formats %}([\s\S]*?){% endfor %}/g,(_,body)=>
    [{key:'auto',name:'Авто'},{key:'brief',name:'Кратко'}].map(format=>body
     .replaceAll('{{ format.key }}',format.key).replaceAll('{{ format.name }}',format.name)
     .replaceAll('{{ format.version }}','1').replaceAll('{{ format.purpose }}','Тестовый формат')
-    .replaceAll("{{ format.sections|join(',') }}",'summary')).join(''));
-  const notificationHTML=execFileSync(path.join(__dirname,'../../.venv/bin/python'),['-c',
-   `import sys; from jinja2 import Environment, FileSystemLoader; print(Environment(loader=FileSystemLoader(sys.argv[1]), autoescape=True).from_string('{% import "cabinet/components/primitives.html" as ui %}'+sys.stdin.read()).render())`,
-   path.join(cabinet,'templates')],{input:notificationSource,encoding:'utf8'});
+    .replaceAll("{{ format.sections|join(',') }}",'summary')).join('')));
+  const notificationHTML=renderJinja(notificationSource);
   await extra.setContent(`<meta name="graf-time-user" content="actor"><meta name="graf-workspace" content="space">${summaryHTML}${notificationHTML}`);
   await extra.addStyleTag({path:path.join(assets,'cabinet.css')});
   await extra.evaluate(canManageDefault=>{
@@ -381,6 +382,64 @@ const recording = fs.readFileSync(path.join(cabinet, 'templates/cabinet/pages/se
   assert.equal(await selection.evaluate(()=>changes),beforeInput);
   await rule.press('Enter'); assert.equal(await ruleSource.inputValue(),'middle');
   await selection.close();
+
+  // Optional native microphone & local copies sections stay hidden unless provided, and dispatch validated actions.
+  const nativeRec = await browser.newPage(); nativeRec.setDefaultTimeout(5000);
+  nativeRec.on('pageerror', error => errors.push(error.message));
+  await nativeRec.setContent(`<meta charset="utf-8"><meta name="graf-time-user" content="actor"><meta name="graf-workspace" content="space"><main class="settings-page"><h1>Запись</h1>${recording}</main>`);
+  await nativeRec.addStyleTag({path: path.join(assets, 'cabinet.css')});
+  await nativeRec.evaluate(() => {
+    window.recCalls = [];
+    window.selectedMic = '';
+    window.rejectMic = false;
+    window.webkit = {messageHandlers: {grafRecordingSettings: {postMessage: async data => {
+      window.recCalls.push(data);
+      if (data.action === 'setMicrophone') {
+        if (window.rejectMic) return {version: 1, error: 'Микрофон можно изменить только до начала записи.'};
+        window.selectedMic = data.microphoneID;
+      }
+      return {
+        version: 1,
+        targets: [{id: 'zoom', name: 'Zoom', rule: 'ask'}],
+        microphone: {
+          selectedID: window.selectedMic,
+          defaultLabel: 'По умолчанию macOS',
+          inputs: [{id: 'usb-mic', name: 'USB Podcast Mic'}, {id: 'built-in', name: 'Встроенный микрофон'}],
+          status: window.selectedMic ? 'Выбран микрофон для записи.' : 'Используется микрофон системы.',
+          note: window.selectedMic === 'usb-mic' ? 'Применится со следующей записи.' : ''
+        },
+        localCache: {
+          summary: 'Временные копии: 2 записи · 48 МБ',
+          freeSpace: 'Свободно на диске: 120 ГБ',
+          warning: '',
+          canOpenManager: true
+        }
+      };
+    }}}};
+  });
+  await nativeRec.addScriptTag({path: path.join(assets, 'settings-autosave.js')});
+  await nativeRec.addScriptTag({path: path.join(assets, 'cabinet.js')});
+  await nativeRec.evaluate(() => window.GRAFRecordingSettings.connect('mic-nonce'));
+  await nativeRec.locator('[data-recording-microphone-section]').waitFor({state: 'visible'});
+  await nativeRec.locator('[data-recording-local-cache-section]').waitFor({state: 'visible'});
+  const micCombo = nativeRec.getByRole('combobox', {name: 'Микрофон для записи', exact: true});
+  assert.equal(await micCombo.inputValue(), 'По умолчанию macOS');
+  await micCombo.click();
+  await nativeRec.getByRole('listbox').getByRole('option', {name: 'USB Podcast Mic', exact: true}).click();
+  await nativeRec.waitForFunction(() => window.selectedMic === 'usb-mic');
+  assert.equal(await micCombo.inputValue(), 'USB Podcast Mic');
+  assert.equal(await nativeRec.locator('[data-recording-microphone-note]').textContent(), 'Применится со следующей записи.');
+  await nativeRec.evaluate(() => { window.rejectMic = true; });
+  await micCombo.click();
+  await nativeRec.getByRole('listbox').getByRole('option', {name: 'Встроенный микрофон', exact: true}).click();
+  await nativeRec.waitForFunction(() => document.querySelector('[data-recording-settings-status]')?.textContent === 'Микрофон можно изменить только до начала записи.');
+  assert.equal(await micCombo.inputValue(), 'USB Podcast Mic');
+  await nativeRec.evaluate(() => { window.rejectMic = false; });
+  await nativeRec.getByRole('button', {name: 'Управлять копиями…', exact: true}).click();
+  await nativeRec.waitForFunction(() => window.recCalls.some(call => call.action === 'openLocalCache'));
+  assert.equal(await nativeRec.evaluate(() => window.recCalls.find(call => call.action === 'setMicrophone')?.microphoneID), 'usb-mic');
+  await nativeRec.close();
+
   assert.deepEqual(errors,[]);
   console.log(`${engine.name()}: settings coverage, app filter/bulk, explicit selection, keyboard/IME, reset, disabled/catalog updates, 600 options (${ms.toFixed(1)}ms), narrow layout passed`);
  } finally {await browser.close();}

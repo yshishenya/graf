@@ -800,8 +800,10 @@ public enum SystemAudioStatusLabels {
     public static var defaultMicrophoneName: String { GrafL10n.tr("capture.defaultMicrophone") }
     public static let legacyEnglishDefaultMicrophoneName = "Default Microphone"
     public static var recordButtonTitle: String { GrafL10n.tr("capture.recordButton") }
+    public static var compactRecordButtonTitle: String { GrafL10n.tr("capture.compactRecordButton") }
     public static var recordButtonAccessibilityLabel: String { GrafL10n.tr("capture.recordButtonA11y") }
     public static var stopButtonTitle: String { GrafL10n.tr("capture.stopButton") }
+    public static var compactStopButtonTitle: String { GrafL10n.tr("capture.compactStopButton") }
     public static var stopButtonAccessibilityLabel: String { GrafL10n.tr("capture.stopButtonA11y") }
     public static var pauseButtonTitle: String { GrafL10n.tr("capture.muteMicButton") }
     public static var pauseButtonAccessibilityLabel: String { GrafL10n.tr("capture.muteMicA11y") }
@@ -823,14 +825,6 @@ public enum SystemAudioStatusLabels {
     public static var silentState: String { GrafL10n.tr("capture.meterSilent") }
     public static var waitingForRecordingAudio: String { GrafL10n.tr("capture.waitingForAudio") }
     public static var calendarGenericMeetingTitle: String { GrafL10n.tr("calendar.genericMeetingTitle") }
-    public static var calendarJoinPromptMessage: String { GrafL10n.tr("calendar.joinPromptMessage") }
-    public static var calendarJoinOverlapPromptMessage: String { GrafL10n.tr("calendar.joinOverlapMessage") }
-    public static var calendarRecordPromptMessage: String { GrafL10n.tr("calendar.recordPromptMessage") }
-    public static var calendarOverlapPromptMessage: String { GrafL10n.tr("calendar.overlapPromptMessage") }
-    public static var calendarPromptJoinActionTitle: String { GrafL10n.tr("calendar.joinAction") }
-    public static var calendarPromptRecordActionTitle: String { GrafL10n.tr("calendar.recordAction") }
-    public static var calendarPromptRecordWithoutContextActionTitle: String { GrafL10n.tr("calendar.recordWithoutContextAction") }
-    public static var calendarPromptDismissActionTitle: String { GrafL10n.tr("calendar.dismissAction") }
     public static var meetingDetectionSettingsTitle: String { GrafL10n.tr("meetingDetection.settings.pageTitle") }
     public static let recordingMeterFreshnessWindowSeconds: TimeInterval = 1.5
 
@@ -880,9 +874,6 @@ public enum SystemAudioStatusLabels {
         "\(recordingSourceTitle): \(source)"
     }
 
-    public static func calendarPromptAccessibilityLabel(title: String, action: String) -> String {
-        GrafL10n.format("calendar.promptA11y", ["title": title, "action": action])
-    }
 
     public static func meetingDetectionAccessibilityLabel(status: String, health: String?) -> String {
         [
@@ -911,9 +902,6 @@ public enum SystemAudioAccessibilityIdentifier {
     public static let recordingMicrophoneRecovery = "systemAudio.recordingMicrophone.recovery"
     public static let muteTruthWarning = "systemAudio.muteTruth.warning"
     public static let storageWarning = "systemAudio.storage.warning"
-    public static let calendarPrompt = "systemAudio.calendar.prompt"
-    public static let calendarPromptPrimaryButton = "systemAudio.calendar.prompt.primary"
-    public static let calendarPromptDismissButton = "systemAudio.calendar.prompt.dismiss"
     public static let meetingDetectionStatus = "systemAudio.meetingDetection.status"
     public static let meetingDetectionSettingsButton = "systemAudio.meetingDetection.settingsButton"
     public static let meters = "systemAudio.meters"

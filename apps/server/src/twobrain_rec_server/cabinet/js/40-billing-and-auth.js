@@ -35,6 +35,12 @@
         window.setTimeout(commit, 0);
       };
       slots.forEach((slot, index) => {
+        slot.addEventListener("focus", () => {
+          if (typeof slot.select === "function") slot.select();
+        });
+        slot.addEventListener("mouseup", (event) => {
+          if (slot.value && typeof event.preventDefault === "function") event.preventDefault();
+        });
         slot.addEventListener("input", () => {
           const digits = sanitize(slot.value);
           if (digits.length > 1) {
@@ -602,8 +608,12 @@
       target.searchParams.set("next", contextual);
       link.href = target.href;
     });
+    window.addEventListener("pageshow", () => {
+      document.body.classList.remove("auth-leaving");
+    });
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     page.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       const link = event.target.closest("a[href]");
       if (!link) return;
       if (link.getAttribute("aria-disabled") === "true") return;

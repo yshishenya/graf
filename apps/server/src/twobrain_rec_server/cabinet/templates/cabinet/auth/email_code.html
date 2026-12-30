@@ -1,15 +1,18 @@
-<main class="auth-page">
+<main class="auth-page{% if embedded_code_panel %} auth-page--embedded{% endif %}">
   <section class="auth-panel" aria-label="{{ _('Код входа', 'Sign-in code') }}"{% if embedded_code_panel %} data-embedded-code-panel{% endif %}>
     <div class="auth-brand-lockup">
-      <picture class="brand-wordmark brand-wordmark--auth">
-        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
-      </picture>
+      <span class="brand-wordmark brand-wordmark--auth" role="img" aria-label="GRAF">
+        <img class="brand-wordmark__image brand-wordmark__image--dark" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" width="102" height="37" alt="" aria-hidden="true">
+        <img class="brand-wordmark__image brand-wordmark__image--light" src="{{ cabinet_static_url }}/graf-wordmark-light.png" srcset="{{ cabinet_static_url }}/graf-wordmark-light@2x.png 2x" width="102" height="37" alt="" aria-hidden="true">
+      </span>
     </div>
-    <div>
+    <div class="auth-header">
+      <div class="auth-status-badge" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.25" width="15" height="11.5" rx="2.25"/><path d="M3.25 5.5L10 10.75l6.75-5.25"/></svg>
+      </div>
       <h1>{{ page_title }}</h1>
-      <div class="auth-subtitle">{{ subtitle }}</div>
+      <p class="auth-subtitle">{{ subtitle }}</p>
     </div>
-    {% if can_verify %}<div class="code-hint" id="email-code-hint">{{ _("Проверьте почту и введите одноразовый код. Пароль не требуется.", "Check your inbox and enter the one-time code. No password needed.") }}</div>{% endif %}
     {% if error_message %}
     <section class="auth-alert" role="alert" tabindex="-1" data-outcome-focus aria-labelledby="email-code-outcome-title">
       <h2 id="email-code-outcome-title">{{ message_heading }}</h2>
@@ -24,7 +27,7 @@
     {% endif %}
     {% if can_verify %}<form class="auth-form" action="{{ verify_path }}" method="post" data-code-form>
       <fieldset class="code-entry" aria-describedby="email-code-hint">
-        <legend>{{ _("6-значный код", "6-digit code") }}</legend>
+        <legend class="sr-only">{{ _("6-значный код", "6-digit code") }}</legend>
         <div class="code-slots" role="group" aria-label="{{ _('Шесть цифр одноразового кода', 'Six digits of the one-time code') }}">
           {% for index in range(6) %}<input
             class="code-slot"
@@ -33,10 +36,12 @@
             autocomplete="{{ 'one-time-code' if index == 0 else 'off' }}"
             maxlength="{{ 6 if index == 0 else 1 }}"
             pattern="[0-9]"
+            placeholder=" "
             aria-label="{{ _('Цифра {digit} из 6', 'Digit {digit} of 6', digit=index + 1) }}"
             data-code-slot
           >{% endfor %}
         </div>
+        <div class="code-hint" id="email-code-hint">{{ _("Проверьте почту и введите одноразовый код. Можно вставить целиком.", "Check your inbox and enter the one-time code. You can paste the full code.") }}</div>
         <input type="hidden" name="code" value="" data-code-hidden disabled>
         <noscript><label for="email-code-fallback">{{ _("6-значный код", "6-digit code") }}<input class="code-entry-fallback" id="email-code-fallback" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label></noscript>
       </fieldset>
@@ -46,19 +51,33 @@
       {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
       <button class="primary" type="submit">{{ _("Продолжить", "Continue") }}</button>
     </form>{% endif %}
+    {% if retry_requires_email %}
     <form class="auth-form" action="{{ resend_path }}" method="post">
-      {% if retry_requires_email %}
-      <label for="email-code-retry">{{ _("Почта", "Email") }}</label>
-      <input id="email-code-retry" name="email" type="email" autocomplete="email" required maxlength="240" placeholder="{{ 'name@company.com' if current_lang() == 'en' else 'name@company.ru' }}">
-      {% else %}<input type="hidden" name="email" value="{{ email }}">{% endif %}
+      <label for="email-code-retry">
+        {{ _("Почта", "Email") }}
+        <input id="email-code-retry" name="email" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" required maxlength="240" placeholder="{{ 'name@company.com' if current_lang() == 'en' else 'name@company.ru' }}">
+      </label>
       <input type="hidden" name="next" value="{{ next_path }}">
       {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
-      <button class="auth-resend" type="submit">{{ _("Получить новый код", "Send a new code") }}</button>
+      <button class="primary" type="submit">{{ _("Получить новый код", "Send a new code") }}</button>
     </form>
-    <div class="auth-secondary">
+    <div class="auth-secondary auth-secondary--inline">
       <a class="mini-link" href="{{ back_href }}">{{ _("Изменить почту", "Change email") }}</a>
       {% if billing_return_path %}<a class="mini-link" href="{{ billing_return_path }}">{{ _("Вернуться к оплате", "Back to billing") }}</a>{% endif %}
     </div>
+    {% else %}
+    <div class="auth-code-actions">
+      <form class="auth-resend-form" action="{{ resend_path }}" method="post">
+        <input type="hidden" name="email" value="{{ email }}">
+        <input type="hidden" name="next" value="{{ next_path }}">
+        {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
+        <button class="auth-resend" type="submit">{{ _("Получить новый код", "Send a new code") }}</button>
+      </form>
+      <span class="auth-code-actions__sep" aria-hidden="true">·</span>
+      <a class="mini-link" href="{{ back_href }}">{{ _("Изменить почту", "Change email") }}</a>
+      {% if billing_return_path %}<span class="auth-code-actions__sep" aria-hidden="true">·</span><a class="mini-link" href="{{ billing_return_path }}">{{ _("Вернуться к оплате", "Back to billing") }}</a>{% endif %}
+    </div>
+    {% endif %}
   </section>
   <p class="auth-legal">{% if code_ttl_label %}{{ _("Код действует {ttl}.", "Code valid for {ttl}.", ttl=code_ttl_label) }}{% else %}{{ _("Код действует недолго.", "This code expires soon.") }}{% endif %} {{ _("Не пересылайте его другим людям.", "Do not share it with anyone else.") }}</p>
 </main>

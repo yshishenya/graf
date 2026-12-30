@@ -450,6 +450,15 @@ def test_web_meetings_browser_request_redirects_to_login_without_leaking_content
     assert "missing_auth_context" in response.headers["location"]
 
 
+def _has_auth_provider_link(html: str, href: str) -> bool:
+    return bool(
+        re.search(
+            rf'<a\b[^>]*class="auth-provider"[^>]*href="{re.escape(href)}"',
+            html,
+        )
+    )
+
+
 def test_browser_login_page_lists_workspace_providers(client) -> None:
     response = client.get("/login?next=/meetings")
 
@@ -464,9 +473,9 @@ def test_browser_login_page_lists_workspace_providers(client) -> None:
     assert 'class="mini-link" href="/privacy"' in response.text
     assert "Способ входа" in response.text
     assert "Яндекс ID" in response.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/yandex/start?next=%2Fmeetings")
     assert "VK ID" in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/vk/start?next=%2Fmeetings")
     assert "Mail.ru" in response.text
     assert "/login/vk/start?next=%2Fmeetings&amp;auth_provider=mail_ru" in response.text
     assert "Одноклассники" in response.text
@@ -505,10 +514,8 @@ def test_browser_signup_page_matches_email_choice_flow_without_workspace_field(c
     assert first_step.status_code == 200
     assert "Зарегистрируйтесь бесплатно" in first_step.text
     assert "Яндекс ID" in first_step.text
-    assert (
-        '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in first_step.text
-    )
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in first_step.text
+    assert _has_auth_provider_link(first_step.text, "/login/yandex/start?next=%2Fmeetings")
+    assert _has_auth_provider_link(first_step.text, "/login/vk/start?next=%2Fmeetings")
     assert "/login/vk/start?next=%2Fmeetings&amp;auth_provider=mail_ru" in first_step.text
     assert "/login/vk/start?next=%2Fmeetings&amp;auth_provider=ok_ru" in first_step.text
     assert "T-Банк ID" not in first_step.text
@@ -720,8 +727,8 @@ def test_browser_telegram_provider_login_route_remains_stub(client) -> None:
     assert response.status_code == 501
     assert "Этот способ входа появится позже" in response.text
     assert "location" not in response.headers
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/yandex/start?next=%2Fmeetings")
+    assert _has_auth_provider_link(response.text, "/login/vk/start?next=%2Fmeetings")
 
 
 def test_browser_yandex_disabled_hides_action_and_fails_closed(client) -> None:
@@ -736,7 +743,7 @@ def test_browser_yandex_disabled_hides_action_and_fails_closed(client) -> None:
     assert start.status_code == 403
     assert "Этот способ входа выключен политикой кабинета" in unescape(start.text)
     assert 'action="/login/email/start"' in start.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in start.text
+    assert _has_auth_provider_link(start.text, "/login/vk/start?next=%2Fmeetings")
 
 
 def test_browser_vk_disabled_hides_action_and_fails_closed(client) -> None:
@@ -751,7 +758,7 @@ def test_browser_vk_disabled_hides_action_and_fails_closed(client) -> None:
     assert start.status_code == 403
     assert "Этот способ входа выключен политикой кабинета" in unescape(start.text)
     assert 'action="/login/email/start"' in start.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in start.text
+    assert _has_auth_provider_link(start.text, "/login/yandex/start?next=%2Fmeetings")
 
 
 def test_browser_missing_provider_adapter_keeps_other_login_actions(monkeypatch, client) -> None:
@@ -763,7 +770,7 @@ def test_browser_missing_provider_adapter_keeps_other_login_actions(monkeypatch,
 
     assert response.status_code == 403
     assert "Этот способ входа не настроен" in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/vk/start?next=%2Fmeetings")
 
 
 def test_browser_email_login_ignores_public_workspace_id_and_uses_internal_bootstrap(
@@ -911,8 +918,8 @@ def test_browser_email_login_invalid_html_like_input_is_not_reflected(client) ->
     assert "Введите корректный email" in response.text
     assert unsafe_email not in response.text
     assert "&lt;img src=x" not in response.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/yandex/start?next=%2Fmeetings")
+    assert _has_auth_provider_link(response.text, "/login/vk/start?next=%2Fmeetings")
 
 
 @pytest.mark.parametrize(
@@ -954,8 +961,8 @@ def test_browser_email_login_start_is_durably_rate_limited(client) -> None:
     assert blocked.headers["Retry-After"]
     assert "Слишком много попыток" in blocked.text
     assert 'value="rate-limited-owner@example.test"' in blocked.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in blocked.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in blocked.text
+    assert _has_auth_provider_link(blocked.text, "/login/yandex/start?next=%2Fmeetings")
+    assert _has_auth_provider_link(blocked.text, "/login/vk/start?next=%2Fmeetings")
 
 
 def test_browser_email_signup_rate_limit_preserves_email_and_providers(monkeypatch, client) -> None:
@@ -973,8 +980,8 @@ def test_browser_email_signup_rate_limit_preserves_email_and_providers(monkeypat
     assert "Слишком много попыток" in response.text
     assert 'value="new-owner@example.test"' in response.text
     assert 'action="/sign-up/email/start"' in response.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/yandex/start?next=%2Fmeetings")
+    assert _has_auth_provider_link(response.text, "/login/vk/start?next=%2Fmeetings")
 
 
 def test_browser_email_signup_invalid_input_keeps_form_and_providers(client) -> None:
@@ -989,8 +996,8 @@ def test_browser_email_signup_invalid_input_keeps_form_and_providers(client) -> 
     assert unsafe_email not in response.text
     assert "&lt;script&gt;" not in response.text
     assert 'action="/sign-up/email/start"' in response.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/yandex/start?next=%2Fmeetings")
+    assert _has_auth_provider_link(response.text, "/login/vk/start?next=%2Fmeetings")
 
 
 def test_browser_email_error_fails_closed_when_provider_snapshot_is_unavailable(
@@ -2649,8 +2656,8 @@ def test_browser_email_login_production_delivery_failure_fails_closed(monkeypatc
     assert "Почтовая доставка временно недоступна" in response.text
     assert "Код для локальной проверки" not in response.text
     assert f'value="{BROWSER_OWNER_EMAIL}"' in response.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/yandex/start?next=%2Fmeetings")
+    assert _has_auth_provider_link(response.text, "/login/vk/start?next=%2Fmeetings")
 
 
 def test_browser_email_signup_production_delivery_failure_preserves_recovery(
@@ -2671,8 +2678,8 @@ def test_browser_email_signup_production_delivery_failure_preserves_recovery(
     assert "Почтовая доставка временно недоступна" in response.text
     assert 'value="new-delivery@example.test"' in response.text
     assert 'action="/sign-up/email/start"' in response.text
-    assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
-    assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
+    assert _has_auth_provider_link(response.text, "/login/yandex/start?next=%2Fmeetings")
+    assert _has_auth_provider_link(response.text, "/login/vk/start?next=%2Fmeetings")
 
 
 def test_meetings_page_rejects_missing_web_session_without_legacy_headers(client) -> None:

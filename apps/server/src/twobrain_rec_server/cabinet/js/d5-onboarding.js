@@ -8,6 +8,7 @@
     appDisplayName: "GRAF",
   };
   let desktopBrowserAuthNonce = "";
+  let lastDesktopOAuthTrigger = null;
 
   const sendOnboardingBridge = (action, extra = {}) => {
     const handler = window.webkit?.messageHandlers?.grafOnboarding;
@@ -71,25 +72,51 @@
     },
     showWaiting(providerLabel) {
       const panel = document.querySelector("[data-desktop-browser-auth-panel]");
+      const authPanel = panel?.closest(".auth-panel");
       const status = document.querySelector("[data-desktop-browser-auth-status]");
       if (!panel) return;
+      delete panel.dataset.state;
       if (status) {
+        delete status.dataset.state;
         status.textContent = providerLabel
           ? tr("onboarding.auth_opened_provider", "Мы открыли вход через {provider} в вашем браузере. После подтверждения GRAF откроется сам.", { provider: providerLabel })
           : tr("onboarding.auth_opened", "Мы открыли страницу входа в вашем браузере. После подтверждения GRAF откроется сам.");
       }
       panel.hidden = false;
+      if (authPanel) authPanel.classList.add("is-desktop-oauth-waiting");
+      panel.setAttribute("tabindex", "-1");
+      panel.focus();
     },
     showError(message) {
       const panel = document.querySelector("[data-desktop-browser-auth-panel]");
+      const authPanel = panel?.closest(".auth-panel");
       const status = document.querySelector("[data-desktop-browser-auth-status]");
       if (!panel || !status) return;
       panel.hidden = false;
+      panel.dataset.state = "error";
+      if (authPanel) authPanel.classList.add("is-desktop-oauth-waiting");
+      status.dataset.state = "error";
       status.textContent = message || tr("onboarding.auth_code_failed", "Не удалось подтвердить код. Попробуйте еще раз.");
+      panel.setAttribute("tabindex", "-1");
+      panel.focus();
     },
     hideWaiting() {
       const panel = document.querySelector("[data-desktop-browser-auth-panel]");
-      if (panel) panel.hidden = true;
+      const authPanel = panel?.closest(".auth-panel");
+      const status = document.querySelector("[data-desktop-browser-auth-status]");
+      if (panel) {
+        delete panel.dataset.state;
+        const disclosure = panel.querySelector(".desktop-browser-auth-manual-disclosure");
+        if (disclosure) disclosure.open = false;
+        const codeInput = panel.querySelector("[data-desktop-browser-auth-code-input]");
+        if (codeInput) codeInput.value = "";
+        panel.hidden = true;
+      }
+      if (status) delete status.dataset.state;
+      if (authPanel) authPanel.classList.remove("is-desktop-oauth-waiting");
+      const trigger = lastDesktopOAuthTrigger;
+      lastDesktopOAuthTrigger = null;
+      if (trigger && typeof trigger.focus === "function") trigger.focus();
     },
   };
 
@@ -104,9 +131,10 @@
           return;
         }
         event.preventDefault();
+        lastDesktopOAuthTrigger = link;
         const provider = link.dataset.desktopOauthProvider || "";
         const authProvider = link.dataset.desktopOauthAuthProvider || "";
-        const label = (link.textContent || "").trim();
+        const label = (link.querySelector(".auth-provider__label")?.textContent || link.textContent || "").trim();
         window.GRAFDesktopAuth.showWaiting(label);
         handler.postMessage({
           version: 1,
