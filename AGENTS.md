@@ -125,7 +125,7 @@ third-party asset-provenance review.
 ## Validation and release
 
 Use `release-and-validation.md` for the selected lane and closeout evidence.
-Since 2026-12-12 `governance-fast`, `macos-pr` and `pr-metadata` still run on PRs but no
+Since 2026-12-12 `governance-fast` and `macos-pr` (plus `windows-pr` when Windows/shared paths change) still run on PRs but no
 longer block merge (owner decision; protection backup in `.dev/`). When their evidence is
 wanted, it is bound to the exact PR SHA and checked base. Use the common
 `scripts/validate-pr-checks.py` for current evidence; text-only edits do not rerun code. `infra/scripts/ci-local.sh --fast` / `--full` remain
@@ -148,7 +148,7 @@ available as local diagnostic/fallback lanes; `infra/scripts/cd-remote.sh
 обновления `CHANGELOG.md` не делаются. Красный полный CI на master чинится обычным PR.
 Ветка PR не обязана быть на самом свежем master: строгая основа в защите ветки снята.
 Журнал изменений после выпуска дополняет `scripts/ship_changelog.py --apply` обычным PR.
-Описание PR не обязано содержать SHA коммита; правка описания запускает только `pr-metadata`.
+Описание PR пишется коротким понятным русским текстом без SHA коммита; правка заголовка или описания не перезапускает проверки кода (`pr-metadata` удалена).
 
 Auto-fix в приложении Claude Code включён по умолчанию. После `gh pr create`
 агент проверяет `get_status`, при необходимости привязывает PR через `bind_pr`

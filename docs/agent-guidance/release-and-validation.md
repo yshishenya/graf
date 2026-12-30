@@ -77,7 +77,7 @@ and account-route proofs. These release blockers therefore fail on the pull
 request with the same exact-SHA check instead of surfacing only in the release
 run. The release gate still runs the complete suites.
 
-GitHub requires `governance-fast`, `macos-pr` and `pr-metadata` for every PR.
+GitHub requires `governance-fast` and `macos-pr` for every PR.
 Code and native results bind the exact head and checked base; metadata binds the
 current description to the same identity. Local focused tests remain the normal
 development loop. Local `ci-local.sh --fast` / `--full` are optional diagnostics,
@@ -111,16 +111,6 @@ cutover. Editing a historical merged PR can execute its older workflow, even
 after master has advanced. Record closeout for such PRs in issue comments and
 release evidence without editing their title/body. Do not weaken current-check
 validation or claim that the newer workflow ran for a historical event.
-
-The required metadata check uses `pull_request_target` from the trusted `github.workflow_sha`. The validator
-runs in isolated Python; it only reads PR Git objects and never checks out or
-executes PR code. Two API snapshots must agree on repository, PR, head/base/ref,
-state/merge identity and title/body digest. Its separate concurrency cancels only
-older metadata runs. A snapshot PASS is not atomic merge-time approval. API,
-identity, history and policy errors fail; no stale event-text fallback exists.
-Evidence contains identity/digests only and is retained for 90 days. A merged
-PR's checked base comes from its exact linear squash/rebase history, rather
-than today's master; closed/unmerged PRs are rejected.
 
 The required `macos-pr` checks the exact diff conservatively. Swift build,
 tests and ContractValidation run for native/API/cabinet/shared/unknown changes;
@@ -247,10 +237,10 @@ Every change must record one risk/validation lane in the final response or PR.
 - **Tiny low-risk code**: run the focused test or lint command for the touched
   path. Add one small runnable check when the change adds non-trivial logic.
 - **Active Spec Kit slice**: use `quickstart.md` and focused tests during
-  development, then require GitHub `governance-fast`, `macos-pr` and `pr-metadata` on exact PR SHA. Local
+  development, then require GitHub `governance-fast` and `macos-pr` on exact PR SHA. Local
   wide lanes are diagnostic/fallback only; release uses GitHub `release-full`.
 - **Significant or high-risk feature**: run focused quickstart/domain checks
-  and require GitHub `governance-fast`, `macos-pr` and `pr-metadata` on exact PR SHA before merge. A local
+  and require GitHub `governance-fast` and `macos-pr` on exact PR SHA before merge. A local
   broad diagnostic is optional when needed to investigate risk, not a second
   routine gate and not authoritative release evidence.
 - **Release / deploy**: run the CD dry-run and execute only after the release
@@ -285,27 +275,14 @@ candidate.
 
 ### 2. PR and merge
 
-Перед отправкой PR проверь его описание локально на финальном SHA:
-
-```sh
-python3 scripts/validate-pr-metadata.py /path/to/pr-body.md \
-  --feature-id scoped --scoped \
-  --expected-sha <полный-40-символьный-SHA> \
-  --title "<точный заголовок PR>"
-```
-
-Строка `Exact source SHA` в описании больше не обязательна и не сверяется (F304):
-точный коммит уже записан в доказательстве проверки `pr-metadata`. Старую строку можно
-оставить, после нового коммита править её не нужно.
-
-Правка заголовка или описания запускает только `pr-metadata`. `governance-fast` и
-`macos-pr` на правку текста не запускаются: их результат остаётся привязан к коммиту.
+Описание PR пишется коротким понятным русским текстом без SHA коммита.
+Правка заголовка или описания не перезапускает `governance-fast`, `macos-pr` или `windows-pr`: их результат остаётся привязан к коммиту.
 Смена целевой ветки PR тоже не запускает их сама — после неё нужен новый коммит или
 ручной перезапуск проверок; до этого проверка перед слиянием отказывает из-за
 несовпадения основы.
 
 The PR must record the selected risk/validation lane, commands, result, and
-commit SHA. The required `governance-fast`, `macos-pr` and `pr-metadata` GitHub checks must agree
+commit SHA. The required `governance-fast` and `macos-pr` GitHub checks must agree
 on that exact SHA and checked base; local evidence may supplement it but cannot replace it. Do not
 run full CI after every local edit or every small commit.
 
@@ -593,7 +570,7 @@ scripts/ship_changelog.py --apply   # изменить рабочий катал
 Use this rule when deciding whether to spend the longer run:
 
 - local edit: focused check;
-- ready slice or PR: required GitHub `governance-fast`, `macos-pr` and `pr-metadata` on exact PR SHA;
+- ready slice or PR: required GitHub `governance-fast` and `macos-pr` on exact PR SHA;
 - release candidate: reviewed and merged exact SHA;
 - approved production execution: `cd-remote.sh --execute` verifies the one
   authoritative Full CI evidence record after synchronization and before remote

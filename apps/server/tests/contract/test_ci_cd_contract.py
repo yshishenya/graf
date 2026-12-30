@@ -1538,7 +1538,6 @@ def test_active_documentation_matches_bounded_fast_contract() -> None:
 
     assert "always remains bounded" in release_guidance
     assert "never changes to `effective=full`" in operator_readme
-    assert "coverage, next gate, result, duration" in pull_request_template
     assert 'git diff --check "$(git merge-base origin/master HEAD)" HEAD' in quickstart
     assert 'bash -n "$script"' in quickstart
     flow = (ROOT / "docs/agent-guidance/spec-kit-flow.md").read_text(encoding="utf-8")
@@ -1549,7 +1548,7 @@ def test_active_documentation_matches_bounded_fast_contract() -> None:
     assert "then the fast lane before the PR" not in release_guidance
     assert "finish with `infra/scripts/ci-local.sh --fast`" not in release_guidance
     assert "ready slice or PR: required GitHub `governance-fast`" in release_guidance
-    assert all(f"`{name}`" in pull_request_template for name in ("governance-fast", "macos-pr", "pr-metadata"))
+    assert all(f"`{name}`" in pull_request_template for name in ("governance-fast", "macos-pr"))
     assert "только ручная диагностика/offline fallback" in pull_request_template
 
 

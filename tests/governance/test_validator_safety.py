@@ -232,7 +232,7 @@ template.parent.mkdir(parents=True)
 expected = (source / ".github/pull_request_template.md").read_bytes()
 template.write_bytes(expected)
 digest = hashlib.sha256(expected).hexdigest()
-for name in (b"governance-fast", b"macos-pr", b"pr-metadata", b"## Feature identity", b"## Legacy Impact"):
+for name in (b"governance-fast", b"macos-pr"):
     assert name in expected
 with (patch.object(ensure, "repo_root", return_value=root),
       patch.object(ensure, "extension_root", return_value=ext),
