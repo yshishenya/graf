@@ -3295,6 +3295,113 @@ def test_billing_handoff_session_blocks_account_escalation_and_preserves_provide
     client.portal.call(check_handoff_revoked)
 
 
+def test_stale_session_requires_reauth_for_email_link_provider_links_and_api_device_revoke(
+    client,
+) -> None:
+    from twobrain_rec_server.db.models import ExternalIdentity, WorkspaceProviderLinkState
+
+    stale_session = client.portal.call(_seed_owner_review_session, client)
+    link_state_id = uuid4()
+    callback_state_id = uuid4()
+
+    async def age_and_seed() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            row = await db.get(AuthSession, stale_session.id)
+            assert row is not None
+            row.issued_at = datetime.now(UTC) - timedelta(minutes=20)
+            source = ExternalIdentity(
+                id=uuid4(),
+                user_id=USER_ID,
+                provider="yandex",
+                provider_subject="stale-check-yandex-subject",
+                email="stale-check@example.test",
+                is_verified=True,
+                is_active=True,
+            )
+            callback = AuthCallbackState(
+                id=callback_state_id,
+                provider="vk",
+                state_nonce=f"stale-confirm-{uuid4().hex}",
+                workspace_id=WORKSPACE_ID,
+                expected_state="stale-expected",
+                result="completed",
+                expires_at=datetime.now(UTC) + timedelta(minutes=10),
+            )
+            db.add_all([source, callback])
+            await db.flush()
+            db.add(
+                WorkspaceProviderLinkState(
+                    id=link_state_id,
+                    workspace_id=WORKSPACE_ID,
+                    initiating_user_id=USER_ID,
+                    initiating_auth_session_id=stale_session.id,
+                    source_provider_identity_id=source.id,
+                    callback_state_id=callback.id,
+                    candidate_provider="vk",
+                    candidate_identity_subject="vk-stale-candidate",
+                    status="callback_verified",
+                    expires_at=datetime.now(UTC) + timedelta(minutes=10),
+                )
+            )
+            await db.commit()
+
+    client.portal.call(age_and_seed)
+    csrf_headers = {
+        "X-CSRF-Token": issue_csrf_token(
+            session_id=stale_session.id,
+            secret=str(client.app.state.web_csrf_secret),
+        )
+    }
+
+    # Stale browser cookie session is blocked on both email-link stages.
+    client.cookies.set(AUTH_SESSION_COOKIE_NAME, OWNER_REVIEW_TEST_TOKEN)
+    for path, data in (
+        ("/settings/account/email-link/start", {"email": "attacker@example.test"}),
+        (
+            "/settings/account/email-link/verify",
+            {"email": "attacker@example.test", "code": "123456", "state": "unused"},
+        ),
+    ):
+        response = client.post(path, headers=csrf_headers, data=data, follow_redirects=False)
+        assert response.status_code == 303, path
+        assert response.headers["location"].endswith("provider_link=reauth_required"), (
+            path,
+            response.headers["location"],
+        )
+
+    # Stale cookie session is also blocked on direct provider-link APIs.
+    start_api = client.post(
+        f"/api/v1/auth/providers/vk/link/start?workspace_id={WORKSPACE_ID}",
+        headers=csrf_headers,
+        follow_redirects=False,
+    )
+    assert start_api.status_code == 403
+    assert start_api.json()["code"] == "reauth_required"
+
+    confirm_api = client.post(
+        f"/api/v1/auth/provider-links/{link_state_id}/confirm",
+        headers=csrf_headers,
+        follow_redirects=False,
+    )
+    assert confirm_api.status_code == 403
+    assert confirm_api.json()["code"] == "reauth_required"
+
+    # Non-cookie session transports (X-Auth-Session and Bearer) cannot bypass
+    # device-revocation freshness either.
+    client.cookies.clear()
+    for transport_headers in (
+        {"X-Auth-Session": OWNER_REVIEW_TEST_TOKEN},
+        {"Authorization": f"Bearer {OWNER_REVIEW_TEST_TOKEN}"},
+    ):
+        revoked = client.post(
+            f"/api/v1/auth/devices/{DEVICE_ID}/revoke",
+            headers={**transport_headers, "X-Workspace-Id": str(WORKSPACE_ID)},
+            follow_redirects=False,
+        )
+        assert revoked.status_code == 403, transport_headers
+        assert revoked.json()["code"] == "reauth_required"
+
+
 def test_meetings_page_rejects_invalid_owner_session_cookie(client) -> None:
     client.cookies.set(AUTH_SESSION_COOKIE_NAME, "unknown-session-token")
     response = client.get("/meetings")

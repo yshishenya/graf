@@ -61,14 +61,14 @@ def is_web_cookie_session(request: Request) -> bool:
     )
 
 
-def has_recent_interactive_web_session(
+def has_recent_auth_session(
     request: Request,
     principal: AuthenticatedPrincipal,
     *,
     now: datetime | None = None,
 ) -> bool:
-    """Require a fresh, interactive browser cookie session (not a billing handoff)."""
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    """Require a fresh, non-billing-handoff authenticated session across any session transport."""
+    if not principal.auth_via_session:
         return False
     if getattr(principal, "session_via_billing_handoff", False):
         return False
@@ -84,6 +84,18 @@ def has_recent_interactive_web_session(
     )
     current = _as_aware_utc(now or datetime.now(UTC))
     return (current - _as_aware_utc(issued_at)) <= timedelta(seconds=ttl_seconds)
+
+
+def has_recent_interactive_web_session(
+    request: Request,
+    principal: AuthenticatedPrincipal,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Require a fresh, interactive browser cookie session (not a billing handoff)."""
+    return is_web_cookie_session(request) and has_recent_auth_session(
+        request, principal, now=now
+    )
 
 
 def auth_session_cookie_name(request: Request) -> str:

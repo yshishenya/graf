@@ -167,27 +167,33 @@ PostgreSQL instance. Локальные contract/unit/webhook checks и static b
 - `config.py`, `billing/payment_methods.py`, `billing/entitlements.py`,
   `billing/webhook_reconciliation.py`, `billing/renewal_charge.py`,
   и `cabinet/web_routes/billing.py` (FR-037): `BillingEncryptionKeyring` подключён
-  в рабочий контур (`load_billing_encryption_keyring`) с поддержкой текущей и
-  предыдущей версий ключей, fail-closed проверками (включая проверку формата
-  Fernet при старте в production), двойным чтением и перешифрованием
-  сохранённых карт на лету при продлении / досрочном продлении с записью
-  метаданных в `BillingAuditEvent` (`action="payment_method.rotate_encryption_key"`,
+  в рабочий контур (`load_billing_encryption_keyring`) с выделенным ключом
+  биллинга (`TWOBRAIN_BILLING_PAYMENT_METHOD_ENCRYPTION_KEY_FILE`, чтобы
+  `credential_encryption_key_file` оставался неизменным для календарей и
+  ссылок), поддержкой произвольного числа прошлых версий ключей
+  (`TWOBRAIN_BILLING_PAYMENT_METHOD_PREVIOUS_KEYS`, автоматическое сохранение
+  чтения legacy `billing-v1` из общего ключа), fail-closed проверками (включая
+  проверку формата Fernet при старте в production и запрет вывода ключа при
+  остающихся не-отозванных картах), двойным чтением и перешифрованием
+  сохранённых карт на лету (`rotate_workspace_payment_methods` и при продлении /
+  досрочном продлении) с записью метаданных в `BillingAuditEvent`
+  (`action="payment_method.rotate_encryption_key"`,
   `target_kind="billing_payment_method"`).
 - `config.py`, `auth/sessions.py`, `auth/context.py`, `auth/dependencies.py`,
   `auth/workspace_onboarding.py`, `auth/provider_links.py`, `api/auth.py`,
   `cabinet/web_routes/billing.py`, `cabinet/web_routes/settings.py`,
   `cabinet/web_routes/provider_links.py`, `cabinet/web_routes/auth_email_flow.py`,
   `cabinet/web_routes/account_merge.py`, `cabinet/web_routes/agent_access.py`
-  (FR-018): введена проверка свежести интерактивной веб-сессии
-  (`AUTH_SENSITIVE_REAUTH_TTL_SECONDS = 900`, по неизменяемому
-  `AuthSession.issued_at`, не сбрасывается при скользящем продлении активности и
-  смене пространства) и изоляция браузерных сессий, созданных через
-  `/billing/handoff` (префикс устройства `login:billing_handoff:`, сохраняется
-  при смене пространства и при отзыве провайдера), которые не могут выполнять
-  закрытие аккаунта, отмену закрытия, отвязку/привязку способов входа (как в
-  веб-формах, так и напрямую через `/api/v1/auth/...`), подтверждение/отмену
-  объединения профилей, отзыв других сессий/устройств (веб и API) и выдачу
-  доступа внешним ИИ-агентам (F308).
+  (FR-018): введена проверка свежести сессии (`has_recent_auth_session` для
+  всех транспортов при отзыве устройств и привязке провайдеров через API;
+  `has_recent_interactive_web_session` для браузерных cookie-действий, включая
+  оба шага `/settings/account/email-link/{start,verify}` и выдачу согласия
+  `/connect-agent` внешним ИИ-агентам; `AUTH_SENSITIVE_REAUTH_TTL_SECONDS = 900`
+  по неизменяемому `AuthSession.issued_at`, не сбрасывается при скользящем
+  продлении активности и смене пространства) и изоляция браузерных сессий,
+  созданных через `/billing/handoff` (префикс устройства
+  `login:billing_handoff:`, сохраняется при смене пространства и при отзыве
+  провайдера).
 - `docs/agent-guidance/product-gates.md`: закреплён постоянный раздел
   `Billing, Account, And Redaction Boundaries`.
 

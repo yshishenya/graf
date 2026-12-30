@@ -83,7 +83,7 @@ def _provider_link_result(code: str) -> str:
         return "provider_link_expired"
     if code in {"provider_link_reused", "callback_state_reused"}:
         return "provider_link_reused"
-    if code == "provider_link_session_required":
+    if code in {"provider_link_session_required", "reauth_required"}:
         return "reauth_required"
     if code in {
         "provider_link_not_found",

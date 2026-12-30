@@ -187,7 +187,11 @@ Use this file with `docs/agent-guidance/constitution.md`,
 - YooKassa API, webhook, and referral secrets stay server-side only (mounted
   read-only only into `rec-api`, `rec-processing-worker`, and `rec-maintenance`,
   never into clients, logs, audit rows, or evidence). Saved payment methods
-  store only Fernet-sealed opaque references and masked `•••• 1234` labels.
+  store only Fernet-sealed opaque references and masked `•••• 1234` labels;
+  key rotation uses the dedicated `TWOBRAIN_BILLING_PAYMENT_METHOD_ENCRYPTION_KEY_FILE`
+  (leaving `credential_encryption_key_file` intact for calendars and sharing)
+  and keeps all still-referenced previous versions readable via
+  `TWOBRAIN_BILLING_PAYMENT_METHOD_PREVIOUS_KEYS`.
 - GRAF exposes no product refund mutation or support-correspondence store;
   refunds remain an external email/backoffice process (`mailto:` with safe
   invoice reference only).

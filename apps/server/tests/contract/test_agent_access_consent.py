@@ -244,3 +244,47 @@ def test_duplicate_connections_for_same_provider_group_and_revoke_together(graf)
     assert graf.client.post(revoke, data=token).status_code == 303
     assert mcp_status(graf, tokens_1["access_token"]) == 401
     assert mcp_status(graf, tokens_2["access_token"]) == 401
+
+
+def test_stale_session_requires_reauth_before_granting_agent_access(graf) -> None:
+    client_id = register(graf).json()["client_id"]
+    _sign_in(graf)
+    consent_url = _consent_url(graf, client_id)
+    fresh_page = graf.client.get(consent_url, headers=HTML)
+    assert fresh_page.status_code == 200
+    csrf_token = _field(fresh_page.text, "csrf_token")
+    pending_request = _field(fresh_page.text, "request")
+
+    graf.sql(
+        "update auth_sessions set issued_at = now() - interval '20 minutes' "
+        "where user_id = :user",
+        {"user": graf.ids["user_a"]},
+    )
+
+    stale_get = graf.client.get(consent_url, headers=HTML)
+    assert stale_get.status_code == 303
+    assert stale_get.headers["location"].startswith("/login?next=")
+
+    stale_allow = _decide(
+        graf,
+        fresh_page.text,
+        "allow",
+        csrf_token=csrf_token,
+        request=pending_request,
+    )
+    assert stale_allow.status_code == 403
+    assert stale_allow.json()["code"] == "reauth_required"
+    assert graf.sql(
+        "select count(*) from agent_connections where user_id = :user",
+        {"user": graf.ids["user_a"]},
+    )[0][0] == 0
+
+    stale_deny = _decide(
+        graf,
+        fresh_page.text,
+        "deny",
+        csrf_token=csrf_token,
+        request=pending_request,
+    )
+    assert stale_deny.status_code == 303
+    assert query(stale_deny.headers["location"])["error"] == "access_denied"

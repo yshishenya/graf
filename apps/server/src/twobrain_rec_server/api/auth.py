@@ -26,8 +26,7 @@ from twobrain_rec_server.auth.context import AuthenticatedPrincipal
 from twobrain_rec_server.auth.dependencies import (
     AUTH_SESSION_COOKIE_NAME,
     PrincipalDependency,
-    has_recent_interactive_web_session,
-    is_web_cookie_session,
+    has_recent_auth_session,
     require_web_csrf,
 )
 from twobrain_rec_server.auth.policy import (
@@ -1360,6 +1359,7 @@ async def start_provider_link_flow(
             workspace_id=workspace_id,
             provider=normalized_provider,
             callback_state=callback_state,
+            reauth_ttl_seconds=request.app.state.settings.auth_sensitive_reauth_ttl_seconds,
         )
     except ProviderLinkError as exc:
         status_code = 401 if exc.code == "provider_link_session_required" else 403
@@ -1421,6 +1421,7 @@ async def confirm_provider_link_flow(
             db,
             principal=principal,
             link_state_id=link_state_id,
+            reauth_ttl_seconds=request.app.state.settings.auth_sensitive_reauth_ttl_seconds,
         )
     except ProviderLinkError as exc:
         status_code = 400
@@ -1428,7 +1429,11 @@ async def confirm_provider_link_flow(
             status_code = 404
         elif exc.code == "provider_link_conflict":
             status_code = 409
-        elif exc.code in {"provider_link_session_required", "workspace_scope_denied"}:
+        elif exc.code in {
+            "provider_link_session_required",
+            "workspace_scope_denied",
+            "reauth_required",
+        }:
             status_code = 403
         problem = ProblemDetail(
             status=status_code,
@@ -1810,8 +1815,10 @@ async def revoke_device(
             title="Authentication DB dependency unavailable",
         )
     workspace_id = _parse_workspace_id(x_workspace_id)
+    legacy_headers_present = bool((request.headers.get("X-User-Id") or "").strip())
     if getattr(principal, "session_via_billing_handoff", False) or (
-        is_web_cookie_session(request) and not has_recent_interactive_web_session(request, principal)
+        not has_recent_auth_session(request, principal)
+        and not (not principal.auth_via_session and legacy_headers_present)
     ):
         raise ProblemDetail(
             status=403,

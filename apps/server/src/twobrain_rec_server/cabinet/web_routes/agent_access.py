@@ -5,7 +5,7 @@ Registered only while agent access is switched on (agent_access/app.py).
 
 from __future__ import annotations
 
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Form, Query, Request
@@ -23,7 +23,10 @@ from twobrain_rec_server.agent_access.providers import (
 )
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
-from twobrain_rec_server.auth.dependencies import is_web_cookie_session
+from twobrain_rec_server.auth.dependencies import (
+    has_recent_interactive_web_session,
+    is_web_cookie_session,
+)
 from twobrain_rec_server.auth.workspace_onboarding import list_active_workspaces
 from twobrain_rec_server.cabinet.queries import get_account_profile_view
 from twobrain_rec_server.cabinet.rendering_shared import _page_shell
@@ -223,6 +226,12 @@ async def consent_page(
             status_code=410,
             pending=None,
         )
+    if not has_recent_interactive_web_session(request, principal):
+        return RedirectResponse(
+            f"/login?{urlencode({'next': f'/connect-agent?request={request_id}'})}",
+            status_code=303,
+            headers={"Cache-Control": "no-store"},
+        )
     _, providers = _providers_for_request(request)
     matched_provider_id = match_connection_provider_id(
         client_name=pending.client_name,
@@ -267,6 +276,12 @@ async def consent_decision(
     _require_site_session(request, principal)
     owner = None
     if decision == "allow":
+        if not has_recent_interactive_web_session(request, principal):
+            raise ProblemDetail(
+                status=403,
+                code="reauth_required",
+                title=t("Подтвердите вход заново", "Please sign in again"),
+            )
         spaces = await _spaces(request, db, tenant_scope, principal)
         if workspace_id not in {space.id for space in spaces}:
             raise ProblemDetail(

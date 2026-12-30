@@ -301,9 +301,11 @@ class Settings(BaseSettings):
     billing_yookassa_secret_file: Path | None = None
     billing_yookassa_webhook_secret_file: Path | None = None
     billing_referral_secret_file: Path | None = None
+    billing_payment_method_encryption_key_file: Path | None = None
     billing_payment_method_key_version: str = "billing-v1"
     billing_payment_method_previous_key_file: Path | None = None
     billing_payment_method_previous_key_version: str = "billing-v1"
+    billing_payment_method_previous_keys: str = ""
     billing_provider_floor_minor: int = 100
     billing_support_email: str | None = None
     # Fiscal receipt mapping is deliberately explicit: an unknown 54-ФЗ/VAT
@@ -369,6 +371,7 @@ class Settings(BaseSettings):
         "web_login_workspace_id",
         "postal_host_header",
         "credential_encryption_key_file",
+        "billing_payment_method_encryption_key_file",
         "billing_payment_method_previous_key_file",
         "web_csrf_secret_file",
         "share_identity_hash_secret_file",
@@ -729,6 +732,24 @@ class Settings(BaseSettings):
                 "billing_payment_method_previous_key_version must differ from "
                 "billing_payment_method_key_version when previous key file is configured"
             )
+        if self.billing_payment_method_previous_keys.strip():
+            from twobrain_rec_server.billing.payment_methods import (
+                PaymentMethodEncryptionError,
+                parse_previous_billing_key_specs,
+            )
+
+            try:
+                specs = parse_previous_billing_key_specs(self.billing_payment_method_previous_keys)
+            except PaymentMethodEncryptionError as exc:
+                raise ValueError(f"billing_payment_method_previous_keys is invalid: {exc}") from exc
+            reserved = {self.billing_payment_method_key_version}
+            if self.billing_payment_method_previous_key_file is not None:
+                reserved.add(self.billing_payment_method_previous_key_version)
+            for version, _path in specs:
+                if version in reserved:
+                    raise ValueError(
+                        "billing_payment_method_previous_keys contains a duplicate key version"
+                    )
         return self
 
     @model_validator(mode="after")
@@ -991,6 +1012,30 @@ class Settings(BaseSettings):
             and self.credential_encryption_key_file.read_text(encoding="utf-8").strip() == ""
         ):
             raise ValueError("production credential encryption key file must be non-empty")
+        if (
+            self.billing_payment_method_key_version != "billing-v1"
+            and self.billing_payment_method_encryption_key_file is None
+        ):
+            raise ValueError(
+                "production billing payment method key rotation requires "
+                "billing_payment_method_encryption_key_file so credential_encryption_key_file stays intact"
+            )
+        if self.billing_payment_method_encryption_key_file is not None:
+            current_billing_key_raw = (
+                self.billing_payment_method_encryption_key_file.read_bytes().strip()
+            )
+            if not current_billing_key_raw:
+                raise ValueError(
+                    "production billing payment method encryption key file must be non-empty"
+                )
+            from cryptography.fernet import Fernet
+
+            try:
+                Fernet(current_billing_key_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "production billing payment method encryption key file must contain a valid Fernet key"
+                ) from exc
         if self.billing_payment_method_previous_key_file is not None:
             previous_key_raw = self.billing_payment_method_previous_key_file.read_bytes().strip()
             if not previous_key_raw:
@@ -1005,6 +1050,27 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "production billing payment method previous key file must contain a valid Fernet key"
                 ) from exc
+        if self.billing_payment_method_previous_keys.strip():
+            from cryptography.fernet import Fernet
+
+            from twobrain_rec_server.billing.payment_methods import (
+                parse_previous_billing_key_specs,
+            )
+
+            for version, key_path in parse_previous_billing_key_specs(
+                self.billing_payment_method_previous_keys
+            ):
+                key_raw = key_path.read_bytes().strip()
+                if not key_raw:
+                    raise ValueError(
+                        f"production billing payment method previous key file must be non-empty: {version}"
+                    )
+                try:
+                    Fernet(key_raw)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"production billing payment method previous key file must contain a valid Fernet key: {version}"
+                    ) from exc
         if self.share_external_invitations_enabled and (
             self.share_identity_hash_secret_file is None
             or self.share_identity_hash_secret_file.read_text(encoding="utf-8").strip() == ""

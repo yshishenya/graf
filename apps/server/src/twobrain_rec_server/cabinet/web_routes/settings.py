@@ -346,8 +346,7 @@ async def _start_email_link(
     if (
         not principal.auth_via_session
         or principal.session_id is None
-        or not is_web_cookie_session(request)
-        or getattr(principal, "session_via_billing_handoff", False)
+        or not has_recent_interactive_web_session(request, principal)
     ):
         return RedirectResponse(
             f"{prefix}/settings/account?provider_link=reauth_required{return_query}",
@@ -532,8 +531,7 @@ async def _verify_email_link(
     if (
         not principal.auth_via_session
         or principal.session_id is None
-        or not is_web_cookie_session(request)
-        or getattr(principal, "session_via_billing_handoff", False)
+        or not has_recent_interactive_web_session(request, principal)
     ):
         return RedirectResponse(
             f"{prefix}/settings/account?provider_link=reauth_required{return_query}",
