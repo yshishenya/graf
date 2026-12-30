@@ -415,7 +415,8 @@ def test_referral_routes_keep_contract_alias_and_gate_unissued_link() -> None:
     assert "Обратиться в поддержку" in template_source
     assert "referral_history" in route_source
     assert "existing_valid" in route_source
-    assert 'response.delete_cookie("graf_referral_token")' in route_source
+    assert "_clear_referral_cookie(response)" in route_source
+    assert "response.delete_cookie(" in route_source
     assert "expires_at > landing_now" in route_source
     assert "if not request.app.state.settings.billing_checkout_enabled" in route_source
     assert "referral_enabled and secret_path" in route_source
