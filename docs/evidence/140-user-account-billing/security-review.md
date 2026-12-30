@@ -210,18 +210,50 @@ PostgreSQL instance. Локальные contract/unit/webhook checks и static b
   проверка свежести входа + защита `/billing/handoff` от повышения привилегий по
   FR-018), закрыты в этой же ветке и проверены автотестами; перед открытием PR
   выполняется повторное независимое read-only ревью итогового diff.
-- **T080 остаётся `[ ]`, issue `#4938` остаётся OPEN** до завершения боевой
-  проверки после слияния PR `#8585`:
-  1. Выкладка смерженного PR на `ru-gpu` (Docker-стек **плюс** точечная правка
-     на месте двух приватных no-log блоков `location ~ ^/(?:...)/` в
-     `/etc/nginx/sites-available/rec.2brain.pro.conf` — **не** перезаписывать
-     прямой `:443` / `18085` / `graf-mcp.conf` конфиг `ru-gpu` шаблоном
-     `127.0.0.1:10445 proxy_protocol` из репозитория!), затем
-     `sudo -n nginx -t && sudo -n systemctl reload nginx` и повторный
-     синтетический live-зонд `/r/...`, `/referral/...`, `/referral/skip` и
-     `/billing/handoff` (с query-параметром `state`) на новом exact SHA с `0`
-     утечками в логах `rec-api` и nginx.
+- **Статус T080 / `#4938`:** PR `#8585` влит в `master` как
+  `55135e74ce72dbe17f2dc57487674b054c19aac9`, выложен на `ru-gpu` (релиз
+  `v2026.12.30.6`) и подтверждён боевой проверкой ниже; `T080` отмечен `[X]`,
+  issue `#4938` закрывается docs-only PR.
   - Прежние процессные ограничения сняты в `master`: issue `#4930` (`T075`)
     консолидирован (`NOT_PLANNED`) 2026-12-19, а Spec Kit и гейт
     reviewer-owned чек-листов удалены в PR `#8583` (`e1eed1a3d`); каталог
     `specs/` сохранён как архив и источник действующих контрактов.
+
+### 4. Пост-деплойная боевая проверка на `ru-gpu` (2026-12-30)
+
+- **PR и коммит:** PR `#8585` (все 13 проверок CI `SUCCESS`, все 7 замечаний
+  Codex ревью исправлены и закрыты с `unresolved=0`), squash-коммит в `master`
+  `55135e74ce72dbe17f2dc57487674b054c19aac9`, тег и релиз `v2026.12.30.6`
+  (`deploy_result=pass`, `backup_reference=/opt/projects/2brain-rec/backups/20261230T053328Z`,
+  `runtime_sha=55135e74ce72dbe17f2dc57487674b054c19aac9`).
+- **Здоровье сервиса:** контейнеры `twobrain-rec-rec-api-1`,
+  `twobrain-rec-rec-media-worker-1`, `twobrain-rec-rec-processing-worker-1`,
+  `twobrain-rec-rec-temporal-1`, `twobrain-rec-rec-postgres-1`,
+  `twobrain-rec-rec-minio-1` в статусе `healthy`, `twobrain-rec-rec-maintenance-1`
+  — `Up`; `GET https://rec.2brain.pro/api/v1/health/ready` → `200 {"status":"ready"}`.
+- **Точечное обновление host-nginx на `ru-gpu`:** сохранена резервная копия
+  `/var/backups/rec.2brain.pro.conf.bak.20261230`, изменены ровно 2 строки
+  приватных no-log блоков `location ~ ^/(?:...)/` (`:80` и `:443`) с сохранением
+  прямого `:443`, `http2 on;`, `127.0.0.1:18085`, `$remote_addr` и
+  `graf-mcp.conf`. Проверка `sudo -n nginx -t` и `sudo -n systemctl reload nginx`
+  прошла успешно. `fr-dev` не изменялся (там уже глобально включены
+  `access_log off;` и `error_log ... crit;`).
+- **Синтетические зонды приватности (публичный DNS и прямой `ru-gpu`):**
+  - `GET /r/{синтетический маркер}` → `410`, заголовки
+    `Cache-Control: private, no-store`, `Pragma: no-cache`,
+    `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow, noarchive`
+    (плюс дублирующие заголовки no-log блока nginx).
+  - `GET /referral/{синтетический маркер}` → `410`, те же 4 защитных
+    заголовка.
+  - `GET /referral/skip` → `303` (`Location: /sign-up?next=/meetings`).
+  - `GET /billing/handoff` (с синтетическим query-параметром `state`) →
+    `303` (`Location: /login?next=%2Fbilling&error=auth_handoff_invalid`), те же
+    4 защитных заголовка.
+- **Периметр вебхука ЮKassa и HTTP-редирект:** `:443` webhook → `404`, `:8443`
+  локальный `POST` → `403`, `:8443` локальный `GET` → `405`, `:80` `/r/...` → `301`.
+- **Проверка отсутствия утечек в логах (только метаданные):** для всех трёх
+  синтетических маркеров зафиксировано `api_hits=0`, `nginx_access_hits=0`,
+  `nginx_error_hits=0`. В JSON-логах `twobrain-rec-rec-api-1` (`twobrain_rec.request`)
+  маршруты записаны в замаскированном виде: `/r/{share_token}` (`410`),
+  `/referral/{share_token}` (`410`), `/referral/skip` (`303`),
+  `/billing/handoff` (`303`, без query-параметра `state`).
