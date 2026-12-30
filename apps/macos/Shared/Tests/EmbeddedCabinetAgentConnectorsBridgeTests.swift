@@ -283,9 +283,11 @@ final class EmbeddedCabinetAgentConnectorsBridgeTests: XCTestCase {
         let merged = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(contentsOf: configFile)) as? [String: Any]
         )
-        let servers = try XCTUnwrap(merged["mcpServers"] as? [String: [String: String]])
-        XCTAssertEqual(servers["existing"], ["url": "https://other.example/mcp"])
-        XCTAssertEqual(servers["graf"], ["url": "https://rec.2brain.pro/mcp"])
+        let servers = try XCTUnwrap(merged["mcpServers"] as? [String: Any])
+        XCTAssertEqual(servers["existing"] as? [String: String], ["url": "https://other.example/mcp"])
+        let grafEntry = try XCTUnwrap(servers["graf"] as? [String: Any])
+        XCTAssertEqual(grafEntry["serverUrl"] as? String, "https://rec.2brain.pro/mcp")
+        XCTAssertEqual(grafEntry["disabled"] as? Bool, false)
 
         let removed = await bridge.handle(
             .init(version: 1, nonce: "n", action: "disconnect_local", provider: "antigravity")
@@ -331,8 +333,10 @@ final class EmbeddedCabinetAgentConnectorsBridgeTests: XCTestCase {
         let merged = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(contentsOf: configFile)) as? [String: Any]
         )
-        let servers = try XCTUnwrap(merged["mcpServers"] as? [String: [String: String]])
-        XCTAssertEqual(servers["graf"], ["url": "https://rec.2brain.pro/mcp"])
+        let servers = try XCTUnwrap(merged["mcpServers"] as? [String: Any])
+        let grafEntry = try XCTUnwrap(servers["graf"] as? [String: Any])
+        XCTAssertEqual(grafEntry["serverUrl"] as? String, "https://rec.2brain.pro/mcp")
+        XCTAssertEqual(grafEntry["disabled"] as? Bool, false)
 
         // Повреждённый JSON или не-объект mcpServers не перезаписываются.
         let malformed = #"{"mcpServers":["bad"]}"#
@@ -402,5 +406,64 @@ final class EmbeddedCabinetAgentConnectorsBridgeTests: XCTestCase {
         XCTAssertNotNil(afterRemove["hooks"])
         let afterServers = try XCTUnwrap(afterRemove["mcpServers"] as? [String: Any])
         XCTAssertNil(afterServers["graf"])
+    }
+
+    func testCodexConnectRunsSingleAddWithBuiltInOAuthTimeoutAndRealConfigDetection() async throws {
+        let tmpHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("graf-codex-detect-\(UUID().uuidString)")
+        let codexDir = tmpHome.appendingPathComponent(".codex")
+        try FileManager.default.createDirectory(at: codexDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpHome) }
+
+        let runner = FakeProcessRunner(results: [
+            AgentConnectorProcessResult(exitCode: 0),
+        ])
+        let activated = Box(false)
+        let openedApp = Box<[String]>([])
+        let policy = DesktopCabinetRoutePolicy(baseURL: baseURL)
+        let env = AgentConnectorEnvironment(
+            homeDirectory: tmpHome,
+            isExecutable: { $0 == "\(tmpHome.path)/.local/bin/codex" },
+            fileExists: { FileManager.default.fileExists(atPath: $0) },
+            directoryEntries: { _ in [] },
+            isAppInstalled: { bundleIds, _ in bundleIds.contains("com.google.antigravity") },
+            openURL: { _ in false },
+            openApplication: { ids, _ in
+                openedApp.value = ids
+                return true
+            },
+            activateApp: { activated.value = true },
+            processRunner: runner
+        )
+        let bridge = EmbeddedCabinetAgentConnectorsBridge(routePolicy: policy, environment: env)
+
+        // До записи в config.toml `codex.configured` должен быть false.
+        let before = bridge.detectPayload()
+        let beforeProviders = try XCTUnwrap(before["providers"] as? [[String: Any]])
+        let codexBefore = try XCTUnwrap(beforeProviders.first(where: { ($0["id"] as? String) == "codex" }))
+        XCTAssertEqual(codexBefore["installed"] as? Bool, true)
+        XCTAssertEqual(codexBefore["configured"] as? Bool, false)
+
+        // Одиночный `codex mcp add` (без второго `login`) с таймаутом 180 сек.
+        let reply = await bridge.handle(.init(version: 1, nonce: "n", action: "connect", provider: "codex"))
+        XCTAssertEqual(reply["status"] as? String, "connected")
+        XCTAssertTrue(activated.value)
+        let calls = await runner.recordedCalls()
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(calls[0].arguments, ["mcp", "add", "graf", "--url", "https://rec.2brain.pro/mcp"])
+        XCTAssertEqual(calls[0].timeoutSeconds, 180)
+
+        // После появления секции в config.toml `configured` становится true.
+        try Data("[mcp_servers.graf]\nurl = \"https://rec.2brain.pro/mcp\"\n".utf8)
+            .write(to: codexDir.appendingPathComponent("config.toml"))
+        let after = bridge.detectPayload()
+        let afterProviders = try XCTUnwrap(after["providers"] as? [[String: Any]])
+        let codexAfter = try XCTUnwrap(afterProviders.first(where: { ($0["id"] as? String) == "codex" }))
+        XCTAssertEqual(codexAfter["configured"] as? Bool, true)
+
+        // `open_app` для Antigravity запускает приложение через разрешённый список.
+        let openReply = await bridge.handle(.init(version: 1, nonce: "n", action: "open_app", provider: "antigravity"))
+        XCTAssertEqual(openReply["status"] as? String, "opened")
+        XCTAssertEqual(openedApp.value, ["com.google.antigravity"])
     }
 }

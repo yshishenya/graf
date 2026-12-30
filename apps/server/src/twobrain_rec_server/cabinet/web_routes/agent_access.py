@@ -16,6 +16,7 @@ from sqlalchemy.sql import func
 
 from twobrain_rec_server.agent_access.oauth import LOOPBACK_HOSTS, Owner
 from twobrain_rec_server.agent_access.providers import (
+    AgentProviderCard,
     build_agent_providers,
     known_verified_host_label,
     match_connection_provider_id,
@@ -107,7 +108,7 @@ async def _page(
     return cabinet_html_response(html, status_code=status_code)
 
 
-def _providers_for_request(request: Request) -> tuple[str, tuple]:
+def _providers_for_request(request: Request) -> tuple[str, tuple[AgentProviderCard, ...]]:
     settings = request.app.state.settings
     base = str(settings.public_base_url).rstrip("/")
     server_url = f"{base}/mcp"
@@ -124,6 +125,19 @@ def _providers_for_request(request: Request) -> tuple[str, tuple]:
     return server_url, providers
 
 
+def _connection_group_key(
+    row: AgentConnection, providers: tuple[AgentProviderCard, ...]
+) -> tuple[UUID, str, str | None]:
+    provider_id = match_connection_provider_id(
+        client_name=row.client_name,
+        verified_host=row.verified_host,
+        providers=providers,
+    )
+    if provider_id is not None:
+        return (row.workspace_id, f"provider:{provider_id}", provider_id)
+    return (row.workspace_id, f"custom:{row.client_name}:{row.verified_host or ''}", None)
+
+
 async def _connection_views(
     request: Request,
     db: AsyncSession,
@@ -131,38 +145,57 @@ async def _connection_views(
     principal: AuthenticatedPrincipal,
     *,
     embedded: bool,
-    providers: tuple,
+    providers: tuple[AgentProviderCard, ...],
 ) -> list[dict[str, object]]:
     spaces = await _spaces(request, db, tenant_scope, principal)
     names = {space.id: space.name for space in spaces}
+    provider_by_id = {p.id: p for p in providers}
     # Row security shows the user's own connections from every workspace.
-    rows = await db.scalars(
-        select(AgentConnection)
-        .where(AgentConnection.user_id == principal.user_id, AgentConnection.revoked_at.is_(None))
-        .order_by(AgentConnection.created_at.desc(), AgentConnection.id)
+    rows = list(
+        await db.scalars(
+            select(AgentConnection)
+            .where(AgentConnection.user_id == principal.user_id, AgentConnection.revoked_at.is_(None))
+            .order_by(AgentConnection.created_at.desc(), AgentConnection.id)
+        )
     )
     base_path = "/desktop/settings/agents" if embedded else "/settings/agents"
-    return [
-        {
-            "id": str(row.id),
-            "revoke_action": f"{base_path}/{row.id}/revoke",
-            "name": row.client_name,
-            "verified_host": row.verified_host,
-            "verified_label": known_verified_host_label(row.verified_host),
-            "provider_id": match_connection_provider_id(
-                client_name=row.client_name,
-                verified_host=row.verified_host,
-                providers=providers,
-            ),
-            "workspace": names.get(
-                row.workspace_id,
-                t("Пространство без доступа", "Workspace without access"),
-            ),
-            "created": format_user_datetime(row.created_at, date_only=True),
-            "last_used": format_user_datetime(row.last_used_at) if row.last_used_at else None,
-        }
-        for row in rows
-    ]
+    grouped: dict[tuple[UUID, str], tuple[str | None, list[AgentConnection]]] = {}
+    for row in rows:
+        ws_id, group_token, provider_id = _connection_group_key(row, providers)
+        key = (ws_id, group_token)
+        if key not in grouped:
+            grouped[key] = (provider_id, [row])
+        else:
+            grouped[key][1].append(row)
+
+    views: list[dict[str, object]] = []
+    for (_, _), (provider_id, group_rows) in grouped.items():
+        primary = group_rows[0]
+        latest_used_at = max(
+            (r.last_used_at for r in group_rows if r.last_used_at is not None),
+            default=None,
+        )
+        matched_card = provider_by_id.get(provider_id) if provider_id else None
+        display_name = matched_card.name if matched_card is not None else primary.client_name
+        verified_host = next((r.verified_host for r in group_rows if r.verified_host), None)
+        views.append(
+            {
+                "id": str(primary.id),
+                "revoke_action": f"{base_path}/{primary.id}/revoke",
+                "name": display_name,
+                "verified_host": verified_host,
+                "verified_label": known_verified_host_label(verified_host),
+                "provider_id": provider_id,
+                "device_count": len(group_rows),
+                "workspace": names.get(
+                    primary.workspace_id,
+                    t("Пространство без доступа", "Workspace without access"),
+                ),
+                "created": format_user_datetime(primary.created_at, date_only=True),
+                "last_used": format_user_datetime(latest_used_at) if latest_used_at else None,
+            }
+        )
+    return views
 
 
 @router.get("/connect-agent", response_class=HTMLResponse, include_in_schema=False)
@@ -186,6 +219,12 @@ async def consent_page(
             status_code=410,
             pending=None,
         )
+    _, providers = _providers_for_request(request)
+    matched_provider_id = match_connection_provider_id(
+        client_name=pending.client_name,
+        verified_host=pending.verified_host,
+        providers=providers,
+    )
     spaces = await _spaces(request, db, tenant_scope, principal)
     destination, is_local_destination = _destination_info(pending.row.redirect_uri)
     return await _page(
@@ -197,6 +236,7 @@ async def consent_page(
         template="agent_connect_content.html",
         pending=pending.row,
         client_name=pending.client_name,
+        matched_provider_id=matched_provider_id,
         verified_host=pending.verified_host,
         verified_label=known_verified_host_label(pending.verified_host),
         destination=destination,
@@ -379,19 +419,43 @@ async def _revoke(
     connection_id: UUID,
 ) -> None:
     _require_site_session(request, principal)
-    result = await db.execute(
-        update(AgentConnection)
-        .where(
+    target = await db.scalar(
+        select(AgentConnection).where(
             AgentConnection.id == connection_id,
             AgentConnection.user_id == principal.user_id,
             AgentConnection.revoked_at.is_(None),
         )
-        .values(revoked_at=func.now(), revoke_reason="user")
     )
-    if result.rowcount != 1:
+    if target is None:
         raise ProblemDetail(
             status=404,
             code="agent_connection_not_found",
             title=t("Нет подключения", "Connection not found"),
         )
+    _, providers = _providers_for_request(request)
+    target_key = _connection_group_key(target, providers)[:2]
+    sibling_rows = list(
+        await db.scalars(
+            select(AgentConnection).where(
+                AgentConnection.user_id == principal.user_id,
+                AgentConnection.workspace_id == target.workspace_id,
+                AgentConnection.revoked_at.is_(None),
+            )
+        )
+    )
+    revoke_ids = [
+        row.id
+        for row in sibling_rows
+        if _connection_group_key(row, providers)[:2] == target_key
+    ] or [target.id]
+    await db.execute(
+        update(AgentConnection)
+        .where(
+            AgentConnection.id.in_(revoke_ids),
+            AgentConnection.user_id == principal.user_id,
+            AgentConnection.workspace_id == target.workspace_id,
+            AgentConnection.revoked_at.is_(None),
+        )
+        .values(revoked_at=func.now(), revoke_reason="user")
+    )
     await db.commit()

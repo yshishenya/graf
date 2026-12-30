@@ -11334,13 +11334,16 @@
     root.dataset.ready = "true";
     const statusUrl = root.dataset.statusUrl || "";
     const embedded = root.dataset.embedded === "true";
+    const serverUrl = root.dataset.serverUrl || "";
     const liveBanner = root.querySelector("[data-agent-live-banner]");
-    const primaryList = root.querySelector("[data-agent-providers-primary]");
-    const secondaryList = root.querySelector("[data-agent-providers-secondary]");
-    const uninstalledGroup = root.querySelector("[data-agent-uninstalled-group]");
+    const tryPrompt = root.querySelector("[data-agent-try-prompt]");
+    const tryTitle = root.querySelector("[data-agent-try-title]");
+    const tryClose = root.querySelector("[data-agent-try-close]");
+    const connectionsSection = root.querySelector("[data-agent-connections-section]");
     const connectionsList = root.querySelector("[data-agent-connections-list]");
-    const connectionsEmpty = root.querySelector("[data-agent-connections-empty]");
-    const connectionsCount = root.querySelector("[data-agent-connections-count]");
+    const pendingLocalList = root.querySelector("[data-agent-pending-local-list]");
+    const discoverTitle = root.querySelector("[data-agent-discover-title]");
+    const moreToggle = root.querySelector("[data-agent-more-toggle]");
     const SVG_NS = "http://www.w3.org/2000/svg";
 
     const createSvgEl = (tag, attrs) => {
@@ -11433,12 +11436,47 @@
       );
       return svg;
     };
+
+    const copyToClipboard = async (value) => {
+      if (!value) return false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(value);
+          return true;
+        } catch {
+          // Переходим к запасному способу через textarea.
+        }
+      }
+      const helper = document.createElement("textarea");
+      helper.value = value;
+      helper.setAttribute("readonly", "");
+      helper.style.position = "fixed";
+      helper.style.opacity = "0";
+      document.body.append(helper);
+      helper.select();
+      let ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch {
+        ok = false;
+      }
+      helper.remove();
+      return ok;
+    };
+
     let knownIds = new Set(
       [...root.querySelectorAll("[data-agent-connection-id]")].map((el) => el.dataset.agentConnectionId)
     );
+    let connectedProviders = new Set(
+      [...root.querySelectorAll("[data-agent-connection-provider]")]
+        .map((el) => el.dataset.agentConnectionProvider)
+        .filter(Boolean)
+    );
     let lastCapabilities = new Map();
+    let showMoreTools = false;
     let busyProvider = null;
     let refreshing = false;
+
     if (window.__grafAgentsAbortController) {
       window.__grafAgentsAbortController.abort();
     }
@@ -11449,6 +11487,56 @@
       if (!liveBanner) return;
       liveBanner.textContent = text;
       liveBanner.hidden = !text;
+    };
+
+    const showTryPrompt = (namesText) => {
+      if (!tryPrompt) return;
+      if (tryTitle) {
+        tryTitle.textContent = tr("agents.try_prompt_connected", "Подключено: {names}", {
+          names: namesText,
+        });
+      }
+      tryPrompt.hidden = false;
+      showBanner("");
+    };
+
+    const closeAllDialogs = () => {
+      root.querySelectorAll("dialog[data-agent-dialog]").forEach((dialog) => {
+        if (typeof dialog.close === "function" && dialog.open) {
+          dialog.close();
+        }
+      });
+    };
+
+    const openDialogElement = (dialog) => {
+      if (!dialog) return;
+      if (typeof dialog.showModal === "function") {
+        if (!dialog.open) dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
+      }
+    };
+
+    const openProviderDialog = (providerId, { finishMode = false } = {}) => {
+      const dialog = root.querySelector(`dialog[data-agent-dialog="${providerId}"]`);
+      if (!dialog) return;
+      const heading = dialog.querySelector("[data-agent-dialog-heading]");
+      if (heading) {
+        heading.textContent = finishMode
+          ? heading.dataset.headingFinish || heading.textContent
+          : heading.dataset.headingSetup || heading.textContent;
+      }
+      const finishPane = dialog.querySelector("[data-agent-dialog-finish]");
+      const manualPane = dialog.querySelector("[data-agent-dialog-manual]");
+      if (finishPane && manualPane) {
+        finishPane.hidden = !finishMode;
+        manualPane.hidden = finishMode;
+      }
+      const openAppBtn = dialog.querySelector("[data-agent-open-app]");
+      if (openAppBtn) {
+        openAppBtn.hidden = !(embedded && finishMode && providerId === "antigravity");
+      }
+      openDialogElement(dialog);
     };
 
     const postNative = async (action, extra = {}) => {
@@ -11462,32 +11550,178 @@
       });
     };
 
-    const setRowMessage = (row, message, isError = false) => {
-      const el = row?.querySelector("[data-agent-provider-status]");
+    const setCardMessage = (card, message, isError = false) => {
+      const el = card?.querySelector("[data-agent-provider-status]");
       if (!el) return;
       el.textContent = message || "";
       el.hidden = !message;
       el.classList.toggle("is-error", Boolean(isError));
     };
 
+    const providerNameById = (providerId) => {
+      const card = root.querySelector(`[data-agent-provider="${providerId}"]`);
+      return card?.dataset.agentName || providerId;
+    };
+
+    const syncPendingLocalRows = () => {
+      if (!pendingLocalList) return 0;
+      pendingLocalList.replaceChildren();
+      if (!embedded) {
+        pendingLocalList.hidden = true;
+        return 0;
+      }
+      const pending = [];
+      for (const [pid, cap] of lastCapabilities.entries()) {
+        if (cap?.configured && !connectedProviders.has(pid)) {
+          pending.push({ pid, cap });
+        }
+      }
+      for (const { pid } of pending) {
+        const li = document.createElement("li");
+        li.className = "settings-list-item agent-connection-row agent-connection-row--pending";
+        li.dataset.agentPendingProvider = pid;
+
+        const main = document.createElement("div");
+        main.className = "agent-provider-row__main";
+        main.append(createProviderIconTile(pid));
+
+        const content = document.createElement("div");
+        content.className = "settings-list-item__content agent-provider-row__body";
+
+        const head = document.createElement("div");
+        head.className = "agent-provider-row__head";
+        const title = document.createElement("span");
+        title.className = "settings-list-item__title";
+        title.textContent = providerNameById(pid);
+        const marker = document.createElement("span");
+        marker.className = "agent-state agent-state--pending";
+        marker.textContent = tr("agents.one_step_left", "Остался 1 шаг");
+        head.append(title, marker);
+
+        const desc = document.createElement("span");
+        desc.className = "settings-list-item__desc";
+        desc.textContent = tr(
+          "agents.pending_local_desc",
+          "Добавлено на этом компьютере — осталось подтвердить вход в программе."
+        );
+        content.append(head, desc);
+        main.append(content);
+
+        const actions = document.createElement("div");
+        actions.className = "agent-provider-row__actions";
+        const finishBtn = document.createElement("button");
+        finishBtn.type = "button";
+        finishBtn.className = "button primary agent-finish-btn";
+        finishBtn.dataset.agentFinishLocal = pid;
+        finishBtn.textContent = tr("agents.finish_signin", "Завершить вход");
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "button quiet agent-disconnect-btn";
+        removeBtn.dataset.agentDisconnectLocal = pid;
+        removeBtn.textContent = tr("agents.remove_local", "Убрать");
+
+        actions.append(finishBtn, removeBtn);
+        li.append(main, actions);
+        pendingLocalList.append(li);
+      }
+      pendingLocalList.hidden = pending.length === 0;
+      return pending.length;
+    };
+
+    const syncVisibility = () => {
+      const pendingCount = syncPendingLocalRows();
+      const activeCount = connectionsList
+        ? connectionsList.querySelectorAll("[data-agent-connection-id]").length
+        : 0;
+      const totalConnected = activeCount + pendingCount;
+      if (connectionsList) connectionsList.hidden = activeCount === 0;
+      if (connectionsSection) connectionsSection.hidden = totalConnected === 0;
+      if (discoverTitle) {
+        discoverTitle.textContent =
+          totalConnected > 0
+            ? discoverTitle.dataset.titleMore || discoverTitle.textContent
+            : discoverTitle.dataset.titleEmpty || discoverTitle.textContent;
+      }
+
+      const cards = [...root.querySelectorAll(".agent-discover-card[data-agent-provider]")];
+      let hiddenCount = 0;
+      for (const card of cards) {
+        const pid = card.dataset.agentProvider;
+        const cap = lastCapabilities.get(pid);
+        const isConnected = connectedProviders.has(pid);
+        const isPendingLocal = embedded && Boolean(cap?.configured && !isConnected);
+        card.dataset.agentConnected = isConnected ? "true" : "false";
+
+        // Главное правило: подключенные или настроенные локально программы не дублируются внизу.
+        if (isConnected || isPendingLocal) {
+          card.hidden = true;
+          continue;
+        }
+
+        let inBase = false;
+        if (embedded) {
+          const alwaysDesktop = card.dataset.agentAlwaysDesktop === "true";
+          const installed = Boolean(cap?.installed);
+          inBase = alwaysDesktop || installed;
+          const badge = card.querySelector("[data-agent-installed-badge]");
+          if (badge) badge.hidden = !(installed && !alwaysDesktop);
+          const connectBtn = card.querySelector("[data-agent-connect-btn]");
+          if (connectBtn && !connectBtn.dataset.agentOpenDialog) {
+            if (cap?.busy || busyProvider === pid) {
+              connectBtn.disabled = true;
+              connectBtn.textContent = tr("agents.waiting_signin", "Ожидаем вход…");
+            } else {
+              connectBtn.disabled = Boolean(busyProvider && busyProvider !== pid);
+              connectBtn.textContent =
+                connectBtn.dataset.defaultLabel || tr("agents.connect", "Подключить");
+            }
+          }
+          const cancelBtn = card.querySelector("[data-agent-cancel-btn]");
+          if (cancelBtn) {
+            cancelBtn.hidden = !(cap?.busy || (busyProvider === pid && card.dataset.agentKind === "local_cli"));
+          }
+        } else {
+          inBase = card.dataset.agentCoreWeb === "true";
+        }
+
+        if (inBase || showMoreTools) {
+          card.hidden = false;
+        } else {
+          card.hidden = true;
+          hiddenCount += 1;
+        }
+      }
+
+      if (moreToggle) {
+        if (hiddenCount > 0 || showMoreTools) {
+          moreToggle.hidden = false;
+          if (showMoreTools) {
+            moreToggle.textContent = embedded
+              ? tr("agents.dev_tools_hide", "Скрыть инструменты разработчика")
+              : tr("agents.web_tools_hide", "Скрыть редакторы и терминал");
+          } else {
+            moreToggle.textContent = embedded
+              ? tr("agents.dev_tools_more", "Инструменты разработчика (+{count})", {
+                  count: hiddenCount,
+                })
+              : tr("agents.web_tools_more", "Редакторы и терминал (+{count})", {
+                  count: hiddenCount,
+                });
+          }
+        } else {
+          moreToggle.hidden = true;
+        }
+      }
+    };
+
     const renderConnections = (items, { announceNew = false } = {}) => {
-      if (!connectionsList || !connectionsEmpty) return;
+      if (!connectionsList) return;
       const prevIds = new Set(knownIds);
       const nextIds = new Set(items.map((item) => item.id));
       const added = items.filter((item) => !prevIds.has(item.id));
       knownIds = nextIds;
-
-      const connectedProviders = new Set(items.map((item) => item.provider_id).filter(Boolean));
-      root.querySelectorAll("[data-agent-provider]").forEach((row) => {
-        const pid = row.dataset.agentProvider;
-        const isConn = connectedProviders.has(pid);
-        row.dataset.agentConnected = isConn ? "true" : "false";
-        const badge = row.querySelector("[data-agent-connected-badge]");
-        if (badge) badge.hidden = !isConn;
-        const pendingNote = row.querySelector("[data-agent-pending-note]");
-        if (pendingNote) pendingNote.hidden = isConn;
-      });
-      if (connectionsCount) connectionsCount.textContent = String(items.length);
+      connectedProviders = new Set(items.map((item) => item.provider_id).filter(Boolean));
 
       const changed = prevIds.size !== nextIds.size || [...nextIds].some((id) => !prevIds.has(id));
       if (changed) {
@@ -11497,61 +11731,66 @@
           li.className = "settings-list-item agent-connection-row";
           li.dataset.agentConnectionId = item.id;
           if (item.provider_id) li.dataset.agentConnectionProvider = item.provider_id;
+
           const main = document.createElement("div");
           main.className = "agent-provider-row__main";
           main.append(createProviderIconTile(item.provider_id));
+
           const content = document.createElement("div");
           content.className = "settings-list-item__content agent-provider-row__body";
+
           const head = document.createElement("div");
           head.className = "agent-provider-row__head";
           const title = document.createElement("span");
           title.className = "settings-list-item__title";
           title.textContent = item.name;
           head.append(title);
-          const trust = document.createElement("span");
+
           if (item.verified_host && item.verified_label) {
+            const trust = document.createElement("span");
             trust.className = "agent-trust agent-trust--verified";
             trust.title = item.verified_host;
             const label = document.createElement("span");
-            label.textContent = tr("agents.verified_badge", "Проверен · {label}", { label: item.verified_label });
+            label.textContent = tr("agents.verified_badge", "Проверен · {label}", {
+              label: item.verified_label,
+            });
             trust.append(createVerifiedIcon(), label);
+            head.append(trust);
           } else if (item.verified_host) {
-            trust.className = "agent-trust agent-trust--caution";
+            const trust = document.createElement("span");
+            trust.className = "agent-trust agent-trust--domain";
             trust.title = item.verified_host;
-            trust.textContent = tr("agents.domain_badge", "Домен · {host}", { host: item.verified_host });
-          } else {
-            trust.className = "agent-trust agent-trust--caution";
-            trust.textContent = tr("agents.unverified_name", "Название не проверено");
+            trust.textContent = item.verified_host;
+            head.append(trust);
           }
-          head.append(trust);
+
           const desc = document.createElement("span");
           desc.className = "settings-list-item__desc";
-          const usedPart = item.last_used
-            ? tr("agents.last_used", "последний запрос {when}", { when: item.last_used })
-            : tr("agents.no_requests", "запросов не было");
-          desc.textContent = tr("agents.connection_desc", "{workspace} · подключено {created} · {used}", {
-            workspace: item.workspace,
-            created: item.created,
-            used: usedPart,
-          });
+          const parts = [item.workspace];
+          if (item.device_count && item.device_count > 1) {
+            parts.push(tr("agents.devices_count", "{count} устр.", { count: item.device_count }));
+          }
+          parts.push(
+            item.last_used
+              ? tr("agents.connection_desc_used", "последний запрос {when}", {
+                  when: item.last_used,
+                })
+              : tr("agents.connection_desc_created", "подключено {created}", {
+                  created: item.created,
+                })
+          );
+          desc.textContent = parts.join(" · ");
+
           content.append(head, desc);
           main.append(content);
 
           const actions = document.createElement("div");
           actions.className = "agent-provider-row__actions";
-          if (embedded && item.provider_id && window.webkit?.messageHandlers?.grafAgentConnectors && agentConnectorsNonce) {
-            const cap = lastCapabilities.get(item.provider_id);
-            const localBtn = document.createElement("button");
-            localBtn.type = "button";
-            localBtn.className = "button quiet";
-            localBtn.dataset.agentDisconnectLocal = item.provider_id;
-            localBtn.hidden = !(cap && cap.canDisconnectLocal && cap.configured);
-            localBtn.textContent = tr("agents.remove_from_app", "Убрать из программы");
-            actions.append(localBtn);
-          }
           const form = document.createElement("form");
           form.action = item.revoke_action;
           form.method = "post";
+          form.dataset.agentRevokeForm = "";
+          if (item.provider_id) form.dataset.agentRevokeProvider = item.provider_id;
           if (csrfToken) {
             const csrf = document.createElement("input");
             csrf.type = "hidden";
@@ -11561,9 +11800,15 @@
           }
           const btn = document.createElement("button");
           btn.type = "submit";
-          btn.className = "button quiet";
-          btn.setAttribute("aria-label", tr("agents.disconnect_aria", "Отключить {name}", { name: item.name }));
-          btn.dataset.confirm = tr("agents.disconnect_confirm", "Отключить этой программе доступ к встречам?");
+          btn.className = "button quiet agent-disconnect-btn";
+          btn.setAttribute(
+            "aria-label",
+            tr("agents.disconnect_aria", "Отключить {name}", { name: item.name })
+          );
+          btn.dataset.confirm = tr(
+            "agents.disconnect_confirm",
+            "Отключить этой программе доступ к встречам?"
+          );
           btn.dataset.confirmLabel = tr("agents.disconnect", "Отключить");
           btn.dataset.confirmTone = "danger";
           btn.textContent = tr("agents.disconnect", "Отключить");
@@ -11572,13 +11817,13 @@
           li.append(main, actions);
           connectionsList.append(li);
         }
-        connectionsList.hidden = items.length === 0;
-        connectionsEmpty.hidden = items.length > 0;
         initSettingsConfirmations();
       }
+      syncVisibility();
       if (announceNew && added.length > 0) {
         const names = added.map((item) => item.name).join(", ");
-        showBanner(tr("agents.connected_banner", "Подключено: {names}.", { names }));
+        closeAllDialogs();
+        showTryPrompt(names);
       }
     };
 
@@ -11604,61 +11849,8 @@
 
     const applyDetection = (snapshot) => {
       if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.providers)) return;
-      const byId = new Map(snapshot.providers.map((item) => [item.id, item]));
-      lastCapabilities = byId;
-      const allRows = [...root.querySelectorAll("[data-agent-provider]")];
-      const primaryRows = [];
-      const secondaryRows = [];
-      for (const row of allRows) {
-        const pid = row.dataset.agentProvider;
-        const kind = row.dataset.agentKind;
-        const cap = byId.get(pid);
-        const connectBtn = row.querySelector("[data-agent-connect-btn]");
-        const cancelBtn = row.querySelector("[data-agent-cancel-btn]");
-        const installedBadge = row.querySelector("[data-agent-installed-badge]");
-        const fallback = row.querySelector("[data-agent-fallback]");
-        if (!cap || !cap.supported) {
-          if (connectBtn) connectBtn.hidden = true;
-          if (fallback) fallback.hidden = false;
-          primaryRows.push(row);
-          continue;
-        }
-        const isLocal = kind === "local_cli" || kind === "local_config" || kind === "ide_deeplink";
-        if (installedBadge) installedBadge.hidden = !(isLocal && cap.installed);
-        if (connectBtn) {
-          connectBtn.hidden = isLocal && !cap.installed;
-          connectBtn.disabled = Boolean(busyProvider && busyProvider !== pid);
-          if (cap.busy) {
-            connectBtn.disabled = true;
-            connectBtn.textContent = tr("agents.waiting_signin", "Ожидаем вход…");
-          } else {
-            connectBtn.textContent = connectBtn.dataset.defaultLabel || tr("agents.connect", "Подключить");
-          }
-        }
-        if (cancelBtn) cancelBtn.hidden = !cap.busy;
-        if (fallback) fallback.hidden = !(isLocal && !cap.installed);
-        if (isLocal && !cap.installed && row.dataset.agentConnected !== "true") {
-          secondaryRows.push(row);
-        } else {
-          primaryRows.push(row);
-        }
-      }
-      if (primaryList) {
-        primaryRows.sort((a, b) => {
-          const aInst = a.querySelector("[data-agent-installed-badge]")?.hidden === false ? 0 : 1;
-          const bInst = b.querySelector("[data-agent-installed-badge]")?.hidden === false ? 0 : 1;
-          return aInst - bInst;
-        });
-        primaryRows.forEach((row) => primaryList.append(row));
-      }
-      if (secondaryList && uninstalledGroup) {
-        secondaryRows.forEach((row) => secondaryList.append(row));
-        uninstalledGroup.hidden = secondaryRows.length === 0;
-      }
-      root.querySelectorAll("[data-agent-disconnect-local]").forEach((btn) => {
-        const cap = byId.get(btn.dataset.agentDisconnectLocal);
-        btn.hidden = !(cap && cap.canDisconnectLocal && cap.configured);
-      });
+      lastCapabilities = new Map(snapshot.providers.map((item) => [item.id, item]));
+      syncVisibility();
     };
 
     const detectNative = async () => {
@@ -11667,86 +11859,208 @@
         const snapshot = await postNative("detect");
         applyDetection(snapshot);
       } catch {
-        root.querySelectorAll("[data-agent-connect-btn]").forEach((btn) => {
-          btn.hidden = true;
-        });
-        root.querySelectorAll("[data-agent-fallback]").forEach((el) => {
-          el.hidden = false;
-        });
+        syncVisibility();
       }
     };
 
+    if (tryClose) {
+      tryClose.addEventListener("click", () => {
+        if (tryPrompt) tryPrompt.hidden = true;
+      });
+    }
+
+    if (moreToggle) {
+      moreToggle.addEventListener("click", () => {
+        showMoreTools = !showMoreTools;
+        syncVisibility();
+      });
+    }
+
     root.addEventListener("click", async (event) => {
       const target = event.target instanceof Element ? event.target : null;
-      const connectBtn = target?.closest("[data-agent-connect-btn]");
+      if (!target) return;
+
+      // Закрытие модального окна по кнопке или клику на фон.
+      const closeBtn = target.closest("[data-agent-dialog-close]");
+      if (closeBtn) {
+        closeBtn.closest("dialog")?.close?.();
+        return;
+      }
+      if (target.matches("dialog[data-agent-dialog]")) {
+        target.close?.();
+        return;
+      }
+
+      // Открытие окна завершения входа для настроенного локально агента.
+      const finishBtn = target.closest("[data-agent-finish-local]");
+      if (finishBtn) {
+        openProviderDialog(finishBtn.dataset.agentFinishLocal, { finishMode: true });
+        return;
+      }
+
+      // Кнопка «Скопировать адрес и открыть ChatGPT».
+      const chatgptLaunch = target.closest("[data-agent-chatgpt-launch]");
+      if (chatgptLaunch) {
+        const urlToCopy = chatgptLaunch.dataset.agentChatgptLaunch || serverUrl;
+        await copyToClipboard(urlToCopy);
+        if (embedded) {
+          try {
+            await postNative("connect", { provider: "chatgpt_web" });
+          } catch {
+            // Если мост недоступен, оставляем скопированный адрес в буфере.
+          }
+        } else {
+          window.open("https://chatgpt.com", "_blank", "noopener,noreferrer");
+        }
+        chatgptLaunch.closest("dialog")?.close?.();
+        showBanner(
+          tr(
+            "agents.chatgpt_copied_banner",
+            "Адрес сервера скопирован. Вставьте его в ChatGPT → Settings → Connectors → Create."
+          )
+        );
+        return;
+      }
+
+      // Кнопка «Открыть Antigravity» внутри окна после автонастройки.
+      const openAppBtn = target.closest("[data-agent-open-app]");
+      if (openAppBtn) {
+        const pid = openAppBtn.dataset.agentOpenApp;
+        try {
+          const result = await postNative("open_app", { provider: pid });
+          if (result?.status === "error") {
+            showBanner(result.message || tr("agents.open_app_failed", "Не удалось открыть программу."));
+          }
+        } catch {
+          showBanner(tr("agents.open_app_failed", "Не удалось открыть программу."));
+        }
+        openAppBtn.closest("dialog")?.close?.();
+        return;
+      }
+
+      // Открытие сфокусированного модального окна инструкции.
+      const dialogTrigger = target.closest("[data-agent-open-dialog]");
+      if (dialogTrigger) {
+        const dialogId = dialogTrigger.dataset.agentOpenDialog;
+        const dialog = dialogId ? document.getElementById(dialogId) : null;
+        if (dialog) {
+          const pid = dialog.dataset.agentDialog;
+          if (pid && pid !== "custom_mcp") {
+            openProviderDialog(pid, { finishMode: false });
+          } else {
+            openDialogElement(dialog);
+          }
+        }
+        return;
+      }
+
+      // Нативное подключение в 1 клик в приложении GRAF на компьютере.
+      const connectBtn = target.closest("[data-agent-connect-btn]");
       if (connectBtn) {
         const pid = connectBtn.dataset.agentConnectBtn;
-        const row = connectBtn.closest("[data-agent-provider]");
-        const cancelBtn = row?.querySelector("[data-agent-cancel-btn]");
-        const followup = row?.querySelector("[data-agent-followup]");
+        const card = connectBtn.closest(".agent-discover-card");
+        const cap = lastCapabilities.get(pid);
         if (!pid || busyProvider) return;
+
+        // Если это неустановленный локальный инструмент (пользователь сам раскрыл список) — показываем инструкцию.
+        const isLocal =
+          card?.dataset.agentKind === "local_cli" ||
+          card?.dataset.agentKind === "local_config" ||
+          card?.dataset.agentKind === "ide_deeplink";
+        if (embedded && isLocal && (!cap || !cap.installed)) {
+          openProviderDialog(pid, { finishMode: false });
+          return;
+        }
+
         busyProvider = pid;
-        connectBtn.disabled = true;
-        connectBtn.textContent = tr("agents.connecting", "Подключаем…");
-        if (cancelBtn && row?.dataset.agentKind === "local_cli") cancelBtn.hidden = false;
-        setRowMessage(row, tr("agents.starting_connection", "Запускаем подключение…"));
+        setCardMessage(card, tr("agents.starting_connection", "Запускаем подключение…"));
+        syncVisibility();
         try {
           const result = await postNative("connect", { provider: pid });
           if (result?.status === "connected") {
-            setRowMessage(row, result.message || tr("agents.status_connected", "Подключено."));
-            if (followup) followup.hidden = true;
+            setCardMessage(card, "");
             await refreshConnections(true);
+            showTryPrompt(providerNameById(pid));
           } else if (result?.status === "configured") {
-            setRowMessage(row, result.message || tr("agents.status_configured", "Добавлено в настройки программы."));
-            if (followup) followup.hidden = false;
+            setCardMessage(card, "");
+            await detectNative();
+            openProviderDialog(pid, { finishMode: true });
           } else if (result?.status === "opened") {
-            setRowMessage(row, result.message || tr("agents.status_opened", "Открыто в программе."));
+            setCardMessage(card, result.message || tr("agents.status_opened", "Открыто в программе."));
           } else if (result?.status === "cancelled") {
-            setRowMessage(row, tr("agents.status_cancelled", "Подключение отменено."));
+            setCardMessage(card, tr("agents.status_cancelled", "Подключение отменено."));
           } else {
-            setRowMessage(row, result?.message || tr("agents.status_failed", "Не удалось подключить автоматически."), true);
-            const fallback = row?.querySelector("[data-agent-fallback]");
-            if (fallback) fallback.hidden = false;
+            setCardMessage(
+              card,
+              result?.message || tr("agents.status_failed", "Не удалось подключить автоматически."),
+              true
+            );
+            openProviderDialog(pid, { finishMode: false });
           }
         } catch {
-          setRowMessage(row, tr("agents.status_bridge_failed", "Не удалось связаться с приложением. Используйте команду ниже."), true);
-          const fallback = row?.querySelector("[data-agent-fallback]");
-          if (fallback) fallback.hidden = false;
+          setCardMessage(
+            card,
+            tr(
+              "agents.status_bridge_failed",
+              "Не удалось связаться с приложением. Откройте инструкцию вручную."
+            ),
+            true
+          );
+          openProviderDialog(pid, { finishMode: false });
         } finally {
           busyProvider = null;
-          connectBtn.disabled = false;
-          connectBtn.textContent = connectBtn.dataset.defaultLabel || tr("agents.connect", "Подключить");
-          if (cancelBtn) cancelBtn.hidden = true;
           await detectNative();
         }
         return;
       }
 
-      const cancelBtn = target?.closest("[data-agent-cancel-btn]");
+      const cancelBtn = target.closest("[data-agent-cancel-btn]");
       if (cancelBtn) {
         try {
           await postNative("cancel");
         } catch {
-          // Игнорируем ошибку отмены, если процесс уже завершился.
+          // Процесс уже мог завершиться.
         }
         return;
       }
 
-      const disconnectBtn = target?.closest("[data-agent-disconnect-local]");
+      const disconnectBtn = target.closest("[data-agent-disconnect-local]");
       if (disconnectBtn) {
         const pid = disconnectBtn.dataset.agentDisconnectLocal;
         if (!pid) return;
         disconnectBtn.disabled = true;
         try {
           const result = await postNative("disconnect_local", { provider: pid });
-          showBanner(result?.message || tr("agents.local_removed", "Запись удалена из локальной программы."));
+          showBanner(
+            result?.message || tr("agents.local_removed", "Запись удалена из локальной программы.")
+          );
           await detectNative();
         } catch {
-          showBanner(tr("agents.local_remove_failed", "Не удалось удалить запись из локальной программы."));
+          showBanner(
+            tr("agents.local_remove_failed", "Не удалось удалить запись из локальной программы.")
+          );
         } finally {
           disconnectBtn.disabled = false;
         }
       }
+    });
+
+    // Единая кнопка «Отключить» в приложении GRAF: сначала убираем локальную запись, затем отзываем OAuth на сервере.
+    root.addEventListener("submit", async (event) => {
+      const form = event.target instanceof HTMLFormElement ? event.target : null;
+      if (!form || !form.matches("[data-agent-revoke-form]")) return;
+      if (!embedded || form.dataset.localCleaned === "true") return;
+      const pid = form.dataset.agentRevokeProvider;
+      const cap = pid ? lastCapabilities.get(pid) : null;
+      if (!pid || !cap || !cap.canDisconnectLocal || !cap.configured) return;
+      event.preventDefault();
+      form.dataset.localCleaned = "true";
+      try {
+        await postNative("disconnect_local", { provider: pid });
+      } catch {
+        // Даже если локальный файл уже удален или недоступен, серверный отзыв обязан выполниться.
+      }
+      form.requestSubmit();
     });
 
     window.addEventListener(
@@ -11776,6 +12090,7 @@
       refreshConnections(true);
     });
 
+    syncVisibility();
     if (embedded && agentConnectorsNonce) detectNative();
   };
 
@@ -11791,7 +12106,6 @@
         ?.dispatchEvent(new Event("graf:agent-connectors-refresh"));
     },
   };
-
   // The list keeps its search, filters and sort in the URL; remember it so the
   // "back" arrow on a meeting returns to the same view instead of the bare list.
   const MEETING_LIST_RETURN_KEY = "graf-meeting-list-return";

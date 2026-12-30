@@ -359,6 +359,39 @@ std::filesystem::path windowsAntigravityConfigPath() {
     return {};
 }
 
+std::filesystem::path windowsClaudeConfigPath() {
+    if (const auto profile = envDirectory(L"USERPROFILE")) {
+        return *profile / L".claude.json";
+    }
+    return {};
+}
+
+std::filesystem::path windowsCodexConfigPath() {
+    if (const auto profile = envDirectory(L"USERPROFILE")) {
+        return *profile / L".codex" / L"config.toml";
+    }
+    return {};
+}
+
+bool openWindowsAntigravityApp() {
+    std::error_code ec;
+    if (const auto localAppData = envDirectory(L"LOCALAPPDATA")) {
+        const auto exe = *localAppData / L"Programs" / L"Antigravity" / L"Antigravity.exe";
+        if (std::filesystem::is_regular_file(exe, ec) && !ec) {
+            const auto result = reinterpret_cast<std::intptr_t>(
+                ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+            return result > 32;
+        }
+    }
+    if (registryKeyExists(HKEY_CURRENT_USER, L"Software\\Classes\\antigravity") ||
+        registryKeyExists(HKEY_CLASSES_ROOT, L"antigravity")) {
+        const auto result = reinterpret_cast<std::intptr_t>(
+            ShellExecuteW(nullptr, L"open", L"antigravity://", nullptr, nullptr, SW_SHOWNORMAL));
+        return result > 32;
+    }
+    return false;
+}
+
 std::filesystem::path windowsGeminiSettingsPath() {
     if (const auto profile = envDirectory(L"USERPROFILE")) {
         return *profile / L".gemini" / L"settings.json";
@@ -535,6 +568,9 @@ AgentConnectorsService::AgentConnectorsService(
     if (!hooks_.isVsCodeInstalled) hooks_.isVsCodeInstalled = defaults.isVsCodeInstalled;
     if (!hooks_.antigravityConfigPath) hooks_.antigravityConfigPath = defaults.antigravityConfigPath;
     if (!hooks_.antigravityDirExists) hooks_.antigravityDirExists = defaults.antigravityDirExists;
+    if (!hooks_.openAntigravityApp) hooks_.openAntigravityApp = defaults.openAntigravityApp;
+    if (!hooks_.claudeConfigPath) hooks_.claudeConfigPath = defaults.claudeConfigPath;
+    if (!hooks_.codexConfigPath) hooks_.codexConfigPath = defaults.codexConfigPath;
     if (!hooks_.geminiSettingsPath) hooks_.geminiSettingsPath = defaults.geminiSettingsPath;
     if (!hooks_.openUrl) hooks_.openUrl = defaults.openUrl;
     if (!hooks_.runProcess) hooks_.runProcess = defaults.runProcess;
@@ -558,6 +594,9 @@ AgentConnectorsService::Hooks AgentConnectorsService::nativeHooks(
         std::error_code ec;
         return std::filesystem::is_directory(configPath.parent_path(), ec) && !ec;
     };
+    hooks.openAntigravityApp = [] { return openWindowsAntigravityApp(); };
+    hooks.claudeConfigPath = [] { return windowsClaudeConfigPath(); };
+    hooks.codexConfigPath = [] { return windowsCodexConfigPath(); };
     hooks.geminiSettingsPath = [] { return windowsGeminiSettingsPath(); };
     hooks.openUrl = [](std::string_view url) { return openWindowsUrl(url); };
     hooks.runProcess = [cancelGeneration, processMutex, activeHandles](
@@ -587,6 +626,9 @@ AgentConnectorsService::Hooks AgentConnectorsService::nativeHooks(
     hooks.isVsCodeInstalled = [] { return false; };
     hooks.antigravityConfigPath = [] { return std::filesystem::path{}; };
     hooks.antigravityDirExists = [](const std::filesystem::path&) { return false; };
+    hooks.openAntigravityApp = [] { return false; };
+    hooks.claudeConfigPath = [] { return std::filesystem::path{}; };
+    hooks.codexConfigPath = [] { return std::filesystem::path{}; };
     hooks.geminiSettingsPath = [] { return std::filesystem::path{}; };
     hooks.openUrl = [](std::string_view) { return false; };
     hooks.runProcess = [](const std::filesystem::path&, const std::vector<std::string>&,
@@ -708,11 +750,11 @@ std::vector<AgentConnectorDescriptor> AgentConnectorsService::defaultDescriptors
         {
             "codex",
             "Codex",
-            AgentConnectorKind::cliAddAndLogin,
+            AgentConnectorKind::cliAddBuiltInLogin,
             {},
             "codex",
             {"mcp", "add", "graf", "--url", endpoint},
-            {"mcp", "login", "graf"},
+            {},
             {"mcp", "logout", "graf"},
             {"mcp", "remove", "graf"},
             {}
@@ -766,6 +808,21 @@ bool AgentConnectorsService::hasAntigravityServer(std::string_view existingJson)
     return serverFields && serverFields->find("graf") != serverFields->end();
 }
 
+bool AgentConnectorsService::hasCodexGrafSection(std::string_view existingToml) {
+    std::size_t pos = 0;
+    while (pos <= existingToml.size()) {
+        const std::size_t nl = existingToml.find('\n', pos);
+        const std::size_t end = (nl == std::string_view::npos) ? existingToml.size() : nl;
+        const std::string line = trimWhitespace(existingToml.substr(pos, end - pos));
+        if (line == "[mcp_servers.graf]" || line == "[mcp_servers.\"graf\"]") {
+            return true;
+        }
+        if (nl == std::string_view::npos) break;
+        pos = nl + 1;
+    }
+    return false;
+}
+
 std::optional<std::string> mergeServerIntoMcpConfig(
     std::string_view existingJson, std::string_view serverEntryJson) {
     if (serverEntryJson.empty()) return std::nullopt;
@@ -798,7 +855,7 @@ std::optional<std::string> AgentConnectorsService::mergeAntigravityMcpConfig(
     std::string_view existingJson, std::string_view mcpEndpointUrl) {
     if (mcpEndpointUrl.empty()) return std::nullopt;
     return mergeServerIntoMcpConfig(
-        existingJson, "{\"url\":" + quoteJsonString(mcpEndpointUrl) + "}");
+        existingJson, "{\"disabled\":false,\"serverUrl\":" + quoteJsonString(mcpEndpointUrl) + "}");
 }
 
 std::optional<std::string> AgentConnectorsService::removeAntigravityMcpConfig(
@@ -906,17 +963,45 @@ std::vector<NativeSettingsBridge::AgentProviderCapability> AgentConnectorsServic
             break;
         case AgentConnectorKind::cliAddAndLogin:
             cap.installed = hooks_.findCliBinary(descriptor.binaryName).has_value();
-            cap.configured = cap.installed;
+            if (descriptor.id == "claude_code") {
+                const auto cfg = hooks_.claudeConfigPath();
+                if (!cfg.empty()) {
+                    if (const auto raw = readWholeFile(cfg)) {
+                        cap.configured = hasAntigravityServer(*raw);
+                    }
+                }
+            }
             cap.canConnect = cap.installed;
             cap.canAutoLogin = true;
-            cap.canDisconnectLocal = cap.installed;
+            cap.canDisconnectLocal = cap.configured;
+            break;
+        case AgentConnectorKind::cliAddBuiltInLogin:
+            cap.installed = hooks_.findCliBinary(descriptor.binaryName).has_value();
+            if (descriptor.id == "codex") {
+                const auto cfg = hooks_.codexConfigPath();
+                if (!cfg.empty()) {
+                    if (const auto raw = readWholeFile(cfg)) {
+                        cap.configured = hasCodexGrafSection(*raw);
+                    }
+                }
+            }
+            cap.canConnect = cap.installed;
+            cap.canAutoLogin = true;
+            cap.canDisconnectLocal = cap.configured;
             break;
         case AgentConnectorKind::cliAddOnly:
             cap.installed = hooks_.findCliBinary(descriptor.binaryName).has_value();
-            cap.configured = cap.installed;
+            if (descriptor.id == "gemini_cli") {
+                const auto cfg = hooks_.geminiSettingsPath();
+                if (!cfg.empty()) {
+                    if (const auto raw = readWholeFile(cfg)) {
+                        cap.configured = hasAntigravityServer(*raw);
+                    }
+                }
+            }
             cap.canConnect = cap.installed;
             cap.canAutoLogin = false;
-            cap.canDisconnectLocal = cap.installed;
+            cap.canDisconnectLocal = cap.configured;
             break;
         case AgentConnectorKind::jsonConfigFile: {
             const auto configPath = hooks_.antigravityConfigPath();
@@ -988,8 +1073,7 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
             return agentConnectorsActionReply(
                 "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
         }
-        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty() &&
-            !(descriptor.id == "gemini_cli" && addResult.exitCode == 41)) {
+        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty()) {
             (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
             if (cancelGeneration_->load() != opGen) {
                 return agentConnectorsActionReply(
@@ -1001,14 +1085,7 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
                     "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
             }
         }
-        bool addedViaFallback = false;
-        if ((addResult.timedOut || addResult.exitCode != 0) && descriptor.id == "gemini_cli") {
-            const auto settingsPath = hooks_.geminiSettingsPath();
-            if (!settingsPath.empty() && upsertGeminiSettingsFile(settingsPath, mcpEndpointUrl_)) {
-                addedViaFallback = true;
-            }
-        }
-        if (!addedViaFallback && (addResult.timedOut || addResult.exitCode != 0)) {
+        if (addResult.timedOut || addResult.exitCode != 0) {
             return agentConnectorsActionReply(
                 "error",
                 AppStrings::FormatUtf8(StringId::AgentCliAddFailed, {descriptor.displayName}));
@@ -1034,6 +1111,80 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
         return agentConnectorsActionReply(
             "connected", AppStrings::FormatUtf8(StringId::AgentCliConnected, {descriptor.displayName}));
     }
+    case AgentConnectorKind::cliAddBuiltInLogin: {
+        const auto binary = hooks_.findCliBinary(descriptor.binaryName);
+        if (!binary) {
+            return agentConnectorsActionReply(
+                "not_installed",
+                AppStrings::FormatUtf8(StringId::AgentAppNotFoundComputer, {descriptor.displayName}));
+        }
+        std::uint64_t opGen = 0;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            if (!busyProviderId_.empty()) {
+                return agentConnectorsActionReply(
+                    "error", AppStrings::TextUtf8(StringId::AgentAnotherConnectionBusy));
+            }
+            busyProviderId_ = descriptor.id;
+            opGen = cancelGeneration_->load();
+        }
+        struct BusyReset {
+            std::mutex& mutex;
+            std::string& id;
+            std::string expected;
+            ~BusyReset() {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (id == expected) id.clear();
+            }
+        } guard{stateMutex_, busyProviderId_, descriptor.id};
+
+        const auto cfg = hooks_.codexConfigPath();
+        bool alreadyConfigured = false;
+        if (!cfg.empty()) {
+            if (const auto raw = readWholeFile(cfg)) {
+                alreadyConfigured = hasCodexGrafSection(*raw);
+            }
+        }
+        if (alreadyConfigured && !descriptor.removeArguments.empty()) {
+            (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
+            if (cancelGeneration_->load() != opGen) {
+                return agentConnectorsActionReply(
+                    "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
+            }
+        }
+        // `codex mcp add --url` сам сразу запускает OAuth в браузере (180 сек).
+        auto addResult = hooks_.runProcess(*binary, descriptor.addArguments, 180, opGen);
+        if (addResult.cancelled || cancelGeneration_->load() != opGen) {
+            return agentConnectorsActionReply(
+                "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
+        }
+        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty()) {
+            (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
+            if (cancelGeneration_->load() != opGen) {
+                return agentConnectorsActionReply(
+                    "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
+            }
+            addResult = hooks_.runProcess(*binary, descriptor.addArguments, 180, opGen);
+            if (addResult.cancelled || cancelGeneration_->load() != opGen) {
+                return agentConnectorsActionReply(
+                    "cancelled", AppStrings::TextUtf8(StringId::AgentConnectionCancelled));
+            }
+        }
+        if (addResult.timedOut) {
+            return agentConnectorsActionReply(
+                "timeout", AppStrings::TextUtf8(StringId::AgentLoginTimedOut));
+        }
+        if (addResult.exitCode != 0) {
+            return agentConnectorsActionReply(
+                "error",
+                AppStrings::FormatUtf8(StringId::AgentCliAddFailed, {descriptor.displayName}));
+        }
+        if (cancelGeneration_->load() == opGen) {
+            hooks_.bringAppToFront();
+        }
+        return agentConnectorsActionReply(
+            "connected", AppStrings::FormatUtf8(StringId::AgentCliConnected, {descriptor.displayName}));
+    }
     case AgentConnectorKind::cliAddOnly: {
         const auto binary = hooks_.findCliBinary(descriptor.binaryName);
         if (!binary) {
@@ -1041,7 +1192,26 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
                 "not_installed",
                 AppStrings::FormatUtf8(StringId::AgentAppNotFoundComputer, {descriptor.displayName}));
         }
-        const std::uint64_t opGen = cancelGeneration_->load();
+        std::uint64_t opGen = 0;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            if (!busyProviderId_.empty()) {
+                return agentConnectorsActionReply(
+                    "error", AppStrings::TextUtf8(StringId::AgentAnotherConnectionBusy));
+            }
+            busyProviderId_ = descriptor.id;
+            opGen = cancelGeneration_->load();
+        }
+        struct BusyReset {
+            std::mutex& mutex;
+            std::string& id;
+            std::string expected;
+            ~BusyReset() {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (id == expected) id.clear();
+            }
+        } guard{stateMutex_, busyProviderId_, descriptor.id};
+
         auto addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
         if (addResult.cancelled || cancelGeneration_->load() != opGen) {
             return agentConnectorsActionReply(
@@ -1098,6 +1268,7 @@ std::string AgentConnectorsService::disconnectLocalProvider(const AgentConnector
     using NativeSettingsBridge::agentConnectorsActionReply;
     switch (descriptor.kind) {
     case AgentConnectorKind::cliAddAndLogin:
+    case AgentConnectorKind::cliAddBuiltInLogin:
     case AgentConnectorKind::cliAddOnly: {
         const auto binary = hooks_.findCliBinary(descriptor.binaryName);
         if (!binary) {
@@ -1155,6 +1326,18 @@ std::string AgentConnectorsService::handle(const NativeSettingsBridge::AgentConn
     }
     if (request.action == AgentConnectorAction::connect) {
         return connectProvider(*it);
+    }
+    if (request.action == AgentConnectorAction::openApp) {
+        if (it->id == "antigravity") {
+            const bool opened = hooks_.openAntigravityApp && hooks_.openAntigravityApp();
+            return NativeSettingsBridge::agentConnectorsActionReply(
+                opened ? "opened" : "error",
+                opened
+                    ? AppStrings::FormatUtf8(StringId::AgentAppOpened, {it->displayName})
+                    : AppStrings::FormatUtf8(StringId::AgentAppOpenFailed, {it->displayName}));
+        }
+        return NativeSettingsBridge::agentConnectorsActionReply(
+            "error", AppStrings::TextUtf8(StringId::AgentUnknownApp));
     }
     return disconnectLocalProvider(*it);
 }

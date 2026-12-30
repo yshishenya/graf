@@ -651,6 +651,8 @@ enum class StringId : std::size_t {
     AgentConnectorsUnavailable,
     AgentDetectFailed,
     AgentAnotherConnectionWait,
+    AgentAppOpened,
+    AgentAppOpenFailed,
 
     Count,
 };

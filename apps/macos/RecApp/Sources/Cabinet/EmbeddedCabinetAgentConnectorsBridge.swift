@@ -180,6 +180,7 @@ public struct AgentConnectorEnvironment: Sendable {
     public let directoryEntries: @Sendable (String) -> [String]
     public let isAppInstalled: @Sendable ([String], [String]) -> Bool
     public let openURL: @Sendable (URL) -> Bool
+    public let openApplication: @Sendable ([String], [String]) -> Bool
     public let activateApp: @MainActor @Sendable () -> Void
     public let processRunner: any AgentConnectorProcessRunning
 
@@ -206,6 +207,35 @@ public struct AgentConnectorEnvironment: Sendable {
             return false
         },
         openURL: @escaping @Sendable (URL) -> Bool = { NSWorkspace.shared.open($0) },
+        openApplication: @escaping @Sendable ([String], [String]) -> Bool = { bundleIds, appNames in
+            var appURL: URL?
+            for bundleId in bundleIds {
+                if let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+                    appURL = found
+                    break
+                }
+            }
+            if appURL == nil {
+                let fm = FileManager.default
+                for appName in appNames {
+                    let systemPath = "/Applications/\(appName).app"
+                    let userPath = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/\(appName).app").path
+                    if fm.fileExists(atPath: systemPath) {
+                        appURL = URL(fileURLWithPath: systemPath)
+                        break
+                    }
+                    if fm.fileExists(atPath: userPath) {
+                        appURL = URL(fileURLWithPath: userPath)
+                        break
+                    }
+                }
+            }
+            guard let targetURL = appURL else { return false }
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: targetURL, configuration: config, completionHandler: nil)
+            return true
+        },
         activateApp: @escaping @MainActor @Sendable () -> Void = {
             NSApp.activate(ignoringOtherApps: true)
         },
@@ -217,6 +247,7 @@ public struct AgentConnectorEnvironment: Sendable {
         self.directoryEntries = directoryEntries
         self.isAppInstalled = isAppInstalled
         self.openURL = openURL
+        self.openApplication = openApplication
         self.activateApp = activateApp
         self.processRunner = processRunner
     }
@@ -225,6 +256,12 @@ public struct AgentConnectorEnvironment: Sendable {
 /// Декларативный дескриптор адаптера ИИ-клиента.
 /// Расширение пула агентов сводится к добавлению одного дескриптора в `defaultDescriptors`.
 public struct AgentConnectorDescriptor: Sendable {
+    public enum ConfigCheck: Sendable {
+        case none
+        case jsonMcpServer(relativePath: String, serverKey: String)
+        case tomlSection(relativePath: String, sectionName: String)
+    }
+
     public enum Kind: Sendable {
         case catalogLink(url: URL)
         case ideDeeplink(
@@ -239,6 +276,8 @@ public struct AgentConnectorDescriptor: Sendable {
             logoutArgs: [String]?,
             removeArgs: [String],
             followupMessage: String?,
+            addPerformsOAuthLogin: Bool = false,
+            configCheck: ConfigCheck = .none,
             fallbackConfigRelativePath: String? = nil,
             fallbackServerKey: String? = nil,
             fallbackServerEntry: (@Sendable (String) -> [String: String])? = nil
@@ -283,7 +322,7 @@ public struct AgentConnectorDescriptor: Sendable {
 
     public static func defaultDescriptors(
         claudeDirectoryURL: URL = URL(string: "https://claude.ai/directory/graf")!,
-        chatgptDirectoryURL: URL = URL(string: "https://chatgpt.com/plugins")!
+        chatgptDirectoryURL: URL = URL(string: "https://chatgpt.com")!
     ) -> [AgentConnectorDescriptor] {
         [
             AgentConnectorDescriptor(
@@ -305,7 +344,8 @@ public struct AgentConnectorDescriptor: Sendable {
                     loginArgs: ["mcp", "login", "graf"],
                     logoutArgs: ["mcp", "logout", "graf"],
                     removeArgs: ["mcp", "remove", "--scope", "user", "graf"],
-                    followupMessage: nil
+                    followupMessage: nil,
+                    configCheck: .jsonMcpServer(relativePath: ".claude.json", serverKey: "graf")
                 )
             ),
             AgentConnectorDescriptor(
@@ -314,10 +354,13 @@ public struct AgentConnectorDescriptor: Sendable {
                 kind: .localCli(
                     binaryName: "codex",
                     addArgs: { url in ["mcp", "add", "graf", "--url", url] },
-                    loginArgs: ["mcp", "login", "graf"],
+                    // `codex mcp add --url` сам сразу запускает вход OAuth в браузере (иначе открываются две вкладки).
+                    loginArgs: nil,
                     logoutArgs: ["mcp", "logout", "graf"],
                     removeArgs: ["mcp", "remove", "graf"],
-                    followupMessage: nil
+                    followupMessage: nil,
+                    addPerformsOAuthLogin: true,
+                    configCheck: .tomlSection(relativePath: ".codex/config.toml", sectionName: "mcp_servers.graf")
                 )
             ),
             AgentConnectorDescriptor(
@@ -348,6 +391,7 @@ public struct AgentConnectorDescriptor: Sendable {
                     logoutArgs: nil,
                     removeArgs: ["mcp", "remove", "--scope", "user", "graf"],
                     followupMessage: "agentBridge.followup.geminiCli",
+                    configCheck: .jsonMcpServer(relativePath: ".gemini/settings.json", serverKey: "graf"),
                     fallbackConfigRelativePath: ".gemini/settings.json",
                     fallbackServerKey: "graf",
                     fallbackServerEntry: { url in ["type": "http", "url": url] }
@@ -456,7 +500,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
         switch request.action {
         case "detect", "cancel":
             break
-        case "connect", "disconnect_local":
+        case "connect", "disconnect_local", "open_app":
             guard let provider = request.provider, validProviderIds.contains(provider) else {
                 return nil
             }
@@ -527,6 +571,30 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             return false
         }
         return servers[serverKey] != nil
+    }
+
+    private func isTomlSectionConfigured(relativePath: String, sectionName: String) -> Bool {
+        let url = jsonConfigURL(relativePath: relativePath)
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return false
+        }
+        let exactHeader = "[\(sectionName)]"
+        let quotedHeader = "[mcp_servers.\"graf\"]"
+        return text.split(whereSeparator: \.isNewline).contains { rawLine in
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            return trimmed == exactHeader || (sectionName == "mcp_servers.graf" && trimmed == quotedHeader)
+        }
+    }
+
+    private func isConfigCheckMatched(_ check: AgentConnectorDescriptor.ConfigCheck) -> Bool {
+        switch check {
+        case .none:
+            return false
+        case .jsonMcpServer(let relativePath, let serverKey):
+            return isJsonServerConfigured(relativePath: relativePath, serverKey: serverKey)
+        case .tomlSection(let relativePath, let sectionName):
+            return isTomlSectionConfigured(relativePath: relativePath, sectionName: sectionName)
+        }
     }
 
     private func writePrivateFile(_ data: Data, to fileURL: URL) throws {
@@ -661,14 +729,16 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                 configured = false
                 canAutoLogin = false
                 canDisconnectLocal = false
-            case .localCli(let binaryName, _, let loginArgs, _, _, _, _, _, _):
+            case .localCli(let binaryName, _, let loginArgs, _, _, _, let addPerformsOAuthLogin, let configCheck, _, _, _):
                 installed = resolveBinaryPath(named: binaryName) != nil
-                configured = installed
-                canAutoLogin = loginArgs != nil
-                canDisconnectLocal = installed
+                configured = isConfigCheckMatched(configCheck)
+                canAutoLogin = loginArgs != nil || addPerformsOAuthLogin
+                canDisconnectLocal = configured
             case .jsonConfigMerge(let relativePath, let bundleIds, let appNames, let serverKey, _):
                 let parentPath = jsonConfigURL(relativePath: relativePath).deletingLastPathComponent().path
-                installed = environment.fileExists(parentPath) || environment.isAppInstalled(bundleIds, appNames)
+                installed = environment.fileExists(parentPath)
+                    || environment.isAppInstalled(bundleIds, appNames)
+                    || resolveBinaryPath(named: "agy") != nil
                 configured = isJsonServerConfigured(relativePath: relativePath, serverKey: serverKey)
                 canAutoLogin = false
                 canDisconnectLocal = configured
@@ -716,9 +786,39 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             }
             return await disconnectLocal(descriptor)
 
+        case "open_app":
+            guard let providerId = request.provider,
+                  let descriptor = descriptors.first(where: { $0.id == providerId }) else {
+                return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.unknownApp")]
+            }
+            return openApp(descriptor)
+
         default:
             return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.unsupportedAction")]
         }
+    }
+
+    private func openApp(_ descriptor: AgentConnectorDescriptor) -> [String: Any] {
+        let bundleIds: [String]
+        let appNames: [String]
+        switch descriptor.kind {
+        case .jsonConfigMerge(_, let ids, let names, _, _):
+            bundleIds = ids
+            appNames = names
+        case .ideDeeplink(let ids, let names, _):
+            bundleIds = ids
+            appNames = names
+        case .catalogLink, .localCli:
+            return ["version": 1, "status": "error", "message": GrafL10n.tr("agentBridge.unsupportedAction")]
+        }
+        let opened = environment.openApplication(bundleIds, appNames)
+        return [
+            "version": 1,
+            "status": opened ? "opened" : "error",
+            "message": opened
+                ? GrafL10n.format("agentBridge.appOpened", ["app": descriptor.displayName])
+                : GrafL10n.format("agentBridge.appOpenFailed", ["app": descriptor.displayName]),
+        ]
     }
 
     private func connect(_ descriptor: AgentConnectorDescriptor) async -> [String: Any] {
@@ -754,6 +854,8 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             _,
             let removeArgs,
             let followupMessage,
+            let addPerformsOAuthLogin,
+            let configCheck,
             let fallbackConfigRelativePath,
             let fallbackServerKey,
             let fallbackServerEntry
@@ -778,11 +880,24 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             }
 
             let env = cliProcessEnvironment(binaryPath: binaryPath)
+            let addTimeout: TimeInterval = addPerformsOAuthLogin ? 180 : 15
+            if addPerformsOAuthLogin && isConfigCheckMatched(configCheck) {
+                _ = await environment.processRunner.run(
+                    executablePath: binaryPath,
+                    arguments: removeArgs,
+                    environment: env,
+                    timeoutSeconds: 15,
+                    trackCancellation: true
+                )
+                if operationGeneration != generation {
+                    return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
+                }
+            }
             var addResult = await environment.processRunner.run(
                 executablePath: binaryPath,
                 arguments: addArgs(serverURL),
                 environment: env,
-                timeoutSeconds: 15,
+                timeoutSeconds: addTimeout,
                 trackCancellation: true
             )
             if addResult.cancelled || operationGeneration != generation {
@@ -807,12 +922,19 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                     executablePath: binaryPath,
                     arguments: addArgs(serverURL),
                     environment: env,
-                    timeoutSeconds: 15,
+                    timeoutSeconds: addTimeout,
                     trackCancellation: true
                 )
                 if addResult.cancelled || operationGeneration != generation {
                     return ["version": 1, "status": "cancelled", "message": GrafL10n.tr("agentBridge.cancelled")]
                 }
+            }
+            if addPerformsOAuthLogin && addResult.timedOut {
+                return [
+                    "version": 1,
+                    "status": "error",
+                    "message": GrafL10n.tr("agentBridge.loginTimedOut"),
+                ]
             }
             var addedViaFallback = false
             if addResult.timedOut || addResult.exitCode != 0 {
@@ -832,6 +954,17 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                     "version": 1,
                     "status": "error",
                     "message": GrafL10n.format("agentBridge.addFailed", ["app": descriptor.displayName]),
+                ]
+            }
+
+            if addPerformsOAuthLogin {
+                if operationGeneration == generation {
+                    environment.activateApp()
+                }
+                return [
+                    "version": 1,
+                    "status": "connected",
+                    "message": GrafL10n.format("agentBridge.connected", ["app": descriptor.displayName]),
                 ]
             }
 
@@ -882,7 +1015,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             let ok = upsertJsonServer(
                 relativePath: relativePath,
                 serverKey: serverKey,
-                serverEntry: ["url": serverURL]
+                serverEntry: ["disabled": false, "serverUrl": serverURL]
             )
             return [
                 "version": 1,
@@ -900,7 +1033,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
 
     private func disconnectLocal(_ descriptor: AgentConnectorDescriptor) async -> [String: Any] {
         switch descriptor.kind {
-        case .localCli(let binaryName, _, _, let logoutArgs, let removeArgs, _, let fallbackConfigRelativePath, let fallbackServerKey, _):
+        case .localCli(let binaryName, _, _, let logoutArgs, let removeArgs, _, _, _, let fallbackConfigRelativePath, let fallbackServerKey, _):
             guard let binaryPath = resolveBinaryPath(named: binaryName) else {
                 return ["version": 1, "status": "error", "message": GrafL10n.format("agentBridge.notFound", ["app": descriptor.displayName])]
             }
