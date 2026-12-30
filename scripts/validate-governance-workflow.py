@@ -76,17 +76,12 @@ def validate(path: Path) -> list[str]:
         "GRAF_SKIP_GOVERNANCE_TESTS",
         "needs: scope",
         "name: governance-fast\n    needs: [scope, governance-fast-lane, governance-tests]\n    if: ${{ always() }}",
-        "needs.scope.outputs.text_only != 'false' && format('text-or-unresolved-{0}', github.run_id)",
-        '[[ "$SCOPE_RESULT" == success && ( "$TEXT_ONLY" == true || "$TEXT_ONLY" == false ) ]]',
-        "--reuse-component governance-fast",
+        '[[ "$SCOPE_RESULT" == success ]]',
         "actions: read",
         "retention-days: 90",
-        "if: steps.scope.outputs.text_only == 'true'",
-        "name: graf-code-scope-${{ github.run_id }}-${{ github.run_attempt }}",
-        "path: ${{ runner.temp }}/code-scope.json",
     ):
         if invariant not in text:
-            errors.append(f"missing code/text isolation invariant: {invariant}")
+            errors.append(f"missing governance workflow invariant: {invariant}")
     if re.search(r"(?m)^concurrency:", text):
         errors.append("text events must not enter workflow-level code concurrency")
     if "scripts/validate-pr-metadata.py" in text or "PR_METADATA_OUTCOME" in text:
@@ -110,23 +105,19 @@ def validate(path: Path) -> list[str]:
     if re.search(r"(?mi)^\s*continue-on-error:\s*true\s*$", text):
         errors.append("governance workflow must not make a gate advisory with continue-on-error")
     code_job = text.partition("\n  governance-fast:\n")[2]
-    shared = {"Require valid code scope", "Checkout exact PR SHA", "Resolve event identity", "Verify exact SHA"}
-    for step in re.split(r"(?m)^      - ", code_job)[1:]:
-        name = re.match(r"name: (.+)", step)
-        if name and name.group(1) in shared:
-            continue
-        if name and name.group(1) == "Checkout current workflow tools":
-            if not all(item in step for item in (
-                "if: needs.scope.outputs.text_only == 'true'", "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-                "ref: ${{ github.workflow_sha }}", "path: .ci-tools", "persist-credentials: false",
-                "sparse-checkout-cone-mode: false",
-            )):
-                errors.append("text tools checkout must bind current workflow without entering code scope")
-        elif name and name.group(1) == "Verify existing code proof":
-            if "if: needs.scope.outputs.text_only == 'true'" not in step or "--reuse-component governance-fast" not in step:
-                errors.append("text proof must execute only for verified text scope")
-        elif "needs.scope.outputs.text_only == 'false'" not in step:
-            errors.append("heavy/evidence step must be restricted to code scope")
+    upload_pos = code_job.find("name: Upload metadata-only evidence")
+    for required_step in (
+        "Prepare terminal metadata-only evidence and identity",
+        "Create metadata-only CI receipt",
+        "Validate metadata-only evidence",
+        "Validate metadata-only CI receipt",
+        "Assert mandatory governance outcomes",
+    ):
+        step_pos = code_job.find(f"name: {required_step}")
+        if step_pos < 0:
+            errors.append(f"missing mandatory terminal step: {required_step}")
+        elif upload_pos >= 0 and step_pos > upload_pos:
+            errors.append(f"terminal step must run before artifact upload: {required_step}")
     validator_at = code_job.find("scripts/validate-ci-evidence.py")
     upload_at = code_job.find("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9")
     if validator_at >= 0 and upload_at >= 0 and validator_at > upload_at:

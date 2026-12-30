@@ -20,50 +20,31 @@ jobs:
       macos_required: ${{ steps.scope.outputs.macos_required }}
       macos_scope: ${{ steps.scope.outputs.macos_scope }}
       native_required: ${{ steps.scope.outputs.native_required }}
-      text_only: ${{ steps.scope.outputs.text_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Checkout current workflow tools
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .ci-tools
-          fetch-depth: 1
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            .github/pr-check-policy.json
-          sparse-checkout-cone-mode: false
       - name: Resolve exact scope
         id: scope
         shell: bash
         run: |
           set -euo pipefail
-          python3 .ci-tools/scripts/ci-pr-scope.py "$GITHUB_EVENT_PATH" --event-name pull_request \
+          python3 scripts/ci-pr-scope.py "$GITHUB_EVENT_PATH" --event-name pull_request \
             --result "$RUNNER_TEMP/native-scope.json" > /dev/null
           python3 - "$RUNNER_TEMP/native-scope.json" "$GITHUB_OUTPUT" <<'PY'
           import json, pathlib, sys
           value = json.loads(pathlib.Path(sys.argv[1]).read_text())
           with open(sys.argv[2], "a") as output:
-              for key in ("macos_required", "macos_scope", "native_required", "text_only"):
+              for key in ("macos_required", "macos_scope", "native_required"):
                   output.write(f"{key}={str(value[key]).lower()}\n")
           PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          archive: true
-          name: graf-native-scope-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/native-scope.json
-          if-no-files-found: error
-          retention-days: 90
 
   native:
     name: Swift build and tests
     needs: scope
-    if: needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.text_only == 'false'
+    if: needs.scope.outputs.macos_required == 'true'
     concurrency:
       # Only a real code/base check can cancel another native execution.
       group: graf-macos-code-${{ github.event.pull_request.number }}
@@ -158,43 +139,11 @@ jobs:
           SCOPE_RESULT: ${{ needs.scope.result }}
           NATIVE_REQUIRED: ${{ needs.scope.outputs.macos_required }}
           NATIVE_RESULT: ${{ needs.native.result }}
-          TEXT_ONLY: ${{ needs.scope.outputs.text_only }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$SCOPE_RESULT" == success ]] || exit 1
-          if [[ "$TEXT_ONLY" == false ]]; then
-            case "$NATIVE_REQUIRED:$NATIVE_RESULT" in
-              true:success|false:skipped) exit 0 ;;
-              *) echo "macos-pr: required execution missing or unsuccessful" >&2; exit 1 ;;
-            esac
-          fi
-          [[ "$TEXT_ONLY" == true ]]
-      - name: Checkout exact PR SHA for proof validation
-        if: needs.scope.outputs.text_only == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Checkout current workflow tools
-        if: needs.scope.outputs.text_only == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .ci-tools
-          fetch-depth: 1
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            .github/pr-check-policy.json
-          sparse-checkout-cone-mode: false
-      - name: Verify existing native proof
-        if: needs.scope.outputs.text_only == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python3 -I .ci-tools/scripts/validate-pr-checks.py --repository "$GITHUB_REPOSITORY" \
-            --reuse-component macos-pr --event "$GITHUB_EVENT_PATH" \
-            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --wait-seconds 1980
+          case "$NATIVE_REQUIRED:$NATIVE_RESULT" in
+            true:success|false:skipped) exit 0 ;;
+            *) echo "macos-pr: required execution missing or unsuccessful" >&2; exit 1 ;;
+          esac

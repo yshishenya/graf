@@ -13,18 +13,6 @@ import subprocess
 import sys
 
 
-def text_only(event: dict) -> bool:
-    changes = event.get("changes")
-    return (
-        event.get("action") == "edited"
-        and isinstance(changes, dict) and bool(changes)
-        and set(changes) <= {"title", "body"}
-        and all(isinstance(value, dict) and set(value) == {"from"}
-                and (value["from"] is None or isinstance(value["from"], str))
-                for value in changes.values())
-    )
-
-
 # Release, CI and deploy tooling that the desktop build and its tests never read. The two
 # files below are read by macOS tests, so a change there still runs the macOS job. A test
 # (tests/governance/test_pr_scope.py) scans the Swift sources and fails when they start to
@@ -197,7 +185,6 @@ def resolve(event: dict, event_name: str) -> dict:
         spec_gov.loader.exec_module(mod_gov)
         governance_targets = " ".join(mod_gov.resolve_governance_targets(paths, Path.cwd()))
     result.update(
-        text_only=event_name == "pull_request" and text_only(event),
         macos_required=macos,
         macos_scope=macos_mode,
         windows_required=windows,

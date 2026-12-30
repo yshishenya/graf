@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_id:
-        description: Immutable release-candidate ID from release-candidate.sh
+        description: Immutable release-candidate ID (e.g. rc-sha-<commit>)
         required: true
         type: string
       requested_sha:
