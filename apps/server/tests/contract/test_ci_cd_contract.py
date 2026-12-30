@@ -660,7 +660,7 @@ def test_server_static_checks_precede_tests_and_fail_fast(mode: str, fail_stage:
         (".github/pull_request_template.md", "governance"),
         ("docs/deployments/2brain-rec/release-v1.md", "infra"),
         ("infra/scripts/ci-local.sh", "infra"),
-        (".specify/extensions.yml", "infra"),
+        ("scripts/ship.py", "infra"),
         ("unknown/surface.bin", "unknown"),
     ],
 )
@@ -1051,7 +1051,6 @@ def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
     for command in (
         "PYTHONPATH=src uv run --extra dev ruff check .",
         "python3 -m compileall -q apps/server/src apps/server/tests apps/server/scripts",
-        "python3 scripts/check_spec_kit_governance.py",
         "pytest -q -n 4 tests/governance",
         "from dev_harness.validators import self_test",
         "sh apps/macos/Scripts/validate-no-legacy-audio-driver.sh",
@@ -1514,7 +1513,7 @@ def test_active_documentation_has_no_ambiguous_bare_ci_command() -> None:
         ROOT / "AGENTS.md",
         ROOT / ".github/pull_request_template.md",
         ROOT / "docs/agent-guidance/release-and-validation.md",
-        ROOT / "docs/agent-guidance/spec-kit-flow.md",
+        ROOT / "docs/agent-guidance/development-flow.md",
         ROOT / "infra/scripts/README.md",
     ]
     active.extend(path for path in (ROOT / "README.md", ROOT / "CONTRIBUTING.md") if path.is_file())
@@ -1538,18 +1537,17 @@ def test_active_documentation_matches_bounded_fast_contract() -> None:
 
     assert "always remains bounded" in release_guidance
     assert "never changes to `effective=full`" in operator_readme
-    assert "coverage, next gate, result, duration" in pull_request_template
     assert 'git diff --check "$(git merge-base origin/master HEAD)" HEAD' in quickstart
     assert 'bash -n "$script"' in quickstart
-    flow = (ROOT / "docs/agent-guidance/spec-kit-flow.md").read_text(encoding="utf-8")
-    for lane in ("Active Spec Kit slice", "Significant feature / architecture", "High-risk product area"):
+    flow = (ROOT / "docs/agent-guidance/development-flow.md").read_text(encoding="utf-8")
+    for lane in ("scoped", "high-risk"):
         row = next(line for line in flow.splitlines() if line.startswith(f"| {lane} |"))
         assert "GitHub `governance-fast`" in row
         assert "ci-local.sh --fast" not in row
     assert "then the fast lane before the PR" not in release_guidance
     assert "finish with `infra/scripts/ci-local.sh --fast`" not in release_guidance
     assert "ready slice or PR: required GitHub `governance-fast`" in release_guidance
-    assert all(f"`{name}`" in pull_request_template for name in ("governance-fast", "macos-pr", "pr-metadata"))
+    assert all(f"`{name}`" in pull_request_template for name in ("governance-fast", "macos-pr"))
     assert "только ручная диагностика/offline fallback" in pull_request_template
 
 

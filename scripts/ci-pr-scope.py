@@ -13,18 +13,6 @@ import subprocess
 import sys
 
 
-def text_only(event: dict) -> bool:
-    changes = event.get("changes")
-    return (
-        event.get("action") == "edited"
-        and isinstance(changes, dict) and bool(changes)
-        and set(changes) <= {"title", "body"}
-        and all(isinstance(value, dict) and set(value) == {"from"}
-                and (value["from"] is None or isinstance(value["from"], str))
-                for value in changes.values())
-    )
-
-
 # Release, CI and deploy tooling that the desktop build and its tests never read. The two
 # files below are read by macOS tests, so a change there still runs the macOS job. A test
 # (tests/governance/test_pr_scope.py) scans the Swift sources and fails when they start to
@@ -45,8 +33,6 @@ GOVERNANCE_TEST_PREFIXES = (
     "harness/",
     "tests/governance/",
     "docs/deployments/",
-    ".specify/",
-    ".agents/skills/",
     "specs/249-notification-control-design/",
     "specs/269-dev-storage-hygiene/",
     ".github/",
@@ -56,6 +42,7 @@ GOVERNANCE_TEST_PREFIXES = (
 GOVERNANCE_TEST_FILES = frozenset({
     "infra/docker-compose.yml",
     "AGENTS.md",
+    "docs/agent-guidance/constitution.md",
     "Makefile",
     "pyproject.toml",
 })
@@ -68,7 +55,6 @@ WINDOWS_WORKFLOWS = frozenset({
 })
 NON_MACOS_WORKFLOWS = frozenset({
     ".github/workflows/master-full.yml",
-    ".github/workflows/pr-metadata.yml",
     ".github/workflows/release-full.yml",
     *WINDOWS_WORKFLOWS,
 })
@@ -77,7 +63,6 @@ NON_WINDOWS_WORKFLOWS = frozenset({
     ".github/workflows/macos-diagnostic.yml",
     ".github/workflows/macos-pr.yml",
     ".github/workflows/master-full.yml",
-    ".github/workflows/pr-metadata.yml",
     ".github/workflows/release-full.yml",
 })
 
@@ -87,7 +72,7 @@ def _has_unsafe_path_syntax(path: str) -> bool:
 
 
 def _is_shared_independent(path: str) -> bool:
-    if (path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "CHANGELOG.md"}
+    if (path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "CHANGELOG.md", ".gitattributes"}
             or (path.startswith(("docs/", "specs/")) and path.endswith(".md"))
             or re.fullmatch(r"changes/(?:unreleased|releases/v[^/]+)/F\d+\.yaml", path)):
         return True
@@ -176,7 +161,7 @@ def resolve(event: dict, event_name: str) -> dict:
     if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != head:
         raise ValueError("checkout differs from event head")
     if event_name == "pull_request" and event["pull_request"].get("merged") is True:
-        spec = importlib.util.spec_from_file_location("pr_metadata", Path(__file__).with_name("validate-pr-metadata.py"))
+        spec = importlib.util.spec_from_file_location("pr_git_history", Path(__file__).with_name("pr_git_history.py"))
         metadata = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(metadata)
         # A merged PR's API base can advance; its checked tree and history cannot.
@@ -199,7 +184,6 @@ def resolve(event: dict, event_name: str) -> dict:
         spec_gov.loader.exec_module(mod_gov)
         governance_targets = " ".join(mod_gov.resolve_governance_targets(paths, Path.cwd()))
     result.update(
-        text_only=event_name == "pull_request" and text_only(event),
         macos_required=macos,
         macos_scope=macos_mode,
         windows_required=windows,

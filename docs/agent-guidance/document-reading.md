@@ -13,7 +13,7 @@
 использованием проверь происхождение записи и текущее содержимое, например:
 
 ```sh
-shasum -a 256 .specify/memory/constitution.md docs/prd-voice-layer-final.md docs/current-product-status.md docs/agent-guidance/product-gates.md
+shasum -a 256 docs/agent-guidance/constitution.md docs/prd-voice-layer-final.md docs/current-product-status.md docs/agent-guidance/product-gates.md
 ```
 
 Проверяй также все использованные инструкции, документы активной фичи и

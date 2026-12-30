@@ -172,11 +172,9 @@ def test_build_requires_or_resolves_feature_identity(tmp_path, tmp_path_factory,
     monkeypatch.setattr(dev_harness, "_machine_state_base", lambda: machine)
     monkeypatch.delenv("GRAF_FEATURE_ID", raising=False)
     monkeypatch.setattr(dev_harness, "_repo_root", lambda: tmp_path / "repo")
-    with pytest.raises(dev_harness.HarnessError, match="feature id is required"):
-        run("build", tmp_path, sha="a" * 40, feature_id=None, operator="test", migration_head="dev-head", dry_run=True)
-    pointer = tmp_path / "repo" / ".specify"
-    pointer.mkdir(parents=True)
-    (pointer / "feature.json").write_text(json.dumps({"feature_id": "216"}), encoding="utf-8")
+    default_result = run("build", tmp_path, sha="a" * 40, feature_id=None, operator="test", migration_head="dev-head", dry_run=True)
+    assert default_result["manifest"]["feature_id"] == "scoped"
+    monkeypatch.setenv("GRAF_FEATURE_ID", "216")
     result = run("build", tmp_path, sha="a" * 40, feature_id=None, operator="test", migration_head="dev-head", dry_run=True)
     assert result["manifest"]["feature_id"] == "216"
 
