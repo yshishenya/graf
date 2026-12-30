@@ -2037,6 +2037,12 @@ void testAgentConnectorsBridgeContract() {
         "n1");
     assert(cancel && cancel->request.action == AgentConnectorAction::cancel);
 
+    const auto openApp = parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":11,"request":{"version":1,"nonce":"n1","action":"open_app","provider":"antigravity"}})",
+        "n1");
+    assert(openApp && openApp->request.action == AgentConnectorAction::openApp &&
+           openApp->request.provider == "antigravity");
+
     // Reject wrong nonce, unknown provider, extra fields, wrong handler, bad version.
     assert(!parseAgentConnectorPayload(
         R"({"handler":"grafAgentConnectors","requestId":7,"request":{"version":1,"nonce":"wrong","action":"detect"}})",

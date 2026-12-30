@@ -218,3 +218,29 @@ def test_deletion_report_names_texts_read_by_agents() -> None:
         safe_reason="post_egress_events:share_granted,agent_content_delivered",
     )
     assert "прочитанные ИИ-агентами" in _render_report_artifact_row(row)
+
+
+def test_duplicate_connections_for_same_provider_group_and_revoke_together(graf) -> None:
+    _, tokens_1 = connect(graf, client_name="Codex")
+    _, tokens_2 = connect(graf, client_name="Codex")
+    _sign_in(graf)
+
+    status = graf.client.get("/settings/agents/status")
+    assert status.status_code == 200
+    items = status.json()["connections"]
+    assert len(items) == 1
+    assert items[0]["name"] == "Codex"
+    assert items[0]["provider_id"] == "codex"
+    assert items[0]["device_count"] == 2
+
+    listed = graf.client.get("/settings/agents", headers=HTML)
+    assert listed.status_code == 200
+    assert "2 устр." in listed.text
+    # Подключенная карточка скрыта из нижней витрины «Добавить еще».
+    assert re.search(r'data-agent-provider="codex"[^>]*\bhidden\b', listed.text)
+
+    revoke = re.search(r'action="(/settings/agents/[^"]+/revoke)"', listed.text).group(1)
+    token = {"csrf_token": _field(listed.text, "csrf_token")}
+    assert graf.client.post(revoke, data=token).status_code == 303
+    assert mcp_status(graf, tokens_1["access_token"]) == 401
+    assert mcp_status(graf, tokens_2["access_token"]) == 401

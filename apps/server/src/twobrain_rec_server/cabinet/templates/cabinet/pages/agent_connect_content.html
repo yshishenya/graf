@@ -8,9 +8,12 @@
     {{ ui.settings_header(_("Подключение агента", "Connect AI agent")) }}
     {% if pending %}
     <section class="settings-section agent-consent-section" aria-labelledby="agent-consent-title">
-      <div class="agent-consent-intro">
-        <h2 id="agent-consent-title">{{ _("Разрешить доступ к вашим встречам?", "Allow access to your meetings?") }}</h2>
-        <p class="muted">{{ _("Разрешайте, только если вы сами сейчас подключаете эту программу.", "Only approve if you are connecting this app yourself right now.") }}</p>
+      <div class="agent-consent-hero">
+        {{ agent_icons.provider_icon(matched_provider_id) }}
+        <div class="agent-consent-intro">
+          <h2 id="agent-consent-title">{{ _("Разрешить доступ к вашим встречам?", "Allow access to your meetings?") }}</h2>
+          <p class="muted">{{ _("Разрешайте, только если вы сами сейчас подключаете эту программу.", "Only approve if you are connecting this app yourself right now.") }}</p>
+        </div>
       </div>
 
       <div class="agent-consent-summary">
@@ -33,13 +36,16 @@
         </div>
       </div>
 
-      <ul class="agent-consent-rules">
-        <li>{{ _("Агент увидит все, что вы видите в кабинете: названия, даты, участников, итоги и расшифровки встреч, включая чужие встречи, которыми с вами поделились.", "The agent can read everything visible in your workspace: titles, dates, participants, AI Notes, and transcripts, including meetings shared with you.") }}</li>
-        <li>{{ _("Кроме выбранного пространства он получит встречи, которыми с вами поделились лично, из любых пространств.", "In addition to the selected workspace, it can read meetings shared directly with you from any workspace.") }}</li>
-        <li>{{ _("Тексты будут передаваться в тот ИИ-сервис, которым пользуется эта программа. GRAF не контролирует, где и как долго этот сервис хранит полученные тексты.", "Text will be sent to the AI service used by this app. GRAF does not control where or how long that service retains it.") }}</li>
-        <li>{{ _("Аудио агент не получает и ничего изменить не может.", "The agent never receives audio and cannot modify or delete anything.") }}</li>
-        <li>{{ _("Доступ действует, пока вы его не отключите: «Настройки» → «ИИ-агенты».", "Access remains active until you revoke it in Settings → AI Agents.") }}</li>
-      </ul>
+      <div class="agent-consent-cards">
+        <div class="agent-consent-card">
+          <strong>{{ _("Только чтение встреч и календаря", "Read-only access to meetings & calendar") }}</strong>
+          <p>{{ _("Агент увидит названия, даты, участников, итоги, расшифровки и ближайшие события календаря из выбранного пространства, включая чужие встречи, которыми с вами поделились лично. Аудио агент не получает и ничего изменить или удалить не может.", "The agent can read titles, dates, participants, AI Notes, transcripts, and upcoming calendar events from the selected workspace, including meetings shared directly with you. It never receives audio and cannot modify or delete anything.") }}</p>
+        </div>
+        <div class="agent-consent-card">
+          <strong>{{ _("Передача во внешний ИИ-сервис", "Transfer to external AI service") }}</strong>
+          <p>{{ _("Тексты будут передаваться в тот ИИ-сервис, которым пользуется эта программа. GRAF не контролирует, где и как долго этот сервис хранит полученные тексты.", "Text will be sent to the AI service used by this app. GRAF does not control where or how long that service retains it.") }}</p>
+        </div>
+      </div>
 
       {% if spaces %}
       <form class="settings-confirmation-form agent-consent-form" action="/connect-agent" method="post" data-agent-consent-form>
@@ -47,7 +53,7 @@
         <input type="hidden" name="request" value="{{ pending.id }}">
         {% if spaces|length == 1 %}
         <input type="hidden" name="workspace_id" value="{{ spaces[0].id }}">
-        <p class="agent-consent-workspace">{{ _("Пространство:", "Workspace:") }} <strong>{{ spaces[0].name }}</strong></p>
+        <p class="agent-consent-workspace">{{ _("Пространство:", "Workspace:") }} <strong>{{ spaces[0].name }}</strong> · {{ _("отключить доступ можно в любой момент в «Настройки → ИИ-агенты».", "revoke anytime in Settings → AI Agents.") }}</p>
         {% else %}
         <label class="field-label" for="agent-workspace">{{ _("Пространство", "Workspace") }}</label>
         <select id="agent-workspace" name="workspace_id">
@@ -55,7 +61,7 @@
         </select>
         {% endif %}
         <div class="settings-form-actions">
-          <button class="button primary" type="submit" name="decision" value="allow" data-agent-consent-submit>{{ _("Разрешить", "Allow") }}</button>
+          <button class="button primary" type="submit" name="decision" value="allow" data-agent-consent-submit>{{ _("Разрешить доступ", "Allow access") }}</button>
           <button class="button quiet" type="submit" name="decision" value="deny" data-agent-consent-submit>{{ _("Отмена", "Cancel") }}</button>
         </div>
         {% if is_local_destination %}

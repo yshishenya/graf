@@ -881,6 +881,8 @@ enum GrafL10nCatalog {
         .init(key: "agentBridge.removeFromConfigFailed", ru: "Не удалось удалить запись из настроек {app}.", en: "Couldn't remove GRAF from {app} settings."),
         .init(key: "agentBridge.localCleanupNotNeeded", ru: "Локальная очистка для этой программы не требуется.", en: "Local cleanup isn't needed for this app."),
         .init(key: "agentBridge.unavailableHere", ru: "Подключение ИИ-агентов недоступно на этой странице.", en: "AI agent setup isn't available on this page."),
+        .init(key: "agentBridge.appOpened", ru: "Открыто приложение {app}.", en: "Opened {app}."),
+        .init(key: "agentBridge.appOpenFailed", ru: "Не удалось открыть приложение {app}.", en: "Couldn't open {app}."),
 
         // MARK: - Universal Meeting Detection & Browser Extension Bridge
         .init(key: "meetingDetection.settings.inBrowser", ru: "В браузере", en: "In browser"),

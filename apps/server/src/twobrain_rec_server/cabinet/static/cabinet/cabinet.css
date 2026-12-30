@@ -12973,9 +12973,9 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   border-top: 1px solid var(--line-soft);
 }
 
-/* Настройки ИИ-агентов (MCP) — чистая типографика, иконки и статусы без чипсов */
+/* Настройки ИИ-агентов (MCP) — архитектура в стиле Krisp: Мои подключения + 2-колоночная витрина карточек */
 .agent-page-lead {
-  margin: -14px 0 4px;
+  margin: -14px 0 6px;
   max-width: 640px;
   color: var(--muted);
   font-size: var(--font-size-body-compact);
@@ -12988,60 +12988,122 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   margin-top: 2px;
   font-size: var(--font-size-helper);
 }
-.agent-providers-list,
+.agent-my-section[hidden],
+.agent-connections-list[hidden],
+.agent-pending-local-list[hidden],
+.agent-try-prompt[hidden],
+.agent-more-toggle[hidden],
+.agent-discover-card[hidden],
+.agent-dialog-finish-pane[hidden],
+.agent-dialog-manual-pane[hidden] {
+  display: none;
+}
+
+/* Плашка «Попробуйте спросить» сразу после нового подключения */
+.agent-try-prompt {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line-soft));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.agent-try-prompt__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.agent-try-prompt__head strong {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--text);
+}
+.agent-try-prompt__close {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: 0 0 28px;
+}
+.agent-try-prompt > p {
+  margin: 0;
+  font-size: var(--font-size-helper);
+}
+.agent-try-prompt__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+.agent-try-prompt__sample {
+  font-size: var(--font-size-helper);
+  color: var(--text);
+  font-style: italic;
+}
+
+/* Блок 1: Мои подключения (плоский список с разделителями 1 px) */
+.settings-page--agents .agent-my-section {
+  gap: 0;
+  padding-bottom: 20px;
+}
+.settings-page--agents .agent-my-section .settings-section__heading {
+  margin-bottom: 10px;
+}
 .agent-connections-list {
   display: flex;
   flex-direction: column;
 }
-.settings-page--agents .settings-list-item.agent-provider-row,
-.settings-page--agents .settings-list-item.agent-connection-row {
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px 20px;
-  padding: 16px 0;
+.settings-page--agents .agent-connections-list:not(:empty) + .agent-pending-local-list:not([hidden]) {
+  border-top: 1px solid var(--line-soft);
 }
 .settings-page--agents .settings-list-item.agent-connection-row {
   align-items: center;
-  padding: 13px 0;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.settings-page--agents .settings-list-item.agent-connection-row:last-child {
+  border-bottom: none;
 }
 .agent-provider-row__main {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 14px;
   flex: 1 1 auto;
   min-width: 0;
-}
-.agent-connection-row .agent-provider-row__main {
-  align-items: center;
 }
 .agent-icon-tile {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  margin-top: 1px;
-  border-radius: var(--radius-sm);
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   border: 1px solid var(--line-soft);
   background: var(--surface-2);
   color: var(--text);
 }
 .agent-connection-row .agent-icon-tile {
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
-  margin-top: 0;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
 }
 .agent-icon-tile svg {
-  width: 17px;
-  height: 17px;
-  opacity: 0.88;
+  width: 18px;
+  height: 18px;
+  opacity: 0.9;
 }
 .agent-provider-row__body {
   flex: 1 1 auto;
   min-width: 0;
-  gap: 3px;
+  gap: 2px;
 }
 .agent-provider-row__body .settings-list-item__title {
   font-size: var(--font-size-body);
@@ -13050,14 +13112,14 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 }
 .agent-provider-row__body .settings-list-item__desc {
   font-size: var(--font-size-helper);
-  line-height: 1.5;
+  line-height: 1.45;
   overflow-wrap: break-word;
 }
 .agent-provider-row__head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: 4px 10px;
 }
 .agent-provider-row__actions {
   display: flex;
@@ -13068,25 +13130,159 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   flex: 0 0 auto;
 }
 .settings-page--agents .agent-provider-row__actions .button {
-  min-height: 34px;
-  padding: 0 14px;
+  min-height: 32px;
+  padding: 0 12px;
   white-space: nowrap;
 }
-.settings-page--agents .agent-provider-row__actions .button.primary {
-  min-width: 172px;
-  justify-content: center;
+.settings-page--agents .agent-disconnect-btn {
+  color: var(--red);
+  border-color: transparent;
+  background: transparent;
+}
+.settings-page--agents .agent-disconnect-btn:hover {
+  background: var(--danger-surface);
+  border-color: var(--danger-border);
+}
+.settings-page--agents .agent-finish-btn {
+  min-height: 32px;
 }
 .agent-provider-row__status {
   margin: 4px 0 0;
   font-size: var(--font-size-helper);
 }
 .agent-provider-row__status.is-error {
-  color: var(--danger-text);
+  color: var(--red);
 }
-.agent-provider-row__hint {
-  margin: 6px 0 0;
+
+/* Блок 2: 2-колоночная сетка карточек подключения */
+.agent-discover-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+.agent-more-toggle {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 2px 0;
+  font: inherit;
+  font-size: var(--font-size-helper);
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+}
+.agent-more-toggle:hover {
+  text-decoration: underline;
+}
+.agent-discover-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.agent-discover-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  transition: border-color 0.15s ease;
+}
+.agent-discover-card:hover {
+  border-color: var(--line);
+}
+.agent-discover-card__body {
+  display: grid;
+  gap: 12px;
+}
+.agent-discover-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.agent-card-detected {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.agent-discover-card__copy {
+  display: grid;
+  gap: 4px;
+}
+.agent-discover-card__title {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+.agent-discover-card__desc {
+  margin: 0;
   font-size: var(--font-size-helper);
   line-height: 1.5;
+  color: var(--muted);
+}
+.agent-discover-card__footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-page--agents .agent-card-btn {
+  width: 100%;
+  justify-content: center;
+  min-height: 36px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: var(--font-size-helper);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.settings-page--agents .agent-card-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.settings-page--agents .agent-card-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+.settings-page--agents .agent-card-cancel {
+  flex: 0 0 auto;
+  min-height: 36px;
+}
+
+/* Полоса подключения по адресу MCP (Gemini на сайте, Grok, Raycast, Windsurf и др.) */
+.agent-custom-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-2);
+}
+.agent-custom-strip__copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.agent-custom-strip__copy strong {
+  font-size: var(--font-size-body-compact);
+  font-weight: 600;
+}
+.agent-custom-strip__copy span {
+  font-size: var(--font-size-helper);
+  line-height: 1.45;
 }
 
 /* Спокойные текстовые маркеры статуса и доверия (без овальных чипсов) */
@@ -13108,18 +13304,6 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   border-radius: 50%;
   flex: 0 0 6px;
 }
-.agent-state--connected {
-  color: var(--green);
-}
-.agent-state--connected::before {
-  background: var(--green);
-}
-.agent-state--installed {
-  color: var(--accent);
-}
-.agent-state--installed::before {
-  background: var(--accent);
-}
 .agent-state--pending {
   color: var(--muted);
 }
@@ -13140,7 +13324,8 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   flex: 0 0 13px;
   color: var(--green);
 }
-.agent-trust--verified {
+.agent-trust--verified,
+.agent-trust--domain {
   color: var(--muted);
 }
 .agent-trust--caution {
@@ -13155,7 +13340,7 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   flex: 0 0 6px;
 }
 
-/* Единая компактная строка команды с горизонтальной прокруткой (без разрыва слов) */
+/* Компактная строка команды внутри модального окна */
 .agent-cmd-bar {
   display: flex;
   flex-wrap: nowrap;
@@ -13205,48 +13390,19 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   background: var(--surface-3);
   border-color: var(--line);
 }
-.agent-cmd-bar__copy--compact {
-  min-height: 24px;
-  padding: 0 8px;
-  font-size: 11.5px;
-}
 .agent-cmd-bar > [data-copy-status],
-.agent-followup-cmd > [data-copy-status],
 .agent-snippet-box > [data-copy-status],
-.agent-copy-row > [data-copy-status] {
+.agent-copy-row > [data-copy-status],
+.agent-try-prompt__bar > [data-copy-status] {
   font-size: var(--font-size-helper);
   color: var(--green);
   font-weight: 500;
   padding-inline: 4px;
 }
-.agent-followup-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  margin-top: 8px;
-  font-size: var(--font-size-helper);
-  line-height: 1.5;
-}
-.agent-followup-cmd {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 3px 2px 8px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-xs);
-  background: var(--surface-2);
-}
-.agent-followup-cmd code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  color: var(--text);
-}
 
-/* Вложенные раскрытия инструкций и конфигов */
+/* Раскрытия конфигов и плагинов внутри модальных окон */
 .agent-inline-details {
-  margin-top: 7px;
+  margin-top: 10px;
   width: 100%;
 }
 .agent-inline-details > summary {
@@ -13312,34 +13468,66 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   overflow-x: auto;
   color: var(--text);
 }
-.agent-uninstalled-group,
-.agent-more-providers {
-  margin-top: 8px;
+
+/* Модальные окна подключения */
+.agent-setup-dialog {
+  --settings-dialog-width: 490px;
+}
+.agent-setup-modal__body {
+  display: grid;
+  gap: 10px;
+}
+.agent-setup-hint {
+  margin: 0;
+  font-size: var(--font-size-helper);
+  line-height: 1.5;
+  color: var(--muted);
+}
+.agent-setup-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  font-size: var(--font-size-helper);
+  line-height: 1.55;
+  color: var(--text);
+}
+.agent-quick-guides {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 8px;
+  font-size: var(--font-size-helper);
+  line-height: 1.5;
+  color: var(--muted);
+}
+.agent-quick-guides strong {
+  color: var(--text);
 }
 .agent-manual-label {
   display: block;
-  margin-top: 12px;
+  margin-top: 2px;
 }
 .agent-copy-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 2px;
 }
 .agent-copy-row > input {
   flex: 1 1 260px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 .agent-help-note {
-  margin-top: 10px;
+  margin: 6px 0 0;
   font-size: var(--font-size-helper);
 }
 .agent-footer-note {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: -4px 0 8px;
+  margin: -2px 0 8px;
   font-size: var(--font-size-helper);
   line-height: 1.5;
 }
@@ -13355,9 +13543,15 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 .agent-consent-section {
   gap: 18px;
 }
+.agent-consent-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
 .agent-consent-intro {
   display: grid;
   gap: 4px;
+  min-width: 0;
 }
 .agent-consent-summary {
   display: grid;
@@ -13390,22 +13584,37 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   color: var(--text);
   font-size: var(--font-size-body-compact);
 }
-.agent-consent-rules {
-  margin: 0;
-  padding-left: 18px;
+.agent-consent-cards {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   max-width: 640px;
-  color: var(--text);
-  font-size: var(--font-size-body-compact);
-  line-height: 1.55;
 }
-.agent-consent-rules li::marker {
+.agent-consent-card {
+  display: grid;
+  gap: 4px;
+  padding: 13px 15px;
+  border-radius: var(--radius-compact);
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+}
+.agent-consent-card strong {
+  font-size: var(--font-size-helper);
+  font-weight: 600;
+  color: var(--text);
+}
+.agent-consent-card p {
+  margin: 0;
+  font-size: var(--font-size-helper);
+  line-height: 1.55;
   color: var(--muted);
 }
 .agent-consent-workspace {
-  margin: 0 0 6px;
-  font-size: var(--font-size-body-compact);
+  margin: 0 0 8px;
+  font-size: var(--font-size-helper);
+  color: var(--muted);
+}
+.agent-consent-workspace strong {
+  color: var(--text);
 }
 .agent-consent-local-note {
   display: flex;
@@ -13424,7 +13633,9 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 }
 
 @media (max-width: 620px) {
-  .settings-page--agents .settings-list-item.agent-provider-row,
+  .agent-discover-grid {
+    grid-template-columns: 1fr;
+  }
   .settings-page--agents .settings-list-item.agent-connection-row {
     flex-direction: column;
     align-items: stretch;
@@ -13432,9 +13643,6 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   .agent-provider-row__actions {
     justify-content: flex-start;
     padding-left: 48px;
-  }
-  .settings-page--agents .agent-provider-row__actions .button.primary {
-    min-width: 0;
   }
   .agent-consent-summary__row {
     grid-template-columns: 1fr;

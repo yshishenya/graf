@@ -131,10 +131,10 @@
               <span class="mcp-client-card__sub">Агент OpenAI и каталог плагинов</span>
             </div>
           </div>
-          <p>Для Codex CLI выполните команду ниже. Плагин для каталога ChatGPT проходит проверку OpenAI — пока можно добавить адрес сервера вручную.</p>
+          <p>Для Codex CLI выполните команду ниже (она сама откроет вход в браузере).</p>
           <div class="mcp-code-bar">
-            <code class="mcp-code-bar__code">codex mcp add graf --url {{ server_url }} &amp;&amp; codex mcp login graf</code>
-            <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="codex mcp add graf --url {{ server_url }} && codex mcp login graf" data-mcp-copy-done="Скопировано">Скопировать</button>
+            <code class="mcp-code-bar__code">codex mcp add graf --url {{ server_url }}</code>
+            <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="codex mcp add graf --url {{ server_url }}" data-mcp-copy-done="Скопировано">Скопировать</button>
           </div>
         </li>
 
@@ -144,11 +144,11 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c1.2 4.8 4.2 7.8 9 9-4.8 1.2-7.8 4.2-9 9-1.2-4.8-4.2-7.8-9-9 4.8-1.2 7.8-4.2 9-9z"/></svg>
             </span>
             <div class="mcp-client-card__titles">
-              <h3>Gemini CLI, Antigravity, Raycast и Windsurf</h3>
-              <span class="mcp-client-card__sub">Готовые команды и JSON-конфиги</span>
+              <h3>Gemini, Grok, Antigravity, Raycast и Windsurf</h3>
+              <span class="mcp-client-card__sub">Подключение по адресу и готовые конфиги</span>
             </div>
           </div>
-          <p>Откройте раздел <a href="/settings/agents">Настройки → ИИ-агенты</a> — там собраны готовые команды, расширение Gemini CLI и JSON-фрагменты для вашего аккаунта.</p>
+          <p>Откройте раздел <a href="/settings/agents">Настройки → ИИ-агенты</a> — там собраны инструкции для Google Gemini, Grok, Gemini CLI, Antigravity, Raycast и Windsurf.</p>
           <div class="mcp-client-card__footer">
             <a class="mcp-btn-secondary" href="/settings/agents">Открыть настройки агентов</a>
           </div>
@@ -165,6 +165,10 @@
         <li>
           <code>graf_list_meetings</code>
           <p>Список встреч с фильтрацией по названию и датам.</p>
+        </li>
+        <li>
+          <code>graf_list_upcoming_meetings</code>
+          <p>Ближайшие встречи из подключенного календаря на 1–14 дней (без ссылок и паролей).</p>
         </li>
         <li>
           <code>graf_get_meeting</code>
@@ -273,8 +277,8 @@
               <span class="mcp-client-card__sub">OpenAI Terminal Agent</span>
             </div>
             <div class="mcp-code-bar">
-              <code class="mcp-code-bar__code">codex mcp add graf --url {{ server_url }} &amp;&amp; codex mcp login graf</code>
-              <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="codex mcp add graf --url {{ server_url }} && codex mcp login graf" data-mcp-copy-done="Copied">Copy</button>
+              <code class="mcp-code-bar__code">codex mcp add graf --url {{ server_url }}</code>
+              <button class="mcp-copy-btn" type="button" hidden data-mcp-copy="codex mcp add graf --url {{ server_url }}" data-mcp-copy-done="Copied">Copy</button>
             </div>
           </li>
         </ul>
