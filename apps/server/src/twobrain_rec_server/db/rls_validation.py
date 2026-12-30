@@ -93,6 +93,21 @@ RLS_DIRECT_WORKSPACE_TABLES = frozenset(
         "playback_normalization_jobs",
         "playback_normalization_attempts",
         "playback_backfill_runs",
+        "account_merge_intents",
+        "account_merge_journals",
+        "meeting_comments",
+        "meeting_comment_mentions",
+        "meeting_comment_reactions",
+        "recording_origin_cancellations",
+        "published_meeting_summaries",
+        "summary_delivery_batches",
+        "summary_recipient_deliveries",
+        "summary_email_suppressions",
+        "summary_sharing_preferences",
+        "summary_auto_send_rules",
+        "summary_auto_send_exceptions",
+        "global_meeting_detection_candidates",
+        "global_meeting_detection_candidate_reporters",
     }
 )
 
@@ -150,6 +165,11 @@ RLS_BILLING_TABLES = frozenset(
         "billing_notification_preferences",
         "fair_use_reviews",
         "billing_webhook_events",
+        "billing_storage_price_versions",
+        "billing_storage_entitlement_grants",
+        "billing_purchase_quotes",
+        "billing_acceptance_budgets",
+        "billing_acceptance_reservations",
         "referral_links",
         "referral_attributions",
         "account_closure_requests",
@@ -166,6 +186,26 @@ RLS_AGENT_ACCESS_TABLES = frozenset(
     }
 )
 
+# Analytics consent and activation decision tables protected by Forced RLS (F273).
+RLS_ANALYTICS_CONTROL_TABLES = frozenset(
+    {
+        "product_activation_milestones",
+        "public_analytics_choices",
+    }
+)
+
+# F273 local-access tables that intentionally stay without RLS because
+# product_analytics.restore_replay.check_local_access enforces
+# (relrowsecurity=False, relforcerowsecurity=False, has_select=True, policy_count=0)
+# and handles account-closure / basis-withdrawal purging explicitly.
+RLS_EXPLICIT_UNRESTRICTED_TABLES = frozenset(
+    {
+        "anonymous_page_aggregate_buckets",
+        "client_acquisition_attributes",
+        "public_visit_attributions",
+    }
+)
+
 RLS_COVERED_TABLES = tuple(
     sorted(
         RLS_DIRECT_WORKSPACE_TABLES
@@ -174,6 +214,7 @@ RLS_COVERED_TABLES = tuple(
         | RLS_OPERATOR_TABLES
         | RLS_BILLING_TABLES
         | RLS_AGENT_ACCESS_TABLES
+        | RLS_ANALYTICS_CONTROL_TABLES
     )
 )
 

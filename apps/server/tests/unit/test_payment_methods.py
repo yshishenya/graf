@@ -1,3 +1,5 @@
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -7,7 +9,9 @@ from twobrain_rec_server.billing.entitlements import recurring_actor_matches_cur
 from twobrain_rec_server.billing.payment_methods import (
     BillingEncryptionKeyring,
     PaymentMethodEncryptionError,
+    load_billing_encryption_keyring,
 )
+from twobrain_rec_server.config import Settings
 
 
 def test_payment_method_keyring_writes_current_and_reads_previous_key() -> None:
@@ -85,3 +89,83 @@ def test_recurring_authority_does_not_transfer_to_a_new_workspace_owner() -> Non
         snapshot_actor=None,
         current_owner_id=replacement_owner,
     )
+
+
+def test_load_billing_encryption_keyring_supports_rotation_and_fails_closed(tmp_path: Path) -> None:
+    previous_key = Fernet.generate_key()
+    current_key = Fernet.generate_key()
+    previous_file = tmp_path / "billing-v1.key"
+    current_file = tmp_path / "billing-v2.key"
+    previous_file.write_bytes(previous_key)
+    current_file.write_bytes(current_key)
+
+    default_ring = load_billing_encryption_keyring(
+        SimpleNamespace(credential_encryption_key_file=current_file)
+    )
+    assert default_ring is not None
+    assert default_ring.current_version == "billing-v1"
+    assert set(default_ring.keys) == {"billing-v1"}
+
+    dual_ring = load_billing_encryption_keyring(
+        SimpleNamespace(
+            credential_encryption_key_file=current_file,
+            billing_payment_method_key_version="billing-v2",
+            billing_payment_method_previous_key_file=previous_file,
+            billing_payment_method_previous_key_version="billing-v1",
+        )
+    )
+    assert dual_ring is not None
+    assert dual_ring.current_version == "billing-v2"
+    old_ciphertext = BillingEncryptionKeyring("billing-v1", {"billing-v1": previous_key}).seal(
+        "pm_old_123"
+    ).ciphertext
+    assert dual_ring.open(ciphertext=old_ciphertext, key_version="billing-v1") == "pm_old_123"
+
+    # Missing or unreadable previous key file fails closed.
+    assert (
+        load_billing_encryption_keyring(
+            SimpleNamespace(
+                credential_encryption_key_file=current_file,
+                billing_payment_method_key_version="billing-v2",
+                billing_payment_method_previous_key_file=tmp_path / "missing.key",
+                billing_payment_method_previous_key_version="billing-v1",
+            )
+        )
+        is None
+    )
+
+    # Corrupt previous key file fails closed.
+    corrupt_file = tmp_path / "corrupt.key"
+    corrupt_file.write_text("not-a-fernet-key", encoding="utf-8")
+    assert (
+        load_billing_encryption_keyring(
+            SimpleNamespace(
+                credential_encryption_key_file=current_file,
+                billing_payment_method_key_version="billing-v2",
+                billing_payment_method_previous_key_file=corrupt_file,
+                billing_payment_method_previous_key_version="billing-v1",
+            )
+        )
+        is None
+    )
+
+    # Duplicate version fails closed both in loader and in Settings validation.
+    assert (
+        load_billing_encryption_keyring(
+            SimpleNamespace(
+                credential_encryption_key_file=current_file,
+                billing_payment_method_key_version="billing-v2",
+                billing_payment_method_previous_key_file=previous_file,
+                billing_payment_method_previous_key_version="billing-v2",
+            )
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="must differ"):
+        Settings(
+            billing_payment_method_key_version="billing-v2",
+            billing_payment_method_previous_key_file=previous_file,
+            billing_payment_method_previous_key_version="billing-v2",
+        )
+    with pytest.raises(ValueError, match="billing_payment_method_key_version is invalid"):
+        Settings(billing_payment_method_key_version="bad version!")

@@ -428,8 +428,14 @@ class _EmailLinkTransactionProbe:
 
 class _EmailLinkRequest:
     def __init__(self) -> None:
-        self.url = SimpleNamespace(path="/desktop/settings/account/email-link/verify")
+        self.url = SimpleNamespace(
+            path="/desktop/settings/account/email-link/verify",
+            scheme="https",
+        )
         self.query_params = QueryParams()
+        self.cookies = {"__Host-twobrain_rec_owner_session": "synthetic-cookie"}
+        self.headers = {}
+        self.scope = {}
 
     async def form(self) -> FormData:
         return FormData({

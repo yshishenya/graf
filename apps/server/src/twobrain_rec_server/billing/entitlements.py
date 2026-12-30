@@ -18,8 +18,8 @@ from twobrain_rec_server.billing.catalog import (
 from twobrain_rec_server.billing.events import enqueue_billing_notification
 from twobrain_rec_server.billing.notifications import BillingNotification, payment_success_payload
 from twobrain_rec_server.billing.payment_methods import (
+    BillingEncryptionKeyring,
     SavedPaymentMethod,
-    seal_provider_reference,
     validate_payment_method_key_version,
 )
 from twobrain_rec_server.billing.promotions import redeem_invoice_promo
@@ -146,6 +146,7 @@ async def grant_confirmed_payment(
     saved_payment_method: SavedPaymentMethod | None = None,
     payment_method_key: bytes | None = None,
     payment_method_key_version: str = "billing-v1",
+    payment_method_keyring: BillingEncryptionKeyring | None = None,
     payment_method_label: str | None = None,
     receipt_registration: ReceiptRegistration | None = None,
     receipt_scope: tuple[str, str] | None = None,
@@ -317,9 +318,16 @@ async def grant_confirmed_payment(
         "recurring_authority_version", subscription.recurring_authority_version or 0
     ) == (subscription.recurring_authority_version or 0)
     recurring_actor_matches = recurring_actor_matches and authority_unchanged
+    effective_keyring = payment_method_keyring
+    if effective_keyring is None and payment_method_key is not None:
+        validated_version = validate_payment_method_key_version(payment_method_key_version)
+        effective_keyring = BillingEncryptionKeyring(
+            current_version=validated_version,
+            keys={validated_version: payment_method_key},
+        )
     if (
         saved_payment_method is not None
-        and payment_method_key is not None
+        and effective_keyring is not None
         and recurring_actor_matches
         and snapshot.get("recurring_consent") is True
     ):
@@ -334,14 +342,13 @@ async def grant_confirmed_payment(
         for method in methods:
             method.is_default = False
             method.state = "replaced"
+        sealed_ref = effective_keyring.seal(saved_payment_method.provider_ref)
         db.add(
             BillingPaymentMethod(
                 workspace_id=workspace_id,
                 owner_user_id=owner.user_id,
-                encrypted_provider_ref=seal_provider_reference(
-                    saved_payment_method.provider_ref, payment_method_key
-                ),
-                key_version=validate_payment_method_key_version(payment_method_key_version),
+                encrypted_provider_ref=sealed_ref.ciphertext,
+                key_version=sealed_ref.key_version,
                 kind=saved_payment_method.kind,
                 masked_label=saved_payment_method.masked_label,
                 state="active",
@@ -355,7 +362,7 @@ async def grant_confirmed_payment(
             and recurring_actor_matches
             and recurring_method_confirmed
             and saved_payment_method is not None
-            and payment_method_key is not None
+            and effective_keyring is not None
         )
         subscription.recurring_authority_version = (
             subscription.recurring_authority_version or 0

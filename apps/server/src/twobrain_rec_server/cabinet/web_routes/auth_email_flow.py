@@ -710,6 +710,7 @@ async def consume_email_link_code(
         not principal.auth_via_session
         or principal.session_id is None
         or principal.session_workspace_id != workspace_id
+        or getattr(principal, "session_via_billing_handoff", False)
     ):
         return _email_code_error_response(
             request=request,

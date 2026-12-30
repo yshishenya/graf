@@ -12,6 +12,7 @@ from pydantic import AliasChoices, AnyUrl, Field, PositiveInt, field_validator, 
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 AUTH_SESSION_TTL_SECONDS = 30 * 86_400
+AUTH_SENSITIVE_REAUTH_TTL_SECONDS = 15 * 60
 
 ALLOWED_READINESS_VERDICTS = ("not_ready", "blocked", "infra_smoke_ready")
 FORBIDDEN_READINESS_VERDICTS = (
@@ -261,6 +262,10 @@ class Settings(BaseSettings):
     # beyond the 24-hour hard lifetime, even if deployment env is misconfigured.
     upload_session_ttl_seconds: PositiveInt = Field(default=86_400, le=86_400)
     auth_session_ttl_seconds: PositiveInt = Field(default=AUTH_SESSION_TTL_SECONDS)
+    auth_sensitive_reauth_ttl_seconds: PositiveInt = Field(
+        default=AUTH_SENSITIVE_REAUTH_TTL_SECONDS,
+        le=86_400,
+    )
     web_csrf_secret: str = "twobrain_rec_dev_web_csrf_secret"
     share_identity_hash_secret: str = "twobrain_rec_dev_share_identity_hash_secret"
     share_identity_hash_secret_file: Path | None = None
@@ -296,6 +301,9 @@ class Settings(BaseSettings):
     billing_yookassa_secret_file: Path | None = None
     billing_yookassa_webhook_secret_file: Path | None = None
     billing_referral_secret_file: Path | None = None
+    billing_payment_method_key_version: str = "billing-v1"
+    billing_payment_method_previous_key_file: Path | None = None
+    billing_payment_method_previous_key_version: str = "billing-v1"
     billing_provider_floor_minor: int = 100
     billing_support_email: str | None = None
     # Fiscal receipt mapping is deliberately explicit: an unknown 54-ФЗ/VAT
@@ -361,6 +369,7 @@ class Settings(BaseSettings):
         "web_login_workspace_id",
         "postal_host_header",
         "credential_encryption_key_file",
+        "billing_payment_method_previous_key_file",
         "web_csrf_secret_file",
         "share_identity_hash_secret_file",
         "billing_referral_secret_file",
@@ -700,6 +709,29 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def validate_billing_payment_method_keyring_settings(self) -> "Settings":
+        version_re = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
+        for field_name, version in (
+            ("billing_payment_method_key_version", self.billing_payment_method_key_version),
+            (
+                "billing_payment_method_previous_key_version",
+                self.billing_payment_method_previous_key_version,
+            ),
+        ):
+            if not version_re.fullmatch(version):
+                raise ValueError(f"{field_name} is invalid")
+        if (
+            self.billing_payment_method_previous_key_file is not None
+            and self.billing_payment_method_previous_key_version
+            == self.billing_payment_method_key_version
+        ):
+            raise ValueError(
+                "billing_payment_method_previous_key_version must differ from "
+                "billing_payment_method_key_version when previous key file is configured"
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_billing_safety(self) -> "Settings":
         observation_enabled = (
             self.billing_provider_observation_enabled or self.billing_checkout_enabled
@@ -896,6 +928,7 @@ class Settings(BaseSettings):
             "smoke_credential_file": self.smoke_credential_file,
             "mediascribe_api_key_file": self.mediascribe_api_key_file,
             "credential_encryption_key_file": self.credential_encryption_key_file,
+            "billing_payment_method_previous_key_file": self.billing_payment_method_previous_key_file,
             "share_identity_hash_secret_file": (
                 self.share_identity_hash_secret_file
                 if self.share_external_invitations_enabled
@@ -958,6 +991,20 @@ class Settings(BaseSettings):
             and self.credential_encryption_key_file.read_text(encoding="utf-8").strip() == ""
         ):
             raise ValueError("production credential encryption key file must be non-empty")
+        if self.billing_payment_method_previous_key_file is not None:
+            previous_key_raw = self.billing_payment_method_previous_key_file.read_bytes().strip()
+            if not previous_key_raw:
+                raise ValueError(
+                    "production billing payment method previous key file must be non-empty"
+                )
+            from cryptography.fernet import Fernet
+
+            try:
+                Fernet(previous_key_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "production billing payment method previous key file must contain a valid Fernet key"
+                ) from exc
         if self.share_external_invitations_enabled and (
             self.share_identity_hash_secret_file is None
             or self.share_identity_hash_secret_file.read_text(encoding="utf-8").strip() == ""

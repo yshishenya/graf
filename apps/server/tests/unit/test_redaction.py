@@ -45,3 +45,55 @@ def test_forbidden_evidence_scan_catches_calendar_secret_markers() -> None:
     assert contains_forbidden_evidence_content("app_password: synthetic")
     assert contains_forbidden_evidence_content("raw_event_payload: {...}")
     assert contains_forbidden_evidence_content("passcode: 123456")
+
+
+def test_redacts_billing_sensitive_keys_and_catches_billing_evidence_markers() -> None:
+    redacted = redact_mapping(
+        {
+            "card_number": "4111111111111111",
+            "cvc": "123",
+            "promo_code": "SPRING50",
+            "referral_token": "tok_secret_value",
+            "receipt_contact": "user@example.test",
+            "support_email_body": "private refund message",
+            "raw_webhook": {"event": "payment.succeeded"},
+            "x-billing-webhook-secret": "whsec_synthetic",
+            "safe_state": "pending",
+        }
+    )
+    for key in (
+        "card_number",
+        "cvc",
+        "promo_code",
+        "referral_token",
+        "receipt_contact",
+        "support_email_body",
+        "raw_webhook",
+        "x-billing-webhook-secret",
+    ):
+        assert redacted[key] == "[REDACTED]"
+    assert redacted["safe_state"] == "pending"
+
+    assert contains_forbidden_evidence_content("X-Billing-Webhook-Secret: synthetic")
+    assert contains_forbidden_evidence_content("yookassa_secret=synthetic")
+    assert contains_forbidden_evidence_content("promo_code=SPRING50")
+    assert contains_forbidden_evidence_content("referral_token: synthetic-token")
+    assert contains_forbidden_evidence_content("receipt_contact=user@example.test")
+    assert contains_forbidden_evidence_content("card_pan=4111")
+    assert contains_forbidden_evidence_content("receipt_email=user@example.test")
+    assert contains_forbidden_evidence_content("payment_method_id=pm_123")
+    assert contains_forbidden_evidence_content("raw_webhook={}")
+    assert contains_forbidden_evidence_content("GET /r/r1_synthetic_token_12345")
+    assert contains_forbidden_evidence_content("GET /billing/handoff?state=synthetic_state")
+    assert contains_forbidden_evidence_content("test card 4111 1111 1111 1111")
+    assert contains_forbidden_evidence_content("4111111111111111")
+    assert not contains_forbidden_evidence_content("release sha d5a2b08e6af8281d count 140/143")
+
+    nested = redact_mapping(
+        {
+            "nested_lists": [[{"promo_code": "ABC", "ok": 1}]],
+            "nested_tuples": ({"referral_token": "tok", "ok": 2},),
+        }
+    )
+    assert nested["nested_lists"] == [[{"promo_code": "[REDACTED]", "ok": 1}]]
+    assert nested["nested_tuples"] == ({"referral_token": "[REDACTED]", "ok": 2},)

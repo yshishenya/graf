@@ -26,6 +26,7 @@ from twobrain_rec_server.auth.browser_handoff import (
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
 from twobrain_rec_server.auth.rate_limit import enforce_auth_rate_limits
 from twobrain_rec_server.auth.sessions import (
+    DESKTOP_BILLING_HANDOFF_DEVICE_PREFIX,
     create_login_device,
     hash_token,
     issue_auth_session,
@@ -232,6 +233,10 @@ async def billing_browser_handoff(
         "/login?next=%2Fbilling&error=auth_handoff_invalid",
         status_code=303,
     )
+    fallback.headers["Cache-Control"] = "private, no-store"
+    fallback.headers["Pragma"] = "no-cache"
+    fallback.headers["Referrer-Policy"] = "no-referrer"
+    fallback.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     if db is None:
         return fallback
     key_file = getattr(request.app.state.settings, "credential_encryption_key_file", None)
@@ -340,6 +345,7 @@ async def billing_browser_handoff(
         workspace_id=auth_session.workspace_id,
         user_agent=request.headers.get("user-agent"),
         browser_only=True,
+        public_id_prefix=DESKTOP_BILLING_HANDOFF_DEVICE_PREFIX,
         now=now,
     )
     issued = await issue_auth_session(
@@ -350,6 +356,7 @@ async def billing_browser_handoff(
         provider=auth_session.provider,
         claims_fingerprint=auth_session.claims_fingerprint,
         now=now,
+        issued_at=auth_session.issued_at,
         expires_at=auth_session.expires_at,
     )
     db.add(
@@ -367,6 +374,10 @@ async def billing_browser_handoff(
     callback_state.error_code = None
     await db.commit()
     redirect = RedirectResponse("/billing", status_code=303)
+    redirect.headers["Cache-Control"] = "private, no-store"
+    redirect.headers["Pragma"] = "no-cache"
+    redirect.headers["Referrer-Policy"] = "no-referrer"
+    redirect.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     _set_browser_auth_cookie(
         request,
         redirect,
@@ -4732,6 +4743,12 @@ async def _purchase_error_page(
         active_nav="settings",
         settings_active="billing",
         csrf_token=_csrf_token_for_principal(request, principal, tenant_scope=tenant_scope),
+        product_analytics_provider=build_request_browser_provider_context(
+            request,
+            "billing_checkout",
+            principal=principal,
+            tenant_scope=tenant_scope,
+        ),
         content_template="cabinet/pages/billing_purchase_content.html",
         support_email=request.app.state.settings.billing_support_email,
         purchase=None,
@@ -4756,6 +4773,12 @@ async def _render_purchase_quote(request, tenant_scope, principal, db, bound_quo
         active_nav="settings",
         settings_active="billing",
         csrf_token=_csrf_token_for_principal(request, principal, tenant_scope=tenant_scope),
+        product_analytics_provider=build_request_browser_provider_context(
+            request,
+            "billing_checkout",
+            principal=principal,
+            tenant_scope=tenant_scope,
+        ),
         content_template="cabinet/pages/billing_purchase_content.html",
         support_email=request.app.state.settings.billing_support_email,
         purchase_error=None,
@@ -5407,9 +5430,10 @@ async def confirm_billing_purchase(
             )
         provider_ref = None
         if bound.purpose == "early_renewal":
+            from twobrain_rec_server.billing.audit import metadata_only
             from twobrain_rec_server.billing.payment_methods import (
-                open_provider_reference,
-                read_billing_encryption_key,
+                PaymentMethodEncryptionError,
+                load_billing_encryption_keyring,
             )
 
             method = await db.scalar(
@@ -5424,10 +5448,43 @@ async def confirm_billing_purchase(
                 )
                 .with_for_update()
             )
-            key = read_billing_encryption_key(settings.credential_encryption_key_file)
-            if method is None or key is None or method.key_version != "billing-v1":
+            keyring = load_billing_encryption_keyring(settings)
+            if method is None or keyring is None:
                 raise PurchaseError(t("Сохраненная карта недоступна", "Saved card is unavailable"))
-            provider_ref = open_provider_reference(method.encrypted_provider_ref, key)
+            try:
+                provider_ref = keyring.open(
+                    ciphertext=method.encrypted_provider_ref,
+                    key_version=method.key_version,
+                )
+            except PaymentMethodEncryptionError as exc:
+                raise PurchaseError(
+                    t("Сохраненная карта недоступна", "Saved card is unavailable")
+                ) from exc
+            if method.key_version != keyring.current_version:
+                previous_version = method.key_version
+                rotated = keyring.rotate(
+                    ciphertext=method.encrypted_provider_ref,
+                    key_version=previous_version,
+                )
+                method.encrypted_provider_ref = rotated.ciphertext
+                method.key_version = rotated.key_version
+                db.add(
+                    BillingAuditEvent(
+                        workspace_id=tenant_scope.workspace_id,
+                        actor_user_id=principal.user_id,
+                        action="payment_method.rotate_encryption_key",
+                        target_kind="billing_payment_method",
+                        target_ref=str(method.id),
+                        outcome="rotated",
+                        reason_code="key_version_rotated",
+                        metadata_json=metadata_only(
+                            {
+                                "from_key_version": previous_version,
+                                "to_key_version": rotated.key_version,
+                            }
+                        ),
+                    )
+                )
         planned_fields = _planned_service_snapshot_fields(
             now=now, subscription=subscription, cycle=value["cycle"],
             segments=value.get("storage_segments"),

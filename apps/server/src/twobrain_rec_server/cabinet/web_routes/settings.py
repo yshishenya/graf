@@ -23,6 +23,7 @@ from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
 from twobrain_rec_server.auth.dependencies import (
     auth_session_cookie_name,
     auth_session_cookie_secure,
+    has_recent_interactive_web_session,
     is_web_cookie_session,
 )
 from twobrain_rec_server.auth.provider_links import (
@@ -342,7 +343,12 @@ async def _start_email_link(
             f"{prefix}/settings/account?provider_link=provider_link_unavailable{return_query}",
             status_code=303,
         )
-    if not principal.auth_via_session or principal.session_id is None:
+    if (
+        not principal.auth_via_session
+        or principal.session_id is None
+        or not is_web_cookie_session(request)
+        or getattr(principal, "session_via_billing_handoff", False)
+    ):
         return RedirectResponse(
             f"{prefix}/settings/account?provider_link=reauth_required{return_query}",
             status_code=303,
@@ -523,7 +529,12 @@ async def _verify_email_link(
             f"{prefix}/settings/account?provider_link=provider_link_unavailable{return_query}",
             status_code=303,
         )
-    if not principal.auth_via_session or principal.session_id is None:
+    if (
+        not principal.auth_via_session
+        or principal.session_id is None
+        or not is_web_cookie_session(request)
+        or getattr(principal, "session_via_billing_handoff", False)
+    ):
         return RedirectResponse(
             f"{prefix}/settings/account?provider_link=reauth_required{return_query}",
             status_code=303,
@@ -1272,7 +1283,7 @@ async def _unlink_provider_action(
     embedded: bool,
 ) -> RedirectResponse:
     result_path = f"{'/desktop' if embedded else ''}/settings/account?provider_unlink="
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if not has_recent_interactive_web_session(request, principal):
         return RedirectResponse(
             result_path + "reauth_required",
             status_code=303,
@@ -1378,7 +1389,7 @@ async def _session_revoke_action(
     session_id: UUID | None = None,
 ) -> HTMLResponse:
     base = f"{'/desktop' if embedded else ''}/settings/account"
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if not has_recent_interactive_web_session(request, principal):
         return RedirectResponse(base + "?session=reauth_required", status_code=303)
     if db is None:
         return RedirectResponse(base + "?session=failed", status_code=303)
@@ -1532,7 +1543,14 @@ async def _account_close_action(
         raise ProblemDetail(
             status=503, code="cabinet_store_unavailable", title="Cabinet store unavailable"
         )
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    reauth_ok = (
+        principal.auth_via_session
+        and is_web_cookie_session(request)
+        and not getattr(principal, "session_via_billing_handoff", False)
+        if cancel
+        else has_recent_interactive_web_session(request, principal)
+    )
+    if not reauth_ok:
         return RedirectResponse(
             (
                 "/desktop/settings/account"
@@ -1666,7 +1684,7 @@ async def revoke_other_settings_devices(
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession | None = WebDbDependency,
 ) -> RedirectResponse:
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if not has_recent_interactive_web_session(request, principal):
         return RedirectResponse("/settings/account?device_revoke=reauth_required", status_code=303)
     if db is None:
         raise ProblemDetail(
@@ -1688,7 +1706,7 @@ async def revoke_settings_device(
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession | None = WebDbDependency,
 ) -> RedirectResponse:
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if not has_recent_interactive_web_session(request, principal):
         return RedirectResponse("/settings/account?device_revoke=reauth_required", status_code=303)
     if db is None:
         raise ProblemDetail(
@@ -1892,7 +1910,7 @@ async def revoke_other_embedded_settings_devices(
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession | None = WebDbDependency,
 ) -> RedirectResponse:
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if not has_recent_interactive_web_session(request, principal):
         return RedirectResponse(
             "/desktop/settings/account?device_revoke=reauth_required", status_code=303
         )
@@ -1918,7 +1936,7 @@ async def revoke_embedded_settings_device(
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession | None = WebDbDependency,
 ) -> RedirectResponse:
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if not has_recent_interactive_web_session(request, principal):
         return RedirectResponse(
             "/desktop/settings/account?device_revoke=reauth_required", status_code=303
         )

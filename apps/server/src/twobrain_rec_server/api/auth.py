@@ -26,6 +26,8 @@ from twobrain_rec_server.auth.context import AuthenticatedPrincipal
 from twobrain_rec_server.auth.dependencies import (
     AUTH_SESSION_COOKIE_NAME,
     PrincipalDependency,
+    has_recent_interactive_web_session,
+    is_web_cookie_session,
     require_web_csrf,
 )
 from twobrain_rec_server.auth.policy import (
@@ -1808,6 +1810,14 @@ async def revoke_device(
             title="Authentication DB dependency unavailable",
         )
     workspace_id = _parse_workspace_id(x_workspace_id)
+    if getattr(principal, "session_via_billing_handoff", False) or (
+        is_web_cookie_session(request) and not has_recent_interactive_web_session(request, principal)
+    ):
+        raise ProblemDetail(
+            status=403,
+            code="reauth_required",
+            title="Fresh interactive sign-in required",
+        )
     _, actor_membership = await _require_active_customer_membership(
         db,
         request=request,

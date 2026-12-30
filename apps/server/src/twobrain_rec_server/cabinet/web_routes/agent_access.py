@@ -49,7 +49,11 @@ WorkspaceForm = Form(default=None)
 
 def _require_site_session(request: Request, principal: AuthenticatedPrincipal) -> None:
     """Access is granted or withdrawn only by the person in their own browser session."""
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if (
+        not principal.auth_via_session
+        or not is_web_cookie_session(request)
+        or getattr(principal, "session_via_billing_handoff", False)
+    ):
         raise ProblemDetail(
             status=403,
             code="agent_consent_session_required",

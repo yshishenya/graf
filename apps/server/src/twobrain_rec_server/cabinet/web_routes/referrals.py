@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import InterfaceError, OperationalError
@@ -378,10 +378,27 @@ def _referral_landing_html(
     )
 
 
+def _apply_referral_privacy_headers(response: HTMLResponse) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+
+
+def _clear_referral_cookie(response: Response) -> None:
+    response.delete_cookie(
+        "graf_referral_token",
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+
+
 @router.get("/referral/skip", include_in_schema=False)
 async def referral_landing_skip() -> RedirectResponse:
     response = RedirectResponse("/sign-up?next=/meetings", status_code=303)
-    response.delete_cookie("graf_referral_token", path="/", secure=True, httponly=True, samesite="lax")
+    _clear_referral_cookie(response)
     return response
 
 
@@ -399,9 +416,8 @@ async def referral_landing(
             ),
             status_code=410,
         )
-        response.delete_cookie("graf_referral_token")
-        response.headers["Cache-Control"] = "private, no-store"
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        _clear_referral_cookie(response)
+        _apply_referral_privacy_headers(response)
         return response
     try:
         normalized_token = validate_referral_token(token)
@@ -413,7 +429,8 @@ async def referral_landing(
             ),
             status_code=410,
         )
-        response.delete_cookie("graf_referral_token")
+        _clear_referral_cookie(response)
+        _apply_referral_privacy_headers(response)
         return response
     link = None
     if db is not None:
@@ -441,9 +458,8 @@ async def referral_landing(
             ),
             status_code=503,
         )
-        response.delete_cookie("graf_referral_token")
         response.headers["Retry-After"] = "60"
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        _apply_referral_privacy_headers(response)
         return response
     if link is None:
         response = cabinet_html_response(
@@ -453,9 +469,8 @@ async def referral_landing(
             ),
             status_code=410,
         )
-        response.delete_cookie("graf_referral_token")
-        response.headers["Cache-Control"] = "private, no-store"
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        _clear_referral_cookie(response)
+        _apply_referral_privacy_headers(response)
         return response
     response = cabinet_html_response(
         _referral_landing_html(
@@ -492,8 +507,6 @@ async def referral_landing(
             # turn an otherwise valid invitation into a 500.
             existing_valid = False
     if not existing_valid:
-        if existing_cookie:
-            response.delete_cookie("graf_referral_token")
         max_age = max(1, int((link.expires_at - datetime.now(UTC)).total_seconds())) if link.expires_at else 30 * 86400
         response.set_cookie(
             "graf_referral_token",
@@ -503,10 +516,7 @@ async def referral_landing(
             samesite="lax",
             secure=True,
         )
-    response.headers["Cache-Control"] = "private, no-store"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    _apply_referral_privacy_headers(response)
     return response
 
 

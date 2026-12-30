@@ -11,9 +11,11 @@ from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth.account_closure import ensure_account_membership_activation_allowed
 from twobrain_rec_server.auth.audit import write_onboarding_audit_event
 from twobrain_rec_server.auth.sessions import (
+    DESKTOP_BILLING_HANDOFF_DEVICE_PREFIX,
     IssuedAuthSession,
     create_login_device,
     fingerprint_identity,
+    is_billing_handoff_device,
     is_session_token_valid,
     issue_auth_session,
     resolve_session_device,
@@ -391,6 +393,11 @@ async def activate_workspace_session(
         metadata=metadata,
         workspace_id=target.id,
         user_id=user_id,
+        public_id_prefix=(
+            DESKTOP_BILLING_HANDOFF_DEVICE_PREFIX
+            if is_billing_handoff_device(current_device)
+            else "login"
+        ),
     )
     issued = await issue_auth_session(
         db,
@@ -399,6 +406,7 @@ async def activate_workspace_session(
         device_id=device.id,
         provider=current_session.provider,
         claims_fingerprint=replacement_fingerprint,
+        issued_at=current_session.issued_at,
         expires_at=source_expiry,
     )
     db.add(

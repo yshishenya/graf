@@ -208,7 +208,11 @@ async def create_link_intent(
     provider: str,
     callback_state: AuthCallbackState,
 ) -> WorkspaceProviderLinkState:
-    if not principal.auth_via_session or principal.session_id is None:
+    if (
+        not principal.auth_via_session
+        or principal.session_id is None
+        or getattr(principal, "session_via_billing_handoff", False)
+    ):
         raise ProviderLinkError("provider_link_session_required")
     if (
         workspace_id not in principal.workspace_ids
@@ -342,7 +346,11 @@ async def confirm_provider_link(
     link_state_id: UUID,
     now: datetime | None = None,
 ) -> ConfirmedProviderLink:
-    if not principal.auth_via_session or principal.session_id is None:
+    if (
+        not principal.auth_via_session
+        or principal.session_id is None
+        or getattr(principal, "session_via_billing_handoff", False)
+    ):
         raise ProviderLinkError("provider_link_session_required")
     if principal.session_workspace_id is None:
         raise ProviderLinkError("workspace_scope_denied")

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -132,3 +132,33 @@ def read_billing_encryption_key(path: Path | None) -> bytes | None:
     except (OSError, ValueError):
         return None
     return key
+
+
+def load_billing_encryption_keyring(
+    settings: object,
+    *,
+    key_reader: Callable[[Path | None], bytes | None] = read_billing_encryption_key,
+) -> BillingEncryptionKeyring | None:
+    current_key = key_reader(getattr(settings, "credential_encryption_key_file", None))
+    if current_key is None:
+        return None
+    current_version = (
+        getattr(settings, "billing_payment_method_key_version", "billing-v1") or "billing-v1"
+    )
+    keys: dict[str, bytes] = {current_version: current_key}
+    previous_path = getattr(settings, "billing_payment_method_previous_key_file", None)
+    previous_version = (
+        getattr(settings, "billing_payment_method_previous_key_version", "billing-v1")
+        or "billing-v1"
+    )
+    if previous_path is not None:
+        if previous_version == current_version:
+            return None
+        previous_key = key_reader(previous_path)
+        if previous_key is None:
+            return None
+        keys[previous_version] = previous_key
+    try:
+        return BillingEncryptionKeyring(current_version=current_version, keys=keys)
+    except PaymentMethodEncryptionError:
+        return None

@@ -1143,3 +1143,175 @@ def test_expired_unknown_v2_renewal_blocks_new_money_and_recovers_late_success(
     test_confirmed_renewal_is_atomic_and_replay_safe(
         client, monkeypatch, tmp_path, path="poll", attempt=1, status="pending", purchase_schema=2
     )
+
+
+def test_renewal_charge_rotates_saved_payment_method_key_in_place(
+    client, monkeypatch, tmp_path: Path
+) -> None:
+    from twobrain_rec_server.billing import renewal_charge
+    from twobrain_rec_server.billing.payment_methods import BillingEncryptionKeyring
+    from twobrain_rec_server.billing.purchases import (
+        compose_personal_catalog,
+        storage_price_snapshot,
+    )
+    from twobrain_rec_server.db.models import BillingAuditEvent
+
+    _configure_billing(client, tmp_path)
+    _approved_month_catalog(client)
+    workspace_id, _ = _prepare_owner_session(client)
+    old_key = Fernet.generate_key()
+    new_key = Fernet.generate_key()
+    old_key_file = tmp_path / "billing-v1.key"
+    new_key_file = tmp_path / "billing-v2.key"
+    old_key_file.write_bytes(old_key)
+    new_key_file.write_bytes(new_key)
+
+    settings = client.app.state.settings
+    settings.credential_encryption_key_file = new_key_file
+    settings.billing_payment_method_key_version = "billing-v2"
+    settings.billing_payment_method_previous_key_file = old_key_file
+    settings.billing_payment_method_previous_key_version = "billing-v1"
+
+    old_sealed = BillingEncryptionKeyring("billing-v1", {"billing-v1": old_key}).seal(
+        "pm_rotate_runtime_123"
+    )
+    now = datetime.now(UTC)
+    paid_through = now + timedelta(hours=71)
+    operation_id = uuid4()
+    invoice_id = uuid4()
+    method_id = uuid4()
+    sent_payloads: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST" and request.url.path == "/v3/payments"
+        payload = json.loads(request.content)
+        sent_payloads.append(payload)
+        return httpx.Response(
+            200,
+            json=dict(
+                payload,
+                id="pay-rotated-1",
+                status="pending",
+                created_at=now.isoformat(),
+                recipient={"account_id": "shop-money-path"},
+            ),
+        )
+
+    monkeypatch.setattr(
+        renewal_charge,
+        "YooKassaClient",
+        lambda cfg: YooKassaClient(cfg, transport=httpx.MockTransport(handle)),
+    )
+
+    async def seed_and_charge() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            base_catalog = await renewal_charge._approved_catalog(db, cycle="month", now=now)
+            assert base_catalog is not None
+            subscription = WorkspaceSubscription(
+                workspace_id=workspace_id,
+                billing_owner_id=USER_ID,
+                state="personal",
+                plan_code="personal",
+                cycle="month",
+                paid_through=paid_through,
+                capacity_bytes=5_000_000_000,
+                recurring_allowed=True,
+                recurring_authority_version=2,
+                storage_price_consents={"base:month": base_catalog.as_dict()},
+            )
+            current_catalog, current_storage = await compose_personal_catalog(
+                db, base=base_catalog, subscription=subscription, now=now
+            )
+            if current_storage is not None:
+                snap = storage_price_snapshot(current_storage)
+                subscription.storage_price_consents[
+                    f"{current_storage.capacity_bytes}:{current_storage.cycle}"
+                ] = snap
+            db.add(subscription)
+            db.add(
+                BillingPaymentMethod(
+                    id=method_id,
+                    workspace_id=workspace_id,
+                    owner_user_id=USER_ID,
+                    encrypted_provider_ref=old_sealed.ciphertext,
+                    key_version="billing-v1",
+                    kind="bank_card",
+                    masked_label="•••• 4242",
+                    state="active",
+                    is_default=True,
+                    verified_at=now - timedelta(days=30),
+                )
+            )
+            db.add(
+                BillingOperation(
+                    id=operation_id,
+                    workspace_id=workspace_id,
+                    kind="renewal",
+                    idempotency_key=f"renewal-rotate:{operation_id}",
+                    state="scheduled",
+                    provider_key_expires_at=now + timedelta(hours=24),
+                    request_snapshot={
+                        "plan_code": "personal",
+                        "cycle": "month",
+                        "billing_actor_user_id": str(USER_ID),
+                        "paid_through_at": paid_through.isoformat(),
+                        "recurring_authority_version": 2,
+                        "renewal_attempt": 1,
+                        "catalog_snapshot": current_catalog.as_dict(),
+                        "storage_price_snapshot": storage_price_snapshot(current_storage),
+                    },
+                )
+            )
+            await db.flush()
+            db.add(
+                BillingInvoice(
+                    id=invoice_id,
+                    workspace_id=workspace_id,
+                    operation_id=operation_id,
+                    safe_number="INV-ROTATE-1",
+                    amount_minor=current_catalog.amount_minor,
+                    currency="RUB",
+                    status="pending",
+                    receipt_contact_snapshot=RECEIPT_EMAIL,
+                )
+            )
+            await db.commit()
+
+        async with client.app_state["sessionmaker"]() as db:
+            result = await renewal_charge.charge_renewal_operation(
+                db,
+                settings,
+                operation_id=operation_id,
+                workspace_id=workspace_id,
+                now=now,
+            )
+            assert result.status == "sent"
+            assert result.provider_id == "pay-rotated-1"
+
+        async with client.app_state["sessionmaker"]() as db:
+            method = await db.get(BillingPaymentMethod, method_id)
+            assert method is not None
+            assert method.key_version == "billing-v2"
+            assert method.encrypted_provider_ref != old_sealed.ciphertext
+            assert (
+                BillingEncryptionKeyring("billing-v2", {"billing-v2": new_key}).open(
+                    ciphertext=method.encrypted_provider_ref,
+                    key_version="billing-v2",
+                )
+                == "pm_rotate_runtime_123"
+            )
+            audit = await db.scalar(
+                select(BillingAuditEvent).where(
+                    BillingAuditEvent.workspace_id == workspace_id,
+                    BillingAuditEvent.action == "payment_method.rotate_encryption_key",
+                )
+            )
+            assert audit is not None
+            assert audit.metadata_json == {
+                "from_key_version": "billing-v1",
+                "to_key_version": "billing-v2",
+            }
+
+    asyncio.run(seed_and_charge())
+    assert len(sent_payloads) == 1
+    assert sent_payloads[0]["payment_method_id"] == "pm_rotate_runtime_123"

@@ -179,6 +179,40 @@ Use this file with `.specify/memory/constitution.md`,
 - High-risk UX includes tray/widget, onboarding, deletion, admin policy,
   accessibility, localization, and unavailable/degraded states.
 
+## Billing, Account, And Redaction Boundaries
+
+- Browser and desktop clients are untrusted for money, role, promo, referral,
+  and entitlement decisions; amounts, eligibility, catalog prices, and
+  entitlements are always computed and persisted server-side.
+- YooKassa API, webhook, and referral secrets stay server-side only (mounted
+  read-only only into `rec-api`, `rec-processing-worker`, and `rec-maintenance`,
+  never into clients, logs, audit rows, or evidence). Saved payment methods
+  store only Fernet-sealed opaque references and masked `•••• 1234` labels.
+- GRAF exposes no product refund mutation or support-correspondence store;
+  refunds remain an external email/backoffice process (`mailto:` with safe
+  invoice reference only).
+- Webhook ingress is fail-closed on dedicated `:8443` TLS with YooKassa CIDR
+  allowlist, 256 KiB bounded body streaming, explicit `test|production`
+  environment match, and proxy-overwritten `X-Billing-Webhook-Secret`; raw
+  webhook bodies are never persisted or logged.
+- Financial and account-billing pages fail closed for third-party browser
+  analytics (PostHog autocapture/replay and Yandex/Webvisor disabled, shell
+  masking attributes present). Secret-bearing URLs (`/r/{token}`,
+  `/referral/{token}`, `/billing/handoff`, share links) must not leak tokens or
+  query parameters into application or reverse-proxy logs and must emit
+  `Cache-Control: private, no-store`, `Pragma: no-cache`,
+  `Referrer-Policy: no-referrer`, and `X-Robots-Tag: noindex, nofollow, noarchive`.
+- Structured logs, billing audit metadata, analytics guards, and evidence
+  scanners must redact or reject PAN/CVC, provider secrets, raw webhooks,
+  receipt contacts, promo codes, referral tokens, support email bodies, and
+  private meeting content.
+- Every billing and account-closure table must remain in the forced PostgreSQL
+  RLS inventory (`RLS_BILLING_TABLES` / `RLS_COVERED_TABLES`) with verified
+  same-tenant, cross-tenant, and non-bypass app/maintenance role checks.
+- Every billing, referral, fair-use, and destructive account mutation requires
+  CSRF protection and current workspace/owner authorization; destructive
+  browser account actions additionally require a cookie-only browser session.
+
 ## Deployment
 
 - MVP server target is `2brain.dev` with public URL

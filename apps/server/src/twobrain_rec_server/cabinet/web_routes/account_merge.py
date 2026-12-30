@@ -22,6 +22,7 @@ from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
 from twobrain_rec_server.auth.dependencies import (
     auth_session_cookie_name,
     auth_session_cookie_secure,
+    has_recent_interactive_web_session,
     is_web_cookie_session,
 )
 from twobrain_rec_server.auth.redirects import safe_account_link_return_path
@@ -549,7 +550,7 @@ async def _confirm(
         safe_account_link_return_path(request.query_params.get("next"))
         if len(request.query_params.getlist("next")) == 1 else None
     )
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if not has_recent_interactive_web_session(request, principal):
         return _account_settings_redirect(request, embedded=embedded, result="reauth_required")
     if db is None:
         return _account_settings_redirect(request, embedded=embedded, result="provider_link_unavailable")
@@ -675,7 +676,11 @@ async def cancel_account_merge(
     db: AsyncSession | None = WebDbDependency,
 ) -> RedirectResponse:
     embedded = _embedded(request)
-    if not principal.auth_via_session or not is_web_cookie_session(request):
+    if (
+        not principal.auth_via_session
+        or not is_web_cookie_session(request)
+        or getattr(principal, "session_via_billing_handoff", False)
+    ):
         return _account_settings_redirect(request, embedded=embedded, result="reauth_required")
     if db is None:
         return _account_settings_redirect(request, embedded=embedded, result="provider_link_unavailable")

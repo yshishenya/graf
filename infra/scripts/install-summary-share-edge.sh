@@ -42,8 +42,10 @@ from pathlib import Path
 live=Path(sys.argv[1]).read_text();target=Path(sys.argv[2]).read_text()
 if live.strip()==target.strip():
  sys.exit(0)
-target=re.sub(r'    location ~ \^/\(api/v1/cabinet/\(public-shares.*?\n    }\n\n','',target,flags=re.S)
-if live.strip()!=target.strip():
+owned=r'    location ~ \^/(?:\(\?:)*\(?api/v1/cabinet/\((?:\?:)?public-shares.*?\n    }\n\n'
+live_stripped=re.sub(owned,'',live,flags=re.S)
+target_stripped=re.sub(owned,'',target,flags=re.S)
+if live_stripped.strip()!=target_stripped.strip():
  raise SystemExit('summary_share_edge=live_site_drift; inspect before installation')
 PY
 rollback() {

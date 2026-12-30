@@ -107,6 +107,21 @@ Tables:
 - `playback_normalization_attempts`
 - `playback_backfill_runs`
 - `meeting_speaker_names`
+- `account_merge_intents` (также точный proof-bound контекст `account_merge` из `0076_account_linking_rls`)
+- `account_merge_journals` (также точный proof-bound контекст `account_merge` из `0076_account_linking_rls`)
+- `meeting_comments`
+- `meeting_comment_mentions`
+- `meeting_comment_reactions`
+- `recording_origin_cancellations` (владелец: неизменяемые `SELECT`/`INSERT`, без `UPDATE`/`DELETE`)
+- `published_meeting_summaries`
+- `summary_delivery_batches`
+- `summary_recipient_deliveries`
+- `summary_email_suppressions`
+- `summary_sharing_preferences`
+- `summary_auto_send_rules`
+- `summary_auto_send_exceptions`
+- `global_meeting_detection_candidates` (`request`/`worker` чтение и запись, `DELETE` только при `rec_maintenance_allowed()`)
+- `global_meeting_detection_candidate_reporters`
 
 ## Billing And Account Tables
 
@@ -148,8 +163,9 @@ cross this policy boundary.
 Controlled global tables are also covered:
 
 - `billing_plan_versions`
-- `billing_launch_gates`
 - `promotion_campaigns`
+
+(`billing_launch_gates` was removed by Feature 199 / migration `0079_remove_billing_launch_gates`.)
 
 They permit only the documented request/worker or approved maintenance
 contexts; they never provide an end-user mutation path for provider secrets or
@@ -337,3 +353,43 @@ FORCE RLS сохраняется; downgrade0112 удаляет только до
 чужие строки. Поэтому триггер на время своего изменения называет участника в
 `app.agent_ended_membership`, и две политики `agent_connections_membership_end*`
 открывают только его строки, только внутри триггера и только для отзыва.
+
+## F278: покупки хранилища, квоты и бюджет приёмки
+
+Миграция `0100_billing_purchases` включает и принудительно применяет RLS для пяти
+таблиц биллинга:
+
+- `billing_storage_price_versions` — глобальный каталог тарифов хранилища:
+  чтение в контекстах `request`/`worker` или `maintenance`, запись только при
+  `rec_maintenance_allowed()`;
+- `billing_storage_entitlement_grants`, `billing_purchase_quotes`,
+  `billing_acceptance_budgets`, `billing_acceptance_reservations` — строгая
+  изоляция по `workspace_id = rec_current_workspace_id()` в контекстах
+  `request`/`worker` либо `rec_maintenance_allowed()`.
+
+## F273: таблицы согласий, вех активации и явно нерегламентируемые RLS таблицы аналитики
+
+Таблицы под принудительным RLS (`ENABLE` + `FORCE ROW LEVEL SECURITY`):
+
+- `product_activation_milestones` (миграция `0106_activation_milestones`) —
+  изоляция по `account_id = rec_current_user_id()` в контекстах
+  `request`/`worker`/`auth_bootstrap`, либо обслуживание `twobrain_rec_maintenance`
+  с разрешённой операцией (`rec_maintenance_allowed()` или
+  `activation_milestone_delivery` для `product_analytics`).
+- `public_analytics_choices` (миграция `0108_public_consent`) — изоляция по
+  точному `consent_digest = rec_setting('app.public_consent_digest')` в
+  контексте `public_consent`, либо обслуживание `twobrain_rec_maintenance` с
+  операцией `public_consent_control` (`product_analytics`).
+
+Таблицы, явно оставленные без RLS (`RLS_EXPLICIT_UNRESTRICTED_TABLES`):
+
+- `anonymous_page_aggregate_buckets`
+- `public_visit_attributions`
+- `client_acquisition_attributes`
+
+`product_analytics.restore_replay.check_local_access()` проверяет для этих трёх
+таблиц точный инвариант `(relrowsecurity=False, relforcerowsecurity=False,
+has_select=True, policy_count=0)` и останавливает восстановление при нарушении.
+Включение RLS на них сломает процедуру проверки и восстановления F273; удаление
+данных при закрытии аккаунта и отзыве основания выполняется явными процедурами
+очистки и контролируется `restore_replay.py`.
