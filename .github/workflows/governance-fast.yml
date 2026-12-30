@@ -4,9 +4,7 @@ on:
   pull_request:
     branches:
       - master
-    # Title/body edits do not change code, so they start nothing here. The
-    # result of the last code run stays attached to the head commit; only
-    # pr-metadata reacts to text edits (F304).
+    # Title/body edits do not change code, so they start nothing here (F304).
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]

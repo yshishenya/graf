@@ -149,7 +149,7 @@ jobs:
   result:
     name: macos-pr
     needs: [scope, native]
-    if: always()
+    if: ${{ !cancelled() && needs.scope.result != 'cancelled' && needs.native.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
