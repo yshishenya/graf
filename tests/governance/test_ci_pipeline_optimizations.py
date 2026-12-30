@@ -96,7 +96,7 @@ def test_ci_governance_scope_isolates_areas_and_falls_back() -> None:
     ):
         assert expected in cd_targets
 
-    meta_targets = mod.resolve_governance_targets(["scripts/validate-pr-metadata.py"], ROOT)
+    meta_targets = mod.resolve_governance_targets(["scripts/validate-pr-checks.py"], ROOT)
     for expected in (
         "tests/governance/test_ci_guard.py",
         "tests/governance/test_validator_safety.py",

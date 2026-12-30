@@ -13,7 +13,8 @@ import zipfile
 
 import pytest
 
-from test_pr_metadata_event import git, replay_history, snapshot as snapshot, trusted_pr
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pr_history_fixtures import git, replay_history, snapshot as snapshot, trusted_pr
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('pr_checks', ROOT / 'scripts/validate-pr-checks.py')
@@ -104,15 +105,13 @@ def bundle(snapshot, monkeypatch):
     native = dict(repository='owner/repo', event_name='pull_request', pull_request_numbers=[7],
                   target_sha=head, base_sha=base, text_only=False, native_required=True,
                   paths_digest='b'*64, run_id=12, run_attempt=1)
-    metadata = dict(checks.metadata.metadata_snapshot(pr, 'owner/repo'), schema_version=1,
-                    base_sha=base, policy_sha=base, run_id=13, run_attempt=1, result='pass')
     bundles = {}
-    for name, proof in [('governance-fast', code), ('macos-pr', native), ('pr-metadata', metadata)]:
+    for name, proof in [('governance-fast', code), ('macos-pr', native)]:
         run = dict(id=int(proof['run_id']), run_attempt=1, name=name, run_started_at='2026-09-13T00:00:00Z',
                    path=f'.github/workflows/{name}.yml', status='completed', conclusion='success',
                    head_sha=head,
                    repository=dict(full_name='owner/repo'), pull_requests=[dict(number=7)],
-                   event='pull_request_target' if name == 'pr-metadata' else 'pull_request')
+                   event='pull_request')
         run['jobs'] = [dict(name=name, conclusion='success')]
         if name == 'macos-pr':
             run['jobs'] = [dict(name=n, conclusion='success') for n in
@@ -157,7 +156,7 @@ def test_valid_nonpassed_receipt_cannot_pass_successful_github_jobs(bundle, stat
     assert run == original_run
 
 
-@pytest.mark.parametrize('workflow', ['governance-fast', 'macos-pr', 'pr-metadata'])
+@pytest.mark.parametrize('workflow', ['governance-fast', 'macos-pr'])
 @pytest.mark.parametrize('mutation', ['head', 'base', 'attempt', 'run', 'failure', 'path', 'event', 'missing'])
 def test_mixed_stale_or_unsuccessful_proof_fails(bundle, workflow, mutation):
     run, proof = bundle[3][workflow]
@@ -179,17 +178,13 @@ def test_mixed_stale_or_unsuccessful_proof_fails(bundle, workflow, mutation):
         validate(bundle)
 
 
-@pytest.mark.parametrize('change', ['body', 'native-skipped', 'text-only', 'policy-sha'])
+@pytest.mark.parametrize('change', ['native-skipped', 'text-only'])
 def test_fresh_text_cannot_replace_code_or_required_native(bundle, change):
     pr, _, _, bundles = bundle
-    if change == 'body':
-        pr['body'] += '\nChanged description\n'
-    elif change == 'native-skipped':
+    if change == 'native-skipped':
         bundles['macos-pr'][0]['jobs'][-1]['conclusion'] = 'skipped'
-    elif change == 'text-only':
-        bundles['macos-pr'][1]['text_only'] = True
     else:
-        bundles['pr-metadata'][1]['policy_sha'] = 'f'*40
+        bundles['macos-pr'][1]['text_only'] = True
     with pytest.raises((ValueError, checks.subprocess.CalledProcessError)):
         validate(bundle)
 
@@ -249,7 +244,7 @@ def test_governance_artifact_selects_exact_attempt_without_losing_legacy_proof(b
             checks.validate_source(pr, 'owner/repo', base, 'governance-fast', run, result)
 
 
-@pytest.mark.parametrize("workflow", ["governance-fast", "macos-pr", "pr-metadata"])
+@pytest.mark.parametrize("workflow", ["governance-fast", "macos-pr"])
 @pytest.mark.parametrize("status", ["failure", "in_progress", "missing-time"])
 def test_later_attempt_of_older_run_cannot_hide_behind_newer_id(bundle, monkeypatch, workflow, status):
     pr, _, base, bundles = bundle
@@ -788,29 +783,29 @@ def test_full_consumer_requires_latest_fixed_gate_not_only_source_proof(github, 
             checks.verify('owner/repo', 7)
 
 
-@pytest.mark.parametrize('changed', ['source', 'gate', 'metadata'])
+@pytest.mark.parametrize('changed', ['source', 'gate'])
 def test_full_consumer_detects_same_sha_retry_while_checking_another_component(github, changed):
     text, _ = github['text']('macos-pr', status='completed')
-    metadata_reads = 0
+    macos_reads = 0
     def retry(_run, kind):
-        nonlocal metadata_reads
-        if kind != 'pr-metadata':
+        nonlocal macos_reads
+        if kind != 'macos-pr':
             return
-        metadata_reads += 1
-        if metadata_reads != 2:
+        macos_reads += 1
+        if macos_reads != 2:
             return
         github['after_artifact'] = None
-        run = text if changed == 'gate' else github['runs']['governance-fast' if changed == 'source' else 'pr-metadata'][0]
+        run = text if changed == 'gate' else github['runs']['governance-fast'][0]
         run.update(run_attempt=2, run_started_at='2026-09-13T02:00:00Z', status='in_progress', conclusion=None)
     github['after_artifact'] = retry
     with pytest.raises(ValueError):
         checks.verify('owner/repo', 7)
-    assert metadata_reads == 2
+    assert macos_reads == 2
 
 
 def test_full_consumer_detects_changed_head_ref_after_proof_validation(github):
     def change(_run, kind):
-        if kind == 'pr-metadata':
+        if kind == 'macos-pr':
             github['pr']['head']['ref'] = 'another-branch'
             github['after_artifact'] = None
     github['after_artifact'] = change
@@ -819,7 +814,7 @@ def test_full_consumer_detects_changed_head_ref_after_proof_validation(github):
 
 
 @pytest.mark.parametrize('workflow', ['governance-fast', 'macos-pr'])
-@pytest.mark.parametrize('case', ['merged', 'rebase', 'moving-base', 'wrong-tree', 'closed-unmerged', 'merge-changed', 'stale-metadata'])
+@pytest.mark.parametrize('case', ['merged', 'rebase', 'moving-base', 'wrong-tree', 'closed-unmerged', 'merge-changed'])
 def test_merged_text_reuses_checked_history_and_preserves_release_validation(github, monkeypatch, workflow, case):
     pr, root = github['pr'], Path.cwd()
     if case == 'rebase':
@@ -864,12 +859,7 @@ def test_merged_text_reuses_checked_history_and_preserves_release_validation(git
     assert result['base_sha'] == github['base'] != pr['base']['sha']
     assert result['run_id'] == ('11' if workflow == 'governance-fast' else '12')
     pr['body'] += '\nUpdated release evidence\n'
-    if case == 'stale-metadata':
-        with pytest.raises(ValueError, match='metadata'):
-            checks.verify('owner/repo', 7)
-    else:
-        github['artifacts'][(13, 'pr-metadata')].update(checks.metadata.metadata_snapshot(pr, 'owner/repo'))
-        assert checks.verify('owner/repo', 7)['merge_commit_sha'] == merge
+    assert checks.verify('owner/repo', 7)['merge_commit_sha'] == merge
 
 
 @pytest.mark.parametrize('fetch_failure', [False, True])
@@ -892,7 +882,7 @@ def test_merged_consumer_fetches_missing_history_before_checked_snapshot(github,
         assert git(root, 'rev-parse', head + '^{tree}')
 
 
-@pytest.mark.parametrize("mutation", [None, "receipt-base", "failed-gate", "stale-metadata"])
+@pytest.mark.parametrize("mutation", [None, "receipt-base", "failed-gate"])
 def test_full_consumer_of_advanced_replay_keeps_source_identity(github, mutation):
     pr, root = github["pr"], Path.cwd()
     _, _, history, base, _, _, _ = replay_history((root, {}, pr))
@@ -909,7 +899,6 @@ def test_full_consumer_of_advanced_replay_keeps_source_identity(github, mutation
         for key in ("target_sha", "requested_sha", "observed_sha_start", "observed_sha_end"):
             if key in proof:
                 proof[key] = pr["head"]["sha"]
-    github["artifacts"][(13, "pr-metadata")].update(checks.metadata.metadata_snapshot(pr, "owner/repo"))
     # Actual scope uses the recovered source range, excluding target-only.txt.
     scope = load_scope_for_test().resolve(dict(number=7, pull_request=pr), "pull_request")
     assert scope["base_sha"] == base == github["base"] != pr["base"]["sha"]
@@ -918,8 +907,6 @@ def test_full_consumer_of_advanced_replay_keeps_source_identity(github, mutation
         github["artifacts"][(11, "governance-fast")]["base_sha"] = pr["base"]["sha"]
     elif mutation == "failed-gate":
         github["runs"]["macos-pr"][0]["jobs"][0]["conclusion"] = "failure"
-    elif mutation == "stale-metadata":
-        pr["body"] += "\nChanged after proof\n"
     if mutation:
         with pytest.raises(ValueError):
             checks.verify("owner/repo", 7)

@@ -1150,144 +1150,6 @@ def test_ci_evidence_rejects_path_like_artifact_identity() -> None:
     assert any("invalid artifact name" in error for error in errors)
 
 
-def _valid_pr_body(sha: str = "a" * 40) -> str:
-    return f"""## Feature identity
-- Feature ID: `F216`
-- Umbrella issue: `#6090`
-- Spec task IDs: `T042`
-
-## Как проверено
-- `pytest -q tests/governance`: passed
-- Exact source SHA: {sha}
-
-## Risk / validation lane
-- Lane: significant-feature
-
-## Issues
-- Refs #6090
-
-## Legacy Impact
-- Classification: `untouched`
-
-## Перед merge
-- evidence recorded
-"""
-
-
-def test_pr_metadata_requires_concrete_issue_link_and_expected_sha() -> None:
-    validator = load_script("validate-pr-metadata")
-    sha = "a" * 40
-    body = _valid_pr_body(sha)
-
-    assert validator.validate(body, "216", title="[F216] Перестроить процесс", expected_sha=sha) == []
-    assert validator.validate(body.replace("Classification: `untouched`", "Classification: `untouched`."), "216", title="[F216] Перестроить процесс", expected_sha=sha) == []
-    # The body no longer has to repeat the head commit: an older line or no line is accepted.
-    title = "[F216] Перестроить процесс"
-    assert validator.validate(body, "216", title=title, expected_sha="b" * 40) == []
-    without_line = "\n".join(line for line in body.splitlines() if "Exact source SHA" not in line) + "\n"
-    assert without_line != body
-    assert validator.validate(without_line, "216", title=title, expected_sha=sha) == []
-    assert any("full 40-character" in error for error in validator.validate(body, "216", title=title, expected_sha="short"))
-    assert any("issue linkage" in error for error in validator.validate(body.replace("Refs #6090", "Refs #___"), "216"))
-    wrong_umbrella_link = body.replace("Refs #6090", "Refs #999")
-    assert any("declared umbrella issue" in error for error in validator.validate(wrong_umbrella_link, "216"))
-
-
-def test_pr_metadata_requires_matching_feature_id_prefix_in_title() -> None:
-    validator = load_script("validate-pr-metadata")
-    body = _valid_pr_body()
-
-    assert any("PR title" in error for error in validator.validate(body, "216", title="Перестроить процесс"))
-    assert any("mismatch" in error for error in validator.validate(body, "216", title="[F215] Перестроить процесс"))
-    assert validator.validate(body, "216", title="[F216] Перестроить процесс") == []
-    assert validator.validate(body, "216", title="[F215][F216] Подготовить release train") == []
-
-
-def test_pr_metadata_cannot_choose_feature_id_from_untrusted_body() -> None:
-    validator = load_script("validate-pr-metadata")
-    body = _valid_pr_body().replace("F216", "F999")
-
-    assert any("mismatch" in error for error in validator.validate(
-        body,
-        "216",
-        title="[F999] Чужая фича",
-        expected_sha="a" * 40,
-    ))
-
-
-def test_pr_metadata_allows_explicit_scoped_identity_without_feature_spec() -> None:
-    validator = load_script("validate-pr-metadata")
-    sha = "a" * 40
-    body = _valid_pr_body(sha).replace("F216", "scoped")
-    assert validator.validate(body, "scoped", expected_sha=sha, title="docs: Уточнить процесс", scoped=True) == []
-    assert any(
-        "scoped PR must declare" in error
-        for error in validator.validate(
-            body.replace("Feature ID: `scoped`", "Feature ID: `F216`"),
-            "scoped",
-            expected_sha=sha,
-            title="docs: Уточнить процесс",
-            scoped=True,
-        )
-    )
-    assert any(
-        "must not declare concrete Feature IDs" in error
-        for error in validator.validate(
-            body.replace("Feature ID: `scoped`", "Feature ID: `scoped`\n- Feature IDs: `F216`"),
-            "scoped",
-            expected_sha=sha,
-            title="docs: Уточнить процесс",
-            scoped=True,
-        )
-    )
-
-
-def test_pr_metadata_supports_release_train_feature_set() -> None:
-    validator = load_script("validate-pr-metadata")
-    body = _valid_pr_body().replace(
-        "## Feature identity\n- Feature ID: `F216`",
-        "## Feature IDs\n- F216\n- F227",
-    )
-
-    assert validator.validate(
-        body,
-        "216,227",
-        title="[F216][F227] Подготовить release train",
-        expected_sha="a" * 40,
-    ) == []
-
-
-def test_pr_metadata_rejects_placeholder_legacy_and_empty_sections() -> None:
-    validator = load_script("validate-pr-metadata")
-    body = _valid_pr_body()
-
-    placeholder = body.replace(
-        "Classification: `untouched`",
-        "Classification: `remove` / `retain-with-exception` / `untouched`",
-    )
-    assert any("Legacy Impact classification" in error for error in validator.validate(placeholder, "216"))
-
-    empty = body.replace("## Issues\n- Refs #6090", "## Issues\n")
-    assert any("empty PR section: ## Issues" in error for error in validator.validate(empty, "216"))
-
-    for heading, content in (
-        ("## Как проверено", "- `pytest -q tests/governance`: passed\n- Exact source SHA: " + "a" * 40),
-        ("## Risk / validation lane", "- Lane: significant-feature"),
-    ):
-        empty_section = body.replace(f"{heading}\n{content}", f"{heading}\n")
-        assert any(f"empty PR section: {heading}" in error for error in validator.validate(empty_section, "216"))
-
-
-def test_pr_metadata_requires_machine_readable_lane_and_evidence() -> None:
-    validator = load_script("validate-pr-metadata")
-    body = _valid_pr_body()
-    weak = body.replace("- `pytest -q tests/governance`: passed", "- validation will happen later")
-    weak = weak.replace("- Lane: significant-feature", "- lane TBD")
-    errors = validator.validate(weak, "216")
-    assert any("validation lane" in error for error in errors)
-    assert any("validation evidence" in error for error in errors)
-
-
 EXCEPTION = {
     "owner": "platform",
     "expiry": "2099-12-31",
@@ -1300,22 +1162,18 @@ EXCEPTION = {
 }
 
 
-def exception_errors(tmp_path, consumer, fields):
+def exception_errors(tmp_path, fields):
     declaration = "- Classification: `retain-with-exception`\n" + "\n".join(
         f"- {field}: {value}" for field, value in fields
     ) + "\n"
-    if consumer == "spec":
-        path = tmp_path / "spec.md"
-        path.write_text("## Legacy Impact\n" + declaration)
-        return load_script("validate-legacy-impact").validate(path)
-    body = _valid_pr_body().replace("- Classification: `untouched`", declaration)
-    return load_script("validate-pr-metadata").validate(body, "216", title="[F216] Проверить исключение")
+    path = tmp_path / "spec.md"
+    path.write_text("## Legacy Impact\n" + declaration)
+    return load_script("validate-legacy-impact").validate(path)
 
 
-@pytest.mark.parametrize("consumer", ["spec", "pr"])
 @pytest.mark.parametrize("field", EXCEPTION)
 @pytest.mark.parametrize("mutation", ["missing", "empty", "duplicate", "placeholder"])
-def test_finite_exception_rejects_incomplete_fields(tmp_path, consumer, field, mutation):
+def test_finite_exception_rejects_incomplete_fields(tmp_path, field, mutation):
     fields = list(EXCEPTION.items())
     if mutation == "missing":
         fields = [(key, value) for key, value in fields if key != field]
@@ -1324,35 +1182,31 @@ def test_finite_exception_rejects_incomplete_fields(tmp_path, consumer, field, m
     else:
         fields = [(key, ("" if mutation == "empty" else "<указать>") if key == field else value)
                   for key, value in fields]
-    assert exception_errors(tmp_path, consumer, fields), (consumer, field, mutation)
+    assert exception_errors(tmp_path, fields), (field, mutation)
 
 
-@pytest.mark.parametrize("consumer", ["spec", "pr"])
 @pytest.mark.parametrize("expiry", ["today", "yesterday", "2099-02-30", "20991231", "2099-12-31 later"])
-def test_finite_exception_rejects_invalid_or_nonfuture_expiry(tmp_path, consumer, expiry):
+def test_finite_exception_rejects_invalid_or_nonfuture_expiry(tmp_path, expiry):
     today = datetime.now(timezone.utc).date()
     expiry = {"today": today.isoformat(), "yesterday": (today - timedelta(days=1)).isoformat()}.get(expiry, expiry)
-    assert exception_errors(tmp_path, consumer, {**EXCEPTION, "expiry": expiry}.items())
+    assert exception_errors(tmp_path, {**EXCEPTION, "expiry": expiry}.items())
 
 
-@pytest.mark.parametrize("consumer", ["spec", "pr"])
 @pytest.mark.parametrize("task", ["T017", "F228 T017", "F228 #6255", "T017 #6255", "F228 T017 #0",
                                  "F228 F229 T017 #6255", "F228 T017 T018 #6255", "F228 T017 #6255 #6256"])
-def test_finite_exception_requires_one_feature_task_issue(tmp_path, consumer, task):
-    assert exception_errors(tmp_path, consumer, {**EXCEPTION, "retirement task": task}.items())
+def test_finite_exception_requires_one_feature_task_issue(tmp_path, task):
+    assert exception_errors(tmp_path, {**EXCEPTION, "retirement task": task}.items())
 
 
-@pytest.mark.parametrize("consumer", ["spec", "pr"])
-def test_finite_exception_accepts_complete_declaration_and_tomorrow(tmp_path, consumer):
+def test_finite_exception_accepts_complete_declaration_and_tomorrow(tmp_path):
     tomorrow = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
     fields = {**EXCEPTION, "expiry": f"`{tomorrow}`"}
-    assert exception_errors(tmp_path, consumer, fields.items()) == []
+    assert exception_errors(tmp_path, fields.items()) == []
 
 
-@pytest.mark.parametrize("consumer", ["spec", "pr"])
 @pytest.mark.parametrize("placeholder", ["TODO", "tbd", "FIXME later", "___", "...", "N/A", "не указано", "`<owner>`"])
-def test_finite_exception_rejects_template_values(tmp_path, consumer, placeholder):
-    assert exception_errors(tmp_path, consumer, {**EXCEPTION, "owner": placeholder}.items())
+def test_finite_exception_rejects_template_values(tmp_path, placeholder):
+    assert exception_errors(tmp_path, {**EXCEPTION, "owner": placeholder}.items())
 
 
 def test_finite_exception_uses_utc_calendar(monkeypatch):
@@ -1371,37 +1225,28 @@ def test_finite_exception_uses_utc_calendar(monkeypatch):
         assert (errors == []) == valid
 
 
-@pytest.mark.parametrize("consumer", ["spec", "pr"])
 @pytest.mark.parametrize("extra", ["", "invalid"])
-def test_finite_exception_rejects_second_malformed_classification(tmp_path, consumer, extra):
-    assert exception_errors(tmp_path, consumer, [*EXCEPTION.items(), ("Classification", extra)])
+def test_finite_exception_rejects_second_malformed_classification(tmp_path, extra):
+    assert exception_errors(tmp_path, [*EXCEPTION.items(), ("Classification", extra)])
 
 
-@pytest.mark.parametrize("consumer", ["spec", "pr"])
-def test_finite_exception_cannot_hide_in_second_legacy_section(tmp_path, consumer):
-    body = _valid_pr_body().replace("## Перед merge", "## Legacy Impact\n- Classification: `retain-with-exception`\n\n## Перед merge")
-    if consumer == "spec":
-        path = tmp_path / "spec.md"
-        path.write_text(body)
-        errors = load_script("validate-legacy-impact").validate(path)
-    else:
-        errors = load_script("validate-pr-metadata").validate(body, "216", title="[F216] Проверить разделы")
+def test_finite_exception_cannot_hide_in_second_legacy_section(tmp_path):
+    path = tmp_path / "spec.md"
+    path.write_text(
+        "## Legacy Impact\n- Classification: `untouched`\n\n"
+        "## Legacy Impact\n- Classification: `retain-with-exception`\n"
+    )
+    errors = load_script("validate-legacy-impact").validate(path)
     assert errors
 
 
-@pytest.mark.parametrize("consumer", ["spec", "pr"])
-def test_finite_exception_real_cli_rejects_missing_fields(tmp_path, consumer):
+def test_finite_exception_real_cli_rejects_missing_fields(tmp_path):
     path = tmp_path / "body.md"
-    if consumer == "spec":
-        path.write_text("## Legacy Impact\nClassification: retain-with-exception\n")
-        args = ["--feature", str(path)]
-        script = "validate-legacy-impact.py"
-    else:
-        path.write_text(_valid_pr_body().replace("`untouched`", "`retain-with-exception`"))
-        args = [str(path), "--feature-id", "216", "--title", "[F216] Проверить исключение"]
-        script = "validate-pr-metadata.py"
-    result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / script), *args],
-                            cwd=tmp_path, capture_output=True, text=True)
+    path.write_text("## Legacy Impact\nClassification: retain-with-exception\n")
+    result = subprocess.run(
+        [sys.executable, "-I", str(ROOT / "scripts/validate-legacy-impact.py"), "--feature", str(path)],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
     assert result.returncode == 1, result.stdout
     assert "Traceback" not in result.stderr
 

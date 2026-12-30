@@ -68,7 +68,6 @@ WINDOWS_WORKFLOWS = frozenset({
 })
 NON_MACOS_WORKFLOWS = frozenset({
     ".github/workflows/master-full.yml",
-    ".github/workflows/pr-metadata.yml",
     ".github/workflows/release-full.yml",
     *WINDOWS_WORKFLOWS,
 })
@@ -77,7 +76,6 @@ NON_WINDOWS_WORKFLOWS = frozenset({
     ".github/workflows/macos-diagnostic.yml",
     ".github/workflows/macos-pr.yml",
     ".github/workflows/master-full.yml",
-    ".github/workflows/pr-metadata.yml",
     ".github/workflows/release-full.yml",
 })
 
@@ -87,7 +85,7 @@ def _has_unsafe_path_syntax(path: str) -> bool:
 
 
 def _is_shared_independent(path: str) -> bool:
-    if (path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "CHANGELOG.md"}
+    if (path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "CHANGELOG.md", ".gitattributes"}
             or (path.startswith(("docs/", "specs/")) and path.endswith(".md"))
             or re.fullmatch(r"changes/(?:unreleased|releases/v[^/]+)/F\d+\.yaml", path)):
         return True
@@ -176,7 +174,7 @@ def resolve(event: dict, event_name: str) -> dict:
     if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != head:
         raise ValueError("checkout differs from event head")
     if event_name == "pull_request" and event["pull_request"].get("merged") is True:
-        spec = importlib.util.spec_from_file_location("pr_metadata", Path(__file__).with_name("validate-pr-metadata.py"))
+        spec = importlib.util.spec_from_file_location("pr_git_history", Path(__file__).with_name("pr_git_history.py"))
         metadata = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(metadata)
         # A merged PR's API base can advance; its checked tree and history cannot.

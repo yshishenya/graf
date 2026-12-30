@@ -96,15 +96,13 @@ AREA_PATTERNS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
-            ".github/workflows/pr-metadata",
-            "scripts/sync-pr-metadata",
+            "scripts/pr_git_history",
             "scripts/validate-pr-",
             "scripts/validate-issue-",
             "scripts/verify-merge-group-mapping",
         ),
         (
             "test_pr_*.py",
-            "test_sync_pr_metadata.py",
             "test_issue_canon_ids.py",
             "test_merge_group_mapping.py",
             "test_ci_guard.py",

@@ -29,7 +29,7 @@ def module(name):
     return result
 
 
-metadata = module("validate-pr-metadata")
+metadata = module("pr_git_history")
 receipts = module("validate-ci-receipt")
 changelog = module("validate-changelog-fragments")
 
@@ -62,7 +62,7 @@ class PendingProof(ValueError):
 
 
 def run_identity(repository, workflow, pr, run):
-    event = "pull_request_target" if workflow == "pr-metadata" else "pull_request"
+    event = "pull_request"
     require(run.get("name") == workflow and run.get("path") == f".github/workflows/{workflow}.yml"
             and run.get("event") == event and run.get("head_sha") == pr["head"]["sha"]
             and run.get("repository", {}).get("full_name") == repository,
@@ -134,30 +134,12 @@ def validate_bundle(pr, repository, policy, base, bundles):
     current = metadata.metadata_snapshot(pr, repository)
     require(policy["repository"] == repository, "policy repository mismatch")
     old = historical(pr, policy)
-    require(set(bundles) == ({"governance-fast"} if old else {"governance-fast", "macos-pr", "pr-metadata"}),
+    require(set(bundles) == ({"governance-fast"} if old else {"governance-fast", "macos-pr"}),
             "incomplete PR check set")
     refs = {}
     for workflow, (run, proof) in bundles.items():
-        if workflow != "pr-metadata":
-            validate_source(pr, repository, base, workflow, run, proof)
-        else:
-            proof_identity(pr, repository, base, workflow, run, proof)
-            completed(run)
-            job_result(run, workflow)
-            require(proof.get("result") == "pass" and proof.get("schema_version") == 1
-                    and run.get("head_sha") == current["target_sha"]
-                    and re.fullmatch(r"[0-9a-f]{40}", proof.get("policy_sha", "")), "untrusted metadata policy")
-            metadata._git("merge-base", "--is-ancestor", policy["foundation_sha"], proof["policy_sha"])
-            metadata._git("merge-base", "--is-ancestor", proof["policy_sha"], "origin/master")
-            stable = ("repository", "pr_number", "target_sha", "base_ref", "head_repository", "commits", "metadata_digest")
-            require(all(proof.get(key) == current[key] for key in stable), "stale current PR metadata")
-            if proof.get("merged") is True:
-                require(pr["merged"] and proof.get("merge_commit_sha") == pr["merge_commit_sha"], "metadata merge mismatch")
-            else:
-                require(proof.get("merged") is False and proof.get("state") == "open"
-                        and proof.get("api_base_sha") == base, "metadata was checked against another base")
+        validate_source(pr, repository, base, workflow, run, proof)
         refs[workflow] = reference(run, proof)
-    require(not metadata._validate_diff(pr, current["target_sha"], base), "current PR description is invalid")
     return dict(schema_version=1, repository=repository, pr_number=pr["number"],
                 target_sha=current["target_sha"], base_sha=base, merge_commit_sha=current["merge_commit_sha"], policy="combined" if old else "separate",
                 metadata_digest=current["metadata_digest"], checks=refs)
@@ -209,8 +191,7 @@ def artifact_cache():
 def download_artifact(repository, run, workflow, *, optional=False):
     names = {"governance-fast": f"graf-governance-fast-evidence-{run['id']}-{run['run_attempt']}",
              "code-scope": f"graf-code-scope-{run['id']}-{run['run_attempt']}",
-             "macos-pr": f"graf-native-scope-{run['id']}-{run['run_attempt']}",
-             "pr-metadata": f"graf-pr-metadata-{run['id']}-{run['run_attempt']}"}
+             "macos-pr": f"graf-native-scope-{run['id']}-{run['run_attempt']}"}
     rows = api(repository, f"actions/runs/{run['id']}/artifacts?per_page=100", pages_key="artifacts")
     matches = [row for row in rows if row.get("name") == names[workflow]]
     if not matches and workflow == "governance-fast":
@@ -224,7 +205,7 @@ def download_artifact(repository, run, workflow, *, optional=False):
     require(row.get("workflow_run", {}).get("id") == run["id"], "artifact run mismatch")
     data = gh_read(["gh", "api", f"repos/{repository}/actions/artifacts/{row['id']}/zip"])
     require(len(data) <= 20_000_000, "oversized proof archive")
-    filename = {"governance-fast": f"receipt-{run['id']}.json", "code-scope": "code-scope.json", "macos-pr": "native-scope.json", "pr-metadata": "pr-metadata.json"}[workflow]
+    filename = {"governance-fast": f"receipt-{run['id']}.json", "code-scope": "code-scope.json", "macos-pr": "native-scope.json"}[workflow]
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         files = [item for item in archive.infolist() if Path(item.filename).name == filename]
         require(len(files) == 1 and files[0].file_size <= 1_000_000, "missing/oversized/ambiguous proof")
@@ -290,7 +271,7 @@ def prefetch_artifacts(repository, jobs):
 
 
 def workflow_runs(repository, workflow, pr):
-    event = "pull_request_target" if workflow == "pr-metadata" else "pull_request"
+    event = "pull_request"
     query = f"actions/workflows/{workflow}.yml/runs?event={event}&per_page=100"
     query += f"&head_sha={pr['head']['sha']}"
     runs = api(repository, query, pages_key="workflow_runs")
@@ -313,18 +294,14 @@ def run_scope(repository, workflow, pr, base, run):
 
 def current_run(repository, workflow, pr, base):
     for run in workflow_runs(repository, workflow, pr):
-        scope = run_scope(repository, workflow, pr, base, run) if workflow != "pr-metadata" else None
+        scope = run_scope(repository, workflow, pr, base, run)
         if scope is not None and scope["text_only"]:
             # The scope is already immutable; never wait for another text gate.
             continue
         completed(run)
         proof = scope if workflow == "macos-pr" else artifact(repository, run, workflow)
         proof_identity(pr, repository, base, workflow, run, proof)
-        if workflow == "pr-metadata":
-            require(proof.get("pr_number") == pr["number"] and proof.get("repository") == repository,
-                    "metadata PR identity mismatch")
-        else:
-            validate_source(pr, repository, base, workflow, run, proof)
+        validate_source(pr, repository, base, workflow, run, proof)
         return run, proof
     raise ValueError(f"{workflow}: no current proof")
 
@@ -333,16 +310,12 @@ def current_gate(repository, workflow, pr, base):
     for run in workflow_runs(repository, workflow, pr):
         completed(run)
         job_result(run, workflow)
-        scope = run_scope(repository, workflow, pr, base, run) if workflow != "pr-metadata" else None
+        scope = run_scope(repository, workflow, pr, base, run)
         if scope is not None and scope["text_only"]:
             return run, scope
         proof = scope if workflow == "macos-pr" else artifact(repository, run, workflow)
         proof_identity(pr, repository, base, workflow, run, proof)
-        if workflow == "pr-metadata":
-            require(proof.get("pr_number") == pr["number"] and proof.get("repository") == repository
-                    and proof.get("result") == "pass", "metadata gate identity mismatch")
-        else:
-            validate_source(pr, repository, base, workflow, run, proof)
+        validate_source(pr, repository, base, workflow, run, proof)
         return run, proof
     raise ValueError(f"{workflow}: no current required gate")
 
@@ -733,13 +706,12 @@ def verify(repository, number, *, expected_sha=None, code_run_id=None):
     foundation = api(repository, f"pulls/{policy['foundation_pr']}")
     require(foundation.get("merged") is True and foundation.get("merge_commit_sha") == policy["foundation_sha"]
             and utc(foundation["merged_at"]) < utc(policy["activated_at"]), "unverified policy foundation")
-    workflows = ["governance-fast"] if old else ["governance-fast", "macos-pr", "pr-metadata"]
+    workflows = ["governance-fast"] if old else ["governance-fast", "macos-pr"]
     bundles = {name: current_run(repository, name, pr, base) for name in workflows}
     jobs = []
     for name in workflows:
         jobs.append((bundles[name][0], name))
-        if name != "pr-metadata":
-            jobs.append((bundles[name][0], "code-scope" if name == "governance-fast" else "macos-pr"))
+        jobs.append((bundles[name][0], "code-scope" if name == "governance-fast" else "macos-pr"))
     prefetch_artifacts(repository, jobs)
     gates = {name: current_gate(repository, name, pr, base) for name in workflows}
     if code_run_id is not None:

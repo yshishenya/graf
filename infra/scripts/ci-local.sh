@@ -29,7 +29,7 @@ classify_path() {
     harness/*|tests/governance/*|changes/unreleased/*|\
     docs/deployments/*|\
     scripts/*|.specify/*|.github/workflows/*|.github/actions/*|\
-    Dockerfile*|docker-compose*|Makefile|pyproject.toml)
+    Dockerfile*|docker-compose*|Makefile|pyproject.toml|.gitattributes)
       echo infra
       ;;
     AGENTS.md|.github/pull_request_template.md|docs/agent-guidance/*|\
@@ -761,9 +761,6 @@ PY
     "$coverage" "$next_gate"
 
   process_preflight=(python3 scripts/check-development-process.py)
-  if [[ -n "${GRAF_PR_BODY_FILE:-}" ]]; then
-    process_preflight+=(--pr-body "$GRAF_PR_BODY_FILE" --pr-title "${GRAF_PR_TITLE:-}")
-  fi
   run_step "Development process preflight" "${process_preflight[@]}" || return $?
   run_step "Spec Kit governance" python3 scripts/check_spec_kit_governance.py || return $?
 

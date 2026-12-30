@@ -11,7 +11,8 @@ import sys
 
 import pytest
 
-from test_pr_metadata_event import git, snapshot as snapshot
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pr_history_fixtures import git, snapshot as snapshot
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -299,7 +300,8 @@ def test_actual_scope_uses_current_tools_with_historical_merged_head(snapshot, m
     head, base = pr['head']['sha'], pr['base']['sha']
     merge = git(root, 'commit-tree', head + '^{tree}', '-p', base, '-m', 'squashed PR')
     git(root, 'checkout', '--detach', merge)
-    for name in ('ci-pr-scope.py', 'ci-event-identity.py', 'validate-pr-metadata.py',
+    (root / 'scripts').mkdir(parents=True, exist_ok=True)
+    for name in ('ci-pr-scope.py', 'ci-event-identity.py', 'pr_git_history.py',
                  'validate-pr-checks.py', 'validate-ci-receipt.py',
                  'validate-changelog-fragments.py'):
         shutil.copy2(ROOT / 'scripts' / name, root / 'scripts' / name)
