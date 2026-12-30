@@ -190,7 +190,7 @@ def ci_receipt(data: Any) -> list[str]:
             timestamps[key] = parsed
         except ValueError:
             errors.append(f"{key} must be UTC RFC3339")
-    if len(timestamps) == 2 and timestamps["finished_at"] <= timestamps["started_at"]:
+    if len(timestamps) == 2 and timestamps["finished_at"] < timestamps["started_at"]:
         errors.append("finished_at must be after started_at")
 
     def scan(value: Any, path: str = "receipt") -> None:
@@ -227,4 +227,9 @@ def self_test() -> None:
         "started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:01:00Z",
     }
     assert ci_receipt(good) == []
+    assert ci_receipt({**good, "finished_at": good["started_at"]}) == []
+    assert any(
+        "finished_at must be after started_at" in error
+        for error in ci_receipt({**good, "started_at": "2026-01-01T00:01:00Z", "finished_at": "2026-01-01T00:00:00Z"})
+    )
     assert ci_receipt({**good, "observed_sha_end": "d" * 40})

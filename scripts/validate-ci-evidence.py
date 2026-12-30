@@ -155,7 +155,7 @@ def validate(data: dict[str, Any]) -> list[str]:
 
     started_at = _utc_timestamp(data, "started_at", errors)
     finished_at = _utc_timestamp(data, "finished_at", errors)
-    if started_at is not None and finished_at is not None and finished_at <= started_at:
+    if started_at is not None and finished_at is not None and finished_at < started_at:
         errors.append("finished_at must be after started_at")
     _string_list(data, "commands", errors, non_empty=True)
     skipped_gates = _string_list(data, "skipped_gates", errors)
@@ -219,6 +219,11 @@ def self_test() -> int:
         "component_shas": {"server": sha, "macos": sha},
     }
     assert validate(good) == []
+    assert validate(dict(good, finished_at=good["started_at"])) == []
+    assert any(
+        "finished_at must be after started_at" in error
+        for error in validate(dict(good, started_at="2026-08-31T00:01:00Z", finished_at="2026-08-31T00:00:00Z"))
+    )
     changed = dict(good, observed_sha_end="b" * 40)
     assert any("mismatch" in error for error in validate(changed))
     interrupted = dict(good, status="ambiguous", reason="runner interrupted")
