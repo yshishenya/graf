@@ -50,9 +50,8 @@ Canonical `changes/unreleased/F<digits>.yaml` and
 `changes/releases/vYYYY.MM.DD.N/F<digits>.yaml` are metadata paths: adding the
 required fragment or archiving it does not select infrastructure tests by
 itself. Product and infrastructure changes still select their applicable tests.
-The existing process preflight always runs, including clean PR/release
-checkouts without `.specify/feature.json`; it validates unreleased fragments
-and changed specifications. Archive catch-up runs via `scripts/ship_changelog.py`.
+The existing process preflight validates unreleased changelog fragments.
+Archive catch-up runs via `scripts/ship_changelog.py`.
 Fast is for iteration and PR feedback, never a release gate. Focused tests
 remain the first check during implementation.
 
@@ -77,12 +76,13 @@ and account-route proofs. These release blockers therefore fail on the pull
 request with the same exact-SHA check instead of surfacing only in the release
 run. The release gate still runs the complete suites.
 
-GitHub requires `governance-fast` and `macos-pr` for every PR.
-Code and native results bind the exact head and checked base; metadata binds the
-current description to the same identity. Local focused tests remain the normal
-development loop. Local `ci-local.sh --fast` / `--full` are optional diagnostics,
-not additional pre-PR gates. One complete GitHub `release-full` remains required
-for the frozen release candidate.
+GitHub runs `governance-fast`, `macos-pr` and (when Windows or shared paths
+change) `windows-pr` on PRs. Editing a PR title or description does not rerun
+code checks. Local focused tests remain the normal development loop. Local
+`infra/scripts/ci-local.sh --fast` / `infra/scripts/ci-local.sh --full` are
+optional diagnostics, not additional pre-PR gates. One complete GitHub
+`release-full` verifies the exact `master` commit before release via
+`scripts/ship.py`.
 
 For PR and `merge_group` runs, the workflow pins `GRAF_CI_BASE_REF` to the
 event `base_sha` recorded in the receipt. Missing, invalid or unavailable bases
@@ -90,159 +90,41 @@ and a missing merge base fail before tests; moving `origin/master` cannot change
 the selected diff. Manual dispatch retains a null event base and diagnostic
 default selection, not PR/merge-group provenance. Server lint and compile run
 once before selected server tests with the same commands and scope; a static
-failure stops before those tests. Since F304 the code workflows no longer start on
-title/body edits; the text-reuse path below remains only so that older runs in
-release history still verify. Proven title/body-only edits run a cheap scope
-step, trusted metadata and source-proof verification in the existing fixed-name
-`governance-fast` and `macos-pr` checks. They do not enter code-job concurrency,
-install test resources, repeat product tests or create new source receipts.
-Scope and text-reuse tools come from the exact running workflow SHA in a
-separate sparse checkout; Git still reads the exact primary PR head, including
-older heads that do not contain the newer helpers. For a merged PR, text scope and reuse recover the checked base from the actual
-linear squash/rebase history and retain the real merge SHA; advancing master
-does not invalidate that immutable history. The fixed-name check passes only after verifying the latest actual source
-execution for the exact PR/head/base, workflow and run attempt. A running source
-may be waited on within the job's timeout; failure, cancellation, timeout,
-missing/expired proof or an API error fails the text check without an older-success fallback.
-Retarget, empty/unknown changes and code edits retain the complete applicable checks.
+failure stops before those tests.
 
-This reuse requires the workflow version selected by GitHub to contain the F211
-cutover. Editing a historical merged PR can execute its older workflow, even
-after master has advanced. Record closeout for such PRs in issue comments and
-release evidence without editing their title/body. Do not weaken current-check
-validation or claim that the newer workflow ran for a historical event.
+The `macos-pr` check runs Swift build, tests and ContractValidation for
+native/API/cabinet/shared/unknown changes; only proven independent paths omit
+native execution. If the scope requires native execution, a skipped execution
+fails the check. Cancelled PR runs do not report a spurious failure in
+`macos-pr` or `windows-pr`.
 
-The required `macos-pr` checks the exact diff conservatively. Swift build,
-tests and ContractValidation run for native/API/cabinet/shared/unknown changes;
-only proven independent paths can omit native execution. If the exact scope
-requires native execution, a skipped execution fails the required check. Proven
-title/body-only events retain the `macos-pr` required name and verify the actual
-native source proof on Ubuntu. They never enter native execution concurrency,
-including when a retarget check is already running. Verified text scopes are
-excluded from source selection even while their result jobs are running, so
-text checks neither become new source proofs nor wait on each other.
-
-The three required contexts were activated on 2026-09-13 at 13:18:40 UTC,
-after foundation PR #6987 merged as `a3f5f72e994e7872ee175ebafd9f7699a2d4ffca`.
-Strict base freshness, app IDs and linear history remained enabled then; strict base
-freshness was switched off on 2026-12-11 (F304, see «Выпуск одной командой»). The canonical
-activation record is `.github/pr-check-policy.json`. Code receipts, native scope
-and metadata artifacts are retained for 90 days. Before merging or accepting
-closeout evidence, use the common current-check validator:
-
-```sh
-python3 scripts/validate-pr-checks.py --repository yshishenya/graf --pr <number>
-```
-
-It validates both the actual source proofs and the latest corresponding required
-gate runs, including title/body runs. Each gate needs exactly one successful job
-with its fixed required name. Source selection uses actual execution time/run ID
-and attempt, never the latest success. Before PASS, it rechecks every selected
-source and gate attempt as well as the current PR identity. It rejects missing,
-expired, unsuccessful, stale or mixed-attempt proof, including a later failed
-rerun of an older run ID. New governance artifacts include run ID and attempt.
-The former artifact name is read only if the exact name is absent, the legacy
-artifact is unique/unexpired and its internal run/attempt matches. A merged PR must match its actual squash
-or linear-rebase history and final tree. Only PRs merged before the recorded
-activation use historical combined evidence; old open PRs receive no exemption.
-Release freeze/decision verifies the PR range after the latest published stable
-GitHub Release; train input must cover that actual range. These operations read
-existing results and do not execute product tests. The personal repository keeps
-serial merges because native merge queue is unavailable.
+Strict base freshness and required PR checks on `master` were turned off on
+2026-12-11/2026-12-12 by owner decision (see «Выпуск одной командой» and
+«Ручная выкладка владельца»). Code receipts are retained for 90 days.
 
 For an iterative macOS-only failure, manually dispatch `macos-diagnostic` on
 the exact SHA instead of rerunning `release-full`. It runs no server component
 job (`server-static`, `server-phases`, `server-parallel`),
 publishes no authoritative evidence and cannot approve a release. After the
-macOS problem is resolved, the frozen candidate still needs exactly one complete
+macOS problem is resolved, the release commit still needs one complete
 `release-full` with both server and macOS components.
 
-After Feature 227 is merged and the operator has enabled the required checks,
-the remote workflow must validate PR and `merge_group` target identity before
-merge-queue enforcement. A synthetic merge SHA is provenance only; the release
-candidate is frozen on the resulting exact `master` SHA.
-
-For a batched release window, first resolve the latest published non-draft,
-non-prerelease GitHub Release by `publishedAt`; its tag is the only valid base
-for the included commit/PR range. A newer local tag or prepared changelog
-heading is not a release. Create a metadata-only train manifest with
-`infra/scripts/release-candidate.sh train-freeze`, then run
-`train-validate <manifest> --current`. A train must include the synthetic
-merge SHA, post-merge `source_sha`, included PRs, Feature IDs, receipt
-references and the changelog digest. Freeze the linked candidate with
-`freeze ... --train <manifest>`, run the one authoritative Full CI, and bind
-that receipt with `train-attest <manifest> --candidate <candidate> --evidence
-.dev/ci-evidence/authoritative-<candidate-id>.json`. Only the resulting
-`*-go.json` train may be passed to
-`decide ... --train <train-go>`. Every record is create-once; if `master` or
-the changelog changes, validation fails and a new train must be frozen.
-
-Use targeted tests during development, but do not replace the feature
-quickstart or canonical GitHub gate with a narrow command when the change touches
-shared behavior, privacy, auth, storage, infrastructure, user-facing flows,
-UX/QA expectations, operations, release readiness, or shared code paths.
-
-## Ready candidate (F302)
-
-Подготовка и выкладка — два режима одного драйвера. После подготовки драйвер
-пишет `.dev/release/ready-<версия>.json`: точный SHA, digest кандидата, решения
-`go`, доказательства Full, ZIP и PKG macOS и идентичность среды подготовки.
-Выкладка начинается с проверки этого снимка (`deploy:ready`) и отказывает без
-production-действий, если вход изменился, исчез или снимку больше 24 часов.
-`--skip-ready-snapshot` существует только для аварийного возобновления и
-печатается в журнале. Прежний путь `<версия> --deploy` по-прежнему выполняет
-подготовку и выкладку подряд.
-
-Режим `prepare` дополнительно готовит серверные образы: `cd-remote.sh
---prepare-images` собирает оба образа для точного SHA на хосте выкладки в
-отдельном временном worktree, не трогая сервисы, и возвращает их digest. Снимок
-записывает эти digest в поле `images`. Выкладка не пересобирает образы: до любых
-production-действий `cd-remote.sh` сверяет digest из снимка с кешем на хосте
-(`release-images.py cache-status --expect`) и отказывает при расхождении. Если
-снимок образов не содержит (старый путь или `--skip-image-prepare`), выкладка
-ведёт себя как раньше и собирает образы в своей попытке, а журнал показывает
-`images_source=build`.
-
-Режим `prepare` также подписывает обновление приложения (Sparkle) и загружает
-файлы в **черновой** выпуск: шаг `app-attach:draft`. Публичным при этом ничего
-не становится. Снимок записывает digest каждого файла черновика в поле
-`draft_assets`. Выкладка (`deploy:ready`) сверяет этот набор с черновиком на
-GitHub и с локальными подписанными файлами и отказывает до production-действий
-при лишнем, пропавшем или изменённом файле. Публикация идёт в прежнем порядке и
-только после `deploy_result=pass`: повторная сверка черновика
-(`publish:draft-check`), снятие черновика, затем appcast последним. Если
-После `deploy_result=pass` драйвер пишет `.dev/release/deploy-pass-<версия>.json`
-с точным SHA; без этой записи подготовленный черновик не публикуется, в том
-числе при `--from publish`. `cd-remote.sh` перепроверяет снимок с
-`--server-inputs-only`: файлы черновика сверяет сам драйвер. Если снимку больше
-24 часов к моменту публикации, публикация отказывает и нужна новая подготовка.
-Если выпуск уже стал публичным, а appcast или проверка ленты упали, повторный
-`--from publish` сверяет со снимком файлы опубликованного выпуска и доводит
-appcast без новой подписи.
-Если `deploy:execute` начался и не прошёл, драйвер удаляет черновик (тег остаётся);
-следующая попытка начинается с новой подготовки. Повторная подготовка не
-подписывает заново, если черновик уже содержит полный набор для того же SHA.
-С `--skip-ready-snapshot` черновик не принимается как готовый: публикация
-подписывает обновление как раньше и отказывает, если в черновике другие байты —
-тогда черновик удаляют вручную и запускают подготовку заново.
+Use targeted tests during development, and rely on `governance-fast`,
+`macos-pr` / `windows-pr`, and `release-full` before release.
 
 ## Validation Lanes
 
-Every change must record one risk/validation lane in the final response or PR.
+Every change records one lane from `docs/agent-guidance/development-flow.md`:
 
-- **Read-only investigation**: no tests required; report inspected sources and
-  limits.
-- **Docs-only / mechanical**: review the rendered wording or template diff; run
-  a focused markdown/template check when one exists.
-- **Tiny low-risk code**: run the focused test or lint command for the touched
-  path. Add one small runnable check when the change adds non-trivial logic.
-- **Active Spec Kit slice**: use `quickstart.md` and focused tests during
-  development, then require GitHub `governance-fast` and `macos-pr` on exact PR SHA. Local
-  wide lanes are diagnostic/fallback only; release uses GitHub `release-full`.
-- **Significant or high-risk feature**: run focused quickstart/domain checks
-  and require GitHub `governance-fast` and `macos-pr` on exact PR SHA before merge. A local
-  broad diagnostic is optional when needed to investigate risk, not a second
-  routine gate and not authoritative release evidence.
+- **`scoped`**: ordinary product, UI, copy, infra, and bugfix changes — direct
+  branch edit, focused tests, plain Russian PR description, and GitHub PR
+  checks. Local `infra/scripts/ci-local.sh --fast` / `--full` are optional
+  diagnostics only.
+- **`high-risk`**: billing, deletion, migrations, audio capture, permissions,
+  auth, privacy, deployment, and backups — document scope/risks, run targeted
+  and integration tests, obtain one independent read-only code review, and run
+  GitHub PR checks. Production rollout always requires explicit approval and
+  `infra/scripts/cd-remote.sh --dry-run`.
 - **Release / deploy**: run the CD dry-run and execute only after the release
   gate is met and approved. The release operator runs exactly one authoritative
   Full CI for the frozen candidate before `decide`; `--execute` synchronizes the
@@ -305,107 +187,13 @@ scripts/ship.py --deploy --with-macos # единый выпуск сервера
 
 После выпуска журнал `CHANGELOG.md` и архив `changes/releases/` дополняет `scripts/ship_changelog.py --apply` обычным PR (отдельного PR подготовки перед выкладкой нет).
 
-Для низкоуровневой отладки и ручной аттестации сохранён вспомогательный `infra/scripts/release-candidate.sh` (`freeze`, `validate`, `decide`, `attest`).
+Прямой запуск `infra/scripts/ci-local.sh --full` всегда носит только диагностический характер (`next_gate=full_diagnostic_only`): единственным авторитетным полным CI для выпуска служит GitHub `release-full`.
 
-Download the successful GitHub artifact `graf-full-ci-<candidate-id>` and keep
-its authoritative record only at
-`.dev/ci-evidence/authoritative-<candidate-id>.json`. This is the sole path
-accepted by `train-attest`, `decide` and production execution. The artifact is
-create-once; never rename a local diagnostic receipt into this path.
+Перед выкладкой в production выполняется `infra/scripts/cd-remote.sh --dry-run --branch master`; рабочий каталог при выкладке должен быть чистым.
 
-The producer records the requested/start/end SHA, run identity, timestamps,
-lane, commands, scope, skipped gates, component SHAs and artifact digests.
-The record is written atomically and remains invalid for release if the target
-SHA changes, a stage fails, or the run is interrupted. It contains metadata
-only: never add logs, credentials, raw audio, transcripts or private paths.
+### Closeout
 
-Run the local full lane directly only for broad diagnosis:
-
-```sh
-infra/scripts/ci-local.sh --full
-```
-
-The local full lane is always diagnostic, even when `GRAF_CI_CANDIDATE_FILE` is
-set. It never creates authoritative candidate evidence or a `release_ready`
-result. The normal release path does not run a separate local preflight full;
-GitHub `release-full` is the only authoritative Full CI source. After review
-and merge, run the CD dry-run and pass the immutable decision record explicitly
-to the execute step:
-
-For a train-linked decision, `train-attest` and `decide` resolve the cited
-GitHub run, require the successful `workflow_dispatch` execution of
-`.github/workflows/release-full.yml` on the exact candidate SHA, and verify its
-live `graf-full-ci-<candidate-id>` artifact.
-
-```sh
-infra/scripts/cd-remote.sh --dry-run --branch master
-infra/scripts/cd-remote.sh --execute --branch master \
-  --candidate .dev/release/decisions/<candidate-id>.decision.json \
-  --evidence .dev/ci-evidence/authoritative-<candidate-id>.json
-```
-
-The execute step synchronizes and pins the exact SHA, then re-checks the
-unchanged worktree/local/remote SHA immediately before remote production
-actions. Production must already have the storage recovery binding described in
-`docs/runbooks/storage-recovery-binding.md`; without it `--execute` stops with
-`reason=storage_recovery_binding_unverified` before any migration runs. Release candidates and decisions are operator evidence and should
-remain under the ignored `.dev/release/` path (or an explicit external evidence
-directory). A direct full run prints `next_gate=full_diagnostic_only` when no
-candidate is supplied; it remains available for diagnosis, but it is not the
-authoritative release run.
-
-### 4. Production gate
-
-Run the dry-run first:
-
-```sh
-infra/scripts/cd-remote.sh --dry-run --branch <branch>
-```
-
-After explicit production approval, run:
-
-```sh
-infra/scripts/cd-remote.sh --execute --branch master \
-  --candidate .dev/release/decisions/<candidate-id>.decision.json \
-  --evidence .dev/ci-evidence/authoritative-<candidate-id>.json
-```
-
-For a production execution, pass the immutable decision record:
-
-```sh
-infra/scripts/cd-remote.sh --execute --branch master \
-  --candidate .dev/release/decisions/<candidate-id>.decision.json \
-  --evidence .dev/ci-evidence/authoritative-<candidate-id>.json
-```
-
-Для production `--execute` обязательно передаётся `--candidate
-<candidate.decision.json>` (или задаётся `GRAF_RELEASE_CANDIDATE`). Скрипт
-проверяет текущий SHA и changelog digest, затем допускает только decision
-`status=go`; frozen/no-go/stale candidate блокируется до удалённых действий.
-
-`--execute` requires a clean tracked-and-untracked worktree, synchronizes and
-pins the SHA, verifies the candidate's immutable Full CI evidence digest, and
-only then proceeds to the unchanged backup, migration/RLS, secret, deployment,
-health, smoke and guarded rollback gates. It does not run a second Full CI for a
-candidate that already has authoritative evidence.
-`--skip-local-ci` is an incident exception only: it requires
-`--skip-local-ci-evidence <json>` containing non-empty `reason`, `approved_by`
-and `approved_at` fields. The evidence is machine-readable and must identify
-the accepted risk; it never bypasses candidate, SHA or production gates.
-
-### 5. Closeout
-
-After a successful deployment, retain metadata-only evidence for the exact SHA,
-full-CI result, deploy result, health/smoke checks, and rollback status. Update
-the Russian changelog and create the matching CalVer tag and GitHub Release.
-Do not claim a release is complete when full CI, smoke, notarization, or
-rollback evidence is missing.
-
-Before closing a feature umbrella, run the live feature inventory mode of
-`scripts/validate-issue-closeout.py` with the feature label, umbrella number,
-`tasks.md`, exact candidate SHA and `--require-release-full`. Close task-backed issues first with both
-GitHub run URLs, close the umbrella last, then rerun without
-`--allow-open-umbrella`.
+После успешной выкладки сохраняйте метаданные о точном SHA, результате `release-full`, результате выкладки, smoke-проверках и статусе отката. Тег CalVer и GitHub Release создаёт `scripts/ship.py` (или `scripts/deploy.sh` / `scripts/publish_manual_release.py` при ручной выкладке владельца).
 
 ### Ручная выкладка владельца (F304)
 
@@ -886,9 +674,8 @@ Use this versioning policy:
 - Product apps, deployed services, and release-train bundles use Calendar
   Versioning: `vYYYY.MM.DD.N`, where `N` starts at `1` and increments for
   multiple releases on the same day. Example: `v2026.06.18.1`.
-- Libraries, CLI tools, reusable Spec Kit extensions, bootstrap wrappers, and
-  anything consumed as a dependency use Semantic Versioning:
-  `vMAJOR.MINOR.PATCH`.
+- Libraries, CLI tools, and anything consumed as a dependency use Semantic
+  Versioning: `vMAJOR.MINOR.PATCH`.
 - Use SemVer `MAJOR` for breaking API/CLI/workflow compatibility changes,
   `MINOR` for backward-compatible features or new capabilities, and `PATCH` for
   fixes, docs, reliability, or operational quality improvements.
@@ -937,8 +724,6 @@ After publication, run `scripts/ship_changelog.py --apply` and commit the update
 
 - Never reset or discard user changes.
 - Do not commit generated build outputs, secrets, or unrelated changes.
-- Spec Kit documentation auto-commits may run only through user-approved Spec
-  Kit hooks.
 
 ## Evidence Safety
 

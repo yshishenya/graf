@@ -1513,7 +1513,7 @@ def test_active_documentation_has_no_ambiguous_bare_ci_command() -> None:
         ROOT / "AGENTS.md",
         ROOT / ".github/pull_request_template.md",
         ROOT / "docs/agent-guidance/release-and-validation.md",
-        ROOT / "docs/agent-guidance/spec-kit-flow.md",
+        ROOT / "docs/agent-guidance/development-flow.md",
         ROOT / "infra/scripts/README.md",
     ]
     active.extend(path for path in (ROOT / "README.md", ROOT / "CONTRIBUTING.md") if path.is_file())
@@ -1539,8 +1539,8 @@ def test_active_documentation_matches_bounded_fast_contract() -> None:
     assert "never changes to `effective=full`" in operator_readme
     assert 'git diff --check "$(git merge-base origin/master HEAD)" HEAD' in quickstart
     assert 'bash -n "$script"' in quickstart
-    flow = (ROOT / "docs/agent-guidance/spec-kit-flow.md").read_text(encoding="utf-8")
-    for lane in ("Active Spec Kit slice", "Significant feature / architecture", "High-risk product area"):
+    flow = (ROOT / "docs/agent-guidance/development-flow.md").read_text(encoding="utf-8")
+    for lane in ("scoped", "high-risk"):
         row = next(line for line in flow.splitlines() if line.startswith(f"| {lane} |"))
         assert "GitHub `governance-fast`" in row
         assert "ci-local.sh --fast" not in row

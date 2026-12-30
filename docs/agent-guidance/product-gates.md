@@ -1,6 +1,6 @@
 # Product Gates
 
-Use this file with `.specify/memory/constitution.md`,
+Use this file with `docs/agent-guidance/constitution.md`,
 `docs/prd-voice-layer-final.md`, and `docs/current-product-status.md`.
 
 ## Capture And Platform
