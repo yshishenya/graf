@@ -149,6 +149,7 @@ _ARTICLE_SLUGS = {
         "planerka-kak-provodit",
         "reglament-soveshchanij",
         "povestka-soveshchaniya-obrazec",
+        "priglashenie-na-soveshchanie",
     ),
     "Итоги встреч и поручения": (
         "itogi-vstrechi-pismo-uchastnikam",
@@ -156,8 +157,13 @@ _ARTICLE_SLUGS = {
         "kontrol-ispolneniya-poruchenij",
         "soveshchanie-po-itogam-goda",
     ),
-    "Протоколы рабочих совещаний": (
+    "Как оформить протокол и стенограмму": (
         "kak-vesti-protokol",
+        "protokol-sobraniya-obrazec",
+        "stenogramma",
+        "vypiska-iz-protokola",
+    ),
+    "Протоколы рабочих совещаний": (
         "protokol-soveshchaniya-obrazec",
         "protokol-operativnogo-soveshchaniya",
         "protokol-rabochej-vstrechi",
@@ -199,9 +205,8 @@ _ARTICLE_SLUGS = {
         "protokol-soveshchaniya-pri-direktore",
         "protokol-zasedaniya-kafedry",
     ),
-    "Заседания комиссий и выписки": (
+    "Заседания комиссий": (
         "protokol-zasedaniya-komissii",
-        "vypiska-iz-protokola",
         "protokol-inventarizacionnoj-komissii",
         "protokol-komissii-po-spisaniyu",
         "protokol-komissii-po-protivodejstviyu-korrupcii",
