@@ -277,6 +277,20 @@ def fragments(previous: str, sha: str) -> list[dict]:
     return result
 
 
+def merged_changes(previous: str, sha: str) -> list[str]:
+    """Titles of every commit since the previous release, so changes without fragments are listed."""
+    result = subprocess.run(
+        ["git", "log", "--no-merges", "--pretty=%s", f"{previous}..{sha}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
 def render_notes(
     version: str,
     sha: str,
@@ -285,6 +299,7 @@ def render_notes(
     run_url: str,
     repository: str,
     with_macos: bool = False,
+    commits: tuple[str, ...] | list[str] = (),
 ) -> str:
     lines = ["## Что изменилось", ""]
     if items:
@@ -292,6 +307,10 @@ def render_notes(
             feature = f"F{int(item['feature_id']):03d}"
             text = str(item.get("release_notes") or item.get("summary") or "").strip()
             lines.append(f"- **{feature}** ({item.get('category', 'Changed')}): {text}")
+        if commits:
+            lines += ["", "## Все изменения выпуска", "", *(f"- {subject}" for subject in commits)]
+    elif commits:
+        lines += [f"- {subject}" for subject in commits]
     else:
         lines.append("- Служебный выпуск: изменения без отдельного описания для пользователей.")
     lines += ["", "## Проверка", "",
@@ -660,9 +679,13 @@ def release_material(
     if subprocess.run(["git", "merge-base", "--is-ancestor", previous, sha], cwd=ROOT).returncode != 0:
         raise ShipError(f"предыдущий выпуск {previous} не является предком выпускаемого коммита")
     items = fragments(previous, sha)
+    commits = merged_changes(previous, sha)
     notes = ROOT / ".dev" / "release" / f"ship-notes-{version}.md"
     notes.parent.mkdir(parents=True, exist_ok=True)
-    notes.write_text(render_notes(version, sha, previous, items, run_url, repository, with_macos), encoding="utf-8")
+    notes.write_text(
+        render_notes(version, sha, previous, items, run_url, repository, with_macos, commits),
+        encoding="utf-8",
+    )
     return notes, len(items), previous
 
 

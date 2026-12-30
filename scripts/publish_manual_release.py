@@ -55,7 +55,7 @@ def notes_for_manual_release(repository: str, sha: str, version: str) -> tuple[P
     verification = GREEN_LINE if full_ci_green(repository, sha) else MANUAL_LINE
     replaced = [verification if line.startswith("- Полный CI") else line for line in lines]
     merged = merged_changes(previous, sha)
-    if merged:
+    if merged and "## Все изменения выпуска" not in replaced and not any(f"- {s}" in replaced for s in merged):
         section = ["## Все изменения выпуска", "", *(f"- {subject}" for subject in merged), ""]
         at = next((i for i, line in enumerate(replaced) if line.startswith("## Проверка")), len(replaced))
         replaced[at:at] = section
