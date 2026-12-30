@@ -19,6 +19,7 @@ enum class AgentConnectorKind {
     catalogLink,
     ideDeeplink,
     cliAddAndLogin,
+    cliAddBuiltInLogin,
     cliAddOnly,
     jsonConfigFile,
 };
@@ -55,6 +56,10 @@ public:
         std::function<bool()> isVsCodeInstalled;
         std::function<std::filesystem::path()> antigravityConfigPath;
         std::function<bool(const std::filesystem::path&)> antigravityDirExists;
+        std::function<bool()> openAntigravityApp;
+        std::function<std::filesystem::path()> claudeConfigPath;
+        std::function<std::filesystem::path()> codexConfigPath;
+        std::function<std::filesystem::path()> geminiSettingsPath;
         std::function<bool(std::string_view url)> openUrl;
         std::function<AgentConnectorProcessResult(
             const std::filesystem::path& executable,
@@ -67,14 +72,14 @@ public:
 
     explicit AgentConnectorsService(
         std::string mcpEndpointUrl,
-        std::string claudeDirectoryUrl = "https://claude.ai/directory",
-        std::string chatgptDirectoryUrl = "https://chatgpt.com/plugins",
+        std::string claudeDirectoryUrl = "https://claude.ai/directory/graf",
+        std::string chatgptDirectoryUrl = "https://chatgpt.com",
         Hooks hooks = {});
 
     static std::vector<AgentConnectorDescriptor> defaultDescriptors(
         std::string_view mcpEndpointUrl,
-        std::string_view claudeDirectoryUrl = "https://claude.ai/directory",
-        std::string_view chatgptDirectoryUrl = "https://chatgpt.com/plugins");
+        std::string_view claudeDirectoryUrl = "https://claude.ai/directory/graf",
+        std::string_view chatgptDirectoryUrl = "https://chatgpt.com");
 
     // Official Cursor deeplink: config is base64 of inner {"url":"..."} without mcpServers wrapper.
     [[nodiscard]] static std::string buildCursorDeeplink(std::string_view mcpEndpointUrl);
@@ -87,8 +92,9 @@ public:
     [[nodiscard]] static bool isSafeWindowsCmdPath(std::wstring_view path) noexcept;
     [[nodiscard]] static std::string quoteWindowsArgument(std::string_view argument);
 
-    // Pure JSON helpers preserving sibling MCP servers and top-level keys verbatim.
+    // Pure JSON & TOML helpers preserving sibling MCP servers and top-level keys verbatim.
     [[nodiscard]] static bool hasAntigravityServer(std::string_view existingJson);
+    [[nodiscard]] static bool hasCodexGrafSection(std::string_view existingToml);
     [[nodiscard]] static std::optional<std::string> mergeAntigravityMcpConfig(
         std::string_view existingJson, std::string_view mcpEndpointUrl);
     [[nodiscard]] static std::optional<std::string> removeAntigravityMcpConfig(
@@ -99,6 +105,10 @@ public:
         const std::filesystem::path& configPath, std::string_view mcpEndpointUrl);
     [[nodiscard]] static bool removeAntigravityConfigFile(
         const std::filesystem::path& configPath);
+    [[nodiscard]] static bool upsertGeminiSettingsFile(
+        const std::filesystem::path& settingsPath, std::string_view mcpEndpointUrl);
+    [[nodiscard]] static bool removeGeminiSettingsFile(
+        const std::filesystem::path& settingsPath);
 
     [[nodiscard]] std::string handle(const NativeSettingsBridge::AgentConnectorRequest& request);
     void cancelActive() noexcept;

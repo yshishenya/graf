@@ -154,7 +154,7 @@ struct LocalCachePayload {
                                           std::string_view message = {},
                                           std::string_view error = {});
 
-enum class AgentConnectorAction { detect, connect, disconnectLocal, cancel };
+enum class AgentConnectorAction { detect, connect, disconnectLocal, cancel, openApp };
 struct AgentConnectorRequest {
     AgentConnectorAction action = AgentConnectorAction::detect;
     std::string provider;

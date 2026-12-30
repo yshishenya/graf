@@ -1266,6 +1266,12 @@ constexpr CatalogEntry kCatalog[] = {
     GRAF_ENTRY(AgentAnotherConnectionWait,
                "Другое подключение уже выполняется. Дождитесь завершения или нажмите «Отменить».",
                "Another connection is already in progress. Wait for it to finish or click Cancel."),
+    GRAF_ENTRY(AgentAppOpened,
+               "Открыто приложение {0}.",
+               "Opened {0}."),
+    GRAF_ENTRY(AgentAppOpenFailed,
+               "Не удалось открыть приложение {0}.",
+               "Couldn't open {0}."),
 };
 
 #undef GRAF_ENTRY

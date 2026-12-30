@@ -202,8 +202,8 @@ def refresh(graf, client_id: str, token: str):
     )
 
 
-def connect(graf) -> tuple[str, dict]:
-    client_id = register(graf).json()["client_id"]
+def connect(graf, **extra) -> tuple[str, dict]:
+    client_id = register(graf, **extra).json()["client_id"]
     response = exchange(graf, client_id, approve(graf, client_id))
     assert response.status_code == 200, response.text
     return client_id, response.json()

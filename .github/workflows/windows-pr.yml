@@ -274,7 +274,7 @@ jobs:
           "Windows x64 diagnostic: $result (head $env:PR_HEAD, base $env:PR_BASE)" >> $env:GITHUB_STEP_SUMMARY
           if ($result -notin @('passed', 'outside_desktop_scope')) { exit 1 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           archive: true
           name: graf-windows-pr-${{ github.run_id }}-${{ github.run_attempt }}
@@ -285,7 +285,7 @@ jobs:
   result:
     name: windows-pr
     needs: [scope, windows]
-    if: always()
+    if: ${{ !cancelled() && needs.scope.result != 'cancelled' && needs.windows.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

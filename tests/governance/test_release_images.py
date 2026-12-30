@@ -2137,7 +2137,6 @@ def test_forward_wrapper_uses_release_gate_and_verified_candidate_code(tmp_path,
     failed = git('rev-parse', 'HEAD')
     git('clone', '-q', str(local), str(remote))
     script.write_bytes((ROOT / 'infra/scripts/cd-remote.sh').read_bytes())
-    executable(script.with_name('release-candidate.sh'), '#!/bin/sh\n[ "$1" = validate ] && [ "$3" = --current ]\n')
     validator = local / 'scripts/validate-ci-evidence.py'
     validator.parent.mkdir()
     validator.write_text('def validate(evidence):\n    return []\n')

@@ -118,10 +118,11 @@ void testClaudeCodeAndCodexConnectDisconnectAndCancelMidFlow() {
         hooks);
     servicePtr = &service;
 
-    // Detect must return the exact array schema cabinet.js parses.
+    // Detect must return the exact array schema cabinet.js parses, with real configured state from files.
     const auto detectJson = service.handle({NativeSettingsBridge::AgentConnectorAction::detect, ""});
     assert(detectJson.find("\"providers\":[") != std::string::npos);
-    assert(detectJson.find("{\"id\":\"claude_code\",\"supported\":true,\"installed\":true,\"configured\":true,\"busy\":false,\"canConnect\":true,\"canAutoLogin\":true,\"canDisconnectLocal\":true}") != std::string::npos);
+    assert(detectJson.find("{\"id\":\"claude_code\",\"supported\":true,\"installed\":true,\"configured\":false,\"busy\":false,\"canConnect\":true,\"canAutoLogin\":true,\"canDisconnectLocal\":false}") != std::string::npos);
+    assert(detectJson.find("{\"id\":\"codex\",\"supported\":true,\"installed\":true,\"configured\":false,\"busy\":false,\"canConnect\":true,\"canAutoLogin\":true,\"canDisconnectLocal\":false}") != std::string::npos);
     assert(detectJson.find("{\"id\":\"gemini_cli\",\"supported\":true,\"installed\":false") != std::string::npos);
 
     const auto claudeReply = service.handle({NativeSettingsBridge::AgentConnectorAction::connect, "claude_code"});
@@ -141,14 +142,23 @@ void testClaudeCodeAndCodexConnectDisconnectAndCancelMidFlow() {
     assert(runs[0].args == std::vector<std::string>({"mcp", "logout", "graf"}));
     assert(runs[1].args == std::vector<std::string>({"mcp", "remove", "--scope", "user", "graf"}));
 
-    // Cancellation during `add` must abort before launching `login` and never focus window.
+    // Codex uses single-step built-in OAuth login (180s timeout, never runs second `codex mcp login`).
+    runs.clear();
+    const auto codexReply = service.handle({NativeSettingsBridge::AgentConnectorAction::connect, "codex"});
+    assert(codexReply.find("\"status\":\"connected\"") != std::string::npos);
+    assert(runs.size() == 1);
+    assert(runs[0].args == std::vector<std::string>({"mcp", "add", "graf", "--url", "https://rec.2brain.pro/mcp"}));
+    assert(runs[0].timeout == 180 && runs[0].cancelGen.has_value());
+    assert(focusCount == 2);
+
+    // Cancellation during `add` must abort before focusing window.
     runs.clear();
     cancelDuringAdd = true;
     const auto cancelledReply = service.handle({NativeSettingsBridge::AgentConnectorAction::connect, "codex"});
     cancelDuringAdd = false;
     assert(cancelledReply.find("\"status\":\"cancelled\"") != std::string::npos);
     assert(runs.size() == 1);
-    assert(focusCount == 1);
+    assert(focusCount == 2);
 }
 
 void testGeminiCliAddOnlyDoesNotInvokeMissingLoginCommand() {
@@ -205,8 +215,7 @@ void testAntigravityAtomicJsonMergeCreatesBackupPreservesSiblingsAndRemovesClean
     assert(AgentConnectorsService::hasAntigravityServer(merged));
     assert(merged.find("\"theme\": \"dark\"") != std::string::npos);
     assert(merged.find("\"github\"") != std::string::npos);
-    assert(merged.find("\"graf\": {\"url\":\"https://rec.2brain.pro/mcp\"}") != std::string::npos);
-    assert(merged.find("serverUrl") == std::string::npos);
+    assert(merged.find("\"graf\": {\"disabled\":false,\"serverUrl\":\"https://rec.2brain.pro/mcp\"}") != std::string::npos);
 
     // Reject corrupt JSON cleanly without clobbering.
     assert(!AgentConnectorsService::mergeAntigravityMcpConfig("{not valid json", "https://rec.2brain.pro/mcp"));
@@ -218,6 +227,59 @@ void testAntigravityAtomicJsonMergeCreatesBackupPreservesSiblingsAndRemovesClean
     assert(!AgentConnectorsService::hasAntigravityServer(afterRemove));
     assert(afterRemove.find("\"github\"") != std::string::npos);
     assert(afterRemove.find("\"theme\": \"dark\"") != std::string::npos);
+    assert(afterRemove.find("\"graf\"") == std::string::npos);
+
+    // Empty 0-byte mcp_config.json (fresh Antigravity install) must succeed cleanly.
+    {
+        std::ofstream emptyOut(configPath, std::ios::binary | std::ios::trunc);
+    }
+    assert(AgentConnectorsService::upsertAntigravityConfigFile(configPath, "https://rec.2brain.pro/mcp"));
+    assert(AgentConnectorsService::hasAntigravityServer(readFile(configPath)));
+
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+void testGeminiCliFallsBackToSettingsJsonOnAuthExit41() {
+    using namespace graf::windows;
+    const auto tempDir = std::filesystem::temp_directory_path() / "graf_win_gemini_fallback_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    assert(!ec);
+
+    const auto settingsPath = tempDir / "settings.json";
+    {
+        std::ofstream out(settingsPath, std::ios::binary);
+        out << R"({"hooks":{"SessionStart":[]}})";
+    }
+
+    int runCount = 0;
+    AgentConnectorsService::Hooks hooks;
+    hooks.findCliBinary = [](std::string_view name) -> std::optional<std::filesystem::path> {
+        if (name == "gemini") return std::filesystem::path("/fake/bin/gemini.cmd");
+        return std::nullopt;
+    };
+    hooks.geminiSettingsPath = [&] { return settingsPath; };
+    hooks.runProcess = [&](const std::filesystem::path&,
+                           const std::vector<std::string>&,
+                           std::uint32_t,
+                           std::optional<std::uint64_t>) {
+        ++runCount;
+        return AgentConnectorProcessResult{41, false, false};
+    };
+
+    AgentConnectorsService service("https://rec.2brain.pro/mcp", "https://claude.ai/directory/graf", "https://chatgpt.com/plugins", hooks);
+    const auto reply = service.handle({NativeSettingsBridge::AgentConnectorAction::connect, "gemini_cli"});
+    assert(runCount == 1);
+    assert(reply.find("\"status\":\"configured\"") != std::string::npos);
+    const auto merged = readFile(settingsPath);
+    assert(merged.find("\"hooks\"") != std::string::npos);
+    assert(merged.find("\"graf\": {\"type\":\"http\",\"url\":\"https://rec.2brain.pro/mcp\"}") != std::string::npos);
+
+    const auto removed = service.handle({NativeSettingsBridge::AgentConnectorAction::disconnectLocal, "gemini_cli"});
+    assert(removed.find("\"status\":\"disconnected\"") != std::string::npos);
+    const auto afterRemove = readFile(settingsPath);
+    assert(afterRemove.find("\"hooks\"") != std::string::npos);
     assert(afterRemove.find("\"graf\"") == std::string::npos);
 
     std::filesystem::remove_all(tempDir, ec);
@@ -232,6 +294,7 @@ int main() {
     testClaudeCodeAndCodexConnectDisconnectAndCancelMidFlow();
     testGeminiCliAddOnlyDoesNotInvokeMissingLoginCommand();
     testAntigravityAtomicJsonMergeCreatesBackupPreservesSiblingsAndRemovesCleanly();
+    testGeminiCliFallsBackToSettingsJsonOnAuthExit41();
     std::puts("AgentConnectorsServiceTests passed");
     return 0;
 }

@@ -150,13 +150,15 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
     assert [p.id for p in providers if not p.secondary] == [
         "claude_web",
         "chatgpt_web",
-        "claude_code",
-        "codex",
         "cursor",
         "vscode",
-        "gemini_cli",
+        "codex",
+        "claude_code",
         "antigravity",
+        "gemini_cli",
     ]
+    assert [p.id for p in providers if p.always_desktop] == ["claude_web", "chatgpt_web"]
+    assert [p.id for p in providers if p.core_web] == ["claude_web", "chatgpt_web", "cursor", "vscode"]
     assert [p.id for p in providers if p.secondary] == ["raycast", "windsurf"]
 
     claude_code = next(p for p in providers if p.id == "claude_code")
@@ -164,6 +166,7 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
     gemini_cli = next(p for p in providers if p.id == "gemini_cli")
     assert claude_code.plugin_command == "claude plugin marketplace add https://github.com/yshishenya/graf-mcp-plugin"
     assert codex.plugin_command is None
+    assert codex.command == f"codex mcp add graf --url {server_url}"
     assert (
         gemini_cli.plugin_command
         == "gemini extensions install https://github.com/yshishenya/graf-gemini-extension"
@@ -185,7 +188,10 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
 
     antigravity = next(p for p in providers if p.id == "antigravity")
     assert antigravity.config_path == "~/.gemini/config/mcp_config.json"
-    assert json.loads(antigravity.config_snippet or "") == {"mcpServers": {"graf": {"url": server_url}}}
+    assert json.loads(antigravity.config_snippet or "") == {
+        "mcpServers": {"graf": {"serverUrl": server_url}}
+    }
+    assert antigravity.command == f"agy mcp add graf {server_url}"
 
     windsurf = next(p for p in providers if p.id == "windsurf")
     assert windsurf.config_path == "~/.codeium/windsurf/mcp_config.json"
@@ -195,6 +201,8 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
     assert known_verified_host_label("auth.openai.com") == "OpenAI"
     assert known_verified_host_label("chatgpt.com") == "OpenAI"
     assert known_verified_host_label("vscode.dev") == "VS Code"
+    assert known_verified_host_label("gemini.google.com") == "Google Gemini"
+    assert known_verified_host_label("grok.com") == "Grok"
     assert known_verified_host_label("raycast.com") == "Raycast"
     assert known_verified_host_label("windsurf.com") == "Windsurf"
     assert known_verified_host_label("unknown.example") is None
@@ -213,7 +221,8 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
     chatgpt_web = next(p for p in providers if p.id == "chatgpt_web")
     assert claude_web.href == "https://claude.ai/directory/graf"
     assert chatgpt_web.href is None
-    assert chatgpt_web.status_note == "Плагин на проверке OpenAI"
+    assert chatgpt_web.status_note is None
+    assert chatgpt_web.manual_note
     with_chatgpt = build_agent_providers(server_url, chatgpt_directory_url="https://chatgpt.com/g/graf")
     chatgpt_live = next(p for p in with_chatgpt if p.id == "chatgpt_web")
     assert chatgpt_live.href == "https://chatgpt.com/g/graf"
@@ -375,3 +384,25 @@ def test_agent_access_cimd_proxy_url_settings_validation() -> None:
     )
     with pytest.raises(ValueError, match="agent_access_cimd_proxy_url"):
         Settings(agent_access_cimd_proxy_url="file:///etc/passwd")
+
+
+def test_gemini_web_dcr_name_does_not_collide_with_gemini_cli() -> None:
+    providers = build_agent_providers(server_url="https://rec.2brain.pro/mcp")
+    assert (
+        match_connection_provider_id(
+            client_name="Google Gemini", verified_host=None, providers=providers
+        )
+        is None
+    )
+    assert (
+        match_connection_provider_id(
+            client_name="Gemini CLI", verified_host=None, providers=providers
+        )
+        == "gemini_cli"
+    )
+    assert (
+        match_connection_provider_id(
+            client_name="gemini-cli", verified_host=None, providers=providers
+        )
+        == "gemini_cli"
+    )

@@ -39,7 +39,6 @@ COMPONENT_PATHS: dict[str, tuple[str, ...]] = {
         "contracts",
         "scripts",
         ".github",
-        ".specify",
         "pyproject.toml",
         "AGENTS.md",
         "CHANGELOG.md",

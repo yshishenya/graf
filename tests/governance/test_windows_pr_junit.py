@@ -140,7 +140,10 @@ def test_windows_pr_skips_windows_runner_outside_scope_and_ignores_text_edits():
     assert 'scope["windows_required"]' in scope_run
     assert workflow["jobs"]["windows"]["if"] == "needs.scope.outputs.required == 'true'"
     assert workflow["jobs"]["result"]["runs-on"] == "ubuntu-latest"
-    assert workflow["jobs"]["result"]["if"] == "always()"
+    assert (
+        workflow["jobs"]["result"]["if"]
+        == "${{ !cancelled() && needs.scope.result != 'cancelled' && needs.windows.result != 'cancelled' }}"
+    )
 
 
 def test_windows_workflows_cache_ffmpeg_and_aec3_with_verified_fallback():

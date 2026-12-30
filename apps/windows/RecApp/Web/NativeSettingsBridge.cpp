@@ -449,6 +449,7 @@ std::optional<AgentConnectorRequest> parseAgentConnectorRequest(std::string_view
     else if (action == "\"cancel\"") result.action = AgentConnectorAction::cancel;
     else if (action == "\"connect\"") result.action = AgentConnectorAction::connect;
     else if (action == "\"disconnect_local\"") result.action = AgentConnectorAction::disconnectLocal;
+    else if (action == "\"open_app\"") result.action = AgentConnectorAction::openApp;
     else return std::nullopt;
     if (result.action == AgentConnectorAction::detect || result.action == AgentConnectorAction::cancel) {
         return fields->size() == 3 ? std::optional<AgentConnectorRequest>(result) : std::nullopt;
