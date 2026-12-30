@@ -116,7 +116,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/graf-test-tools
-          key: ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-pytest-9.1.1-xdist-3.8.0-uv-0.11.28-v1
+          key: ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-pytest-9.1.1-xdist-3.8.0-pyyaml-6.0.3-uv-0.11.28-v1
 
       - name: Install frozen test toolchain
         shell: bash
@@ -126,13 +126,14 @@ jobs:
           set -euo pipefail
           tools_root="$HOME/.cache/graf-test-tools"
           venv_dir="$tools_root/venv"
-          if [[ "$TOOLS_CACHE_HIT" != "true" || ! -x "$venv_dir/bin/pytest" || ! -x "$venv_dir/bin/uv" ]]; then
+          if [[ "$TOOLS_CACHE_HIT" != "true" || ! -x "$venv_dir/bin/pytest" || ! -x "$venv_dir/bin/uv" || ! "$venv_dir/bin/python" -c "import yaml" >/dev/null 2>&1 ]]; then
             rm -rf "$venv_dir"
             mkdir -p "$tools_root"
             python3 -m venv --copies "$venv_dir"
             "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
               "pytest==9.1.1" \
               "pytest-xdist==3.8.0" \
+              "PyYAML==6.0.3" \
               "uv==0.11.28"
           fi
           {
@@ -244,7 +245,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/graf-test-tools
-          key: ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-pytest-9.1.1-xdist-3.8.0-uv-0.11.28-v1
+          key: ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-pytest-9.1.1-xdist-3.8.0-pyyaml-6.0.3-uv-0.11.28-v1
 
       - name: Install frozen test toolchain
         shell: bash
@@ -254,13 +255,14 @@ jobs:
           set -euo pipefail
           tools_root="$HOME/.cache/graf-test-tools"
           venv_dir="$tools_root/venv"
-          if [[ "$TOOLS_CACHE_HIT" != "true" || ! -x "$venv_dir/bin/pytest" || ! -x "$venv_dir/bin/uv" ]]; then
+          if [[ "$TOOLS_CACHE_HIT" != "true" || ! -x "$venv_dir/bin/pytest" || ! -x "$venv_dir/bin/uv" || ! "$venv_dir/bin/python" -c "import yaml" >/dev/null 2>&1 ]]; then
             rm -rf "$venv_dir"
             mkdir -p "$tools_root"
             python3 -m venv --copies "$venv_dir"
             "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
               "pytest==9.1.1" \
               "pytest-xdist==3.8.0" \
+              "PyYAML==6.0.3" \
               "uv==0.11.28"
           fi
           {

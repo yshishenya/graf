@@ -146,6 +146,7 @@ jobs:
           "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
             "pytest==9.1.1" \
             "pytest-xdist==3.8.0" \
+            "PyYAML==6.0.3" \
             "uv==0.11.28"
           {
             printf '%s\n' "$venv_dir/bin"
