@@ -4087,6 +4087,8 @@ def test_rebuilt_auth_screens_render_theme_wordmarks_provider_metadata_and_embed
     assert email_code.count('placeholder=" "') == 6
     assert 'class="auth-code-actions"' in email_code
     assert 'class="auth-status-badge auth-status-badge--success"' in desktop_complete
+    assert '<details class="desktop-browser-auth-manual-disclosure desktop-auth-fallback-disclosure">' in desktop_complete
+    assert '<details class="desktop-browser-auth-manual-disclosure desktop-auth-fallback-disclosure" open' not in desktop_complete
     assert "auth-benefits" in referral
 
     tokens = set_ui_locale_context(locale="en-US", mode="manual")

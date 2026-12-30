@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -44,6 +45,7 @@ from twobrain_rec_server.auth.rate_limit import enforce_auth_rate_limits
 from twobrain_rec_server.auth.redirects import safe_first_party_path
 from twobrain_rec_server.auth.sessions import (
     _as_aware_utc,
+    create_login_device,
     fingerprint_identity,
     issue_auth_session,
     issue_callback_nonce,
@@ -59,6 +61,7 @@ from twobrain_rec_server.calendar.owner_content import owner_content_key_from_se
 from twobrain_rec_server.db.models import (
     AuthCallbackState,
     AuthSession,
+    AuthSessionDeviceBinding,
     ExternalIdentity,
     UserIdentity,
     Workspace,
@@ -66,6 +69,7 @@ from twobrain_rec_server.db.models import (
 )
 from twobrain_rec_server.db.tenant_context import (
     AuthCallbackLookupContext,
+    TenantDatabaseContext,
     WorkspaceAuthContext,
     apply_tenant_context,
 )
@@ -109,6 +113,33 @@ def _request_ip(request: Request) -> str:
 
 def _challenge_binding_token(key: bytes, challenge: str) -> str:
     return hmac.new(key, f"desktop-auth-bind:v1:{challenge}".encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def _desktop_exchange_device_metadata(user_agent: str | None) -> tuple[str, str] | None:
+    """Определяет платформу и версию настольного клиента GRAF по User-Agent при обмене кода."""
+    agent = (user_agent or "")[:2048]
+    desktop = re.search(
+        r"(?:^|\s)GRAFDesktop/(unknown|[0-9]+(?:\.[0-9]+){1,4})(?=\s|$)",
+        agent,
+    )
+    if desktop and len(desktop[1]) <= 40:
+        platform = "windows" if "Windows" in agent else "macos"
+        return platform, desktop[1]
+    # На macOS URLSession.shared отправляет User-Agent вида:
+    # GRAF/<ver> CFNetwork/... Darwin/... или GRAF%20Dev/0.0.0-dev CFNetwork/...
+    macos_native = re.search(
+        r"(?:^|\s)GRAF(?:%20Dev|\sDev)?/([0-9]+(?:\.[0-9]+){1,3}(?:-[A-Za-z0-9.]+)?)(?=\s|$)",
+        agent,
+    )
+    if macos_native and any(tok in agent for tok in ("CFNetwork", "Darwin", "Macintosh", "Mac OS X")):
+        version = macos_native[1] if len(macos_native[1]) <= 40 else "unknown"
+        return "macos", version
+    # На Windows WinHTTP отправляет GRAF/Feature200 или GRAF/<ver> с Windows.
+    if "GRAF/Feature200" in agent or ("GRAF/" in agent and "Windows" in agent):
+        win_ver = re.search(r"(?:^|\s)GRAF/([0-9]+(?:\.[0-9]+){1,3})(?=\s|$)", agent)
+        version = win_ver[1] if (win_ver and len(win_ver[1]) <= 40) else "unknown"
+        return "windows", version
+    return None
 
 
 @router.get("/desktop/auth/start", include_in_schema=False)
@@ -500,11 +531,33 @@ async def desktop_browser_auth_exchange(
         claims_subject = str(user.id)
 
     settings = request.app.state.settings
+    # Привязываем новую десктопную сессию к активному RegisteredDevice и доверенной
+    # связке AuthSessionDeviceBinding под TenantDatabaseContext(context_kind="request"),
+    # как в обычном OAuth-входе и входе по коду из почты — иначе forced RLS и проверка
+    # get_web_owner_tenant_scope отклонят сессию с 401 auth_session_mismatched.
+    await apply_tenant_context(
+        db,
+        TenantDatabaseContext(
+            organization_id=workspace.organization_id,
+            workspace_id=workspace.id,
+            user_id=user.id,
+            context_kind="request",
+        ),
+    )
+    user_agent = request.headers.get("user-agent")
+    device = await create_login_device(
+        db,
+        user_id=user.id,
+        workspace_id=workspace.id,
+        user_agent=user_agent,
+        metadata=_desktop_exchange_device_metadata(user_agent),
+        now=now,
+    )
     issued = await issue_auth_session(
         db,
         user_id=user.id,
         workspace_id=workspace.id,
-        device_id=None,
+        device_id=device.id,
         provider=grant.provider,
         ttl_seconds=settings.auth_session_ttl_seconds,
         claims_fingerprint=fingerprint_identity(
@@ -514,6 +567,15 @@ async def desktop_browser_auth_exchange(
         ),
         now=now,
     )
+    db.add(
+        AuthSessionDeviceBinding(
+            auth_session_id=issued.id,
+            registered_device_id=device.id,
+            device_state="trusted",
+            last_heartbeat_at=now,
+        )
+    )
+    await db.flush()
     await db.commit()
     cookie_name = auth_session_cookie_name(request)
     response = JSONResponse(

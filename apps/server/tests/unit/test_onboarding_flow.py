@@ -437,7 +437,12 @@ def test_desktop_browser_auth_start_complete_and_exchange_manual_code_rls_and_fi
         get_web_login_db_session,
         get_web_request_db_session,
     )
-    from twobrain_rec_server.db.models import AuthCallbackState
+    from twobrain_rec_server.db.models import (
+        AuthCallbackState,
+        AuthSessionDeviceBinding,
+        RegisteredDevice,
+    )
+    from twobrain_rec_server.db.tenant_context import TenantDatabaseContext
 
     user_id = uuid4()
     workspace_id = uuid4()
@@ -448,7 +453,10 @@ def test_desktop_browser_auth_start_complete_and_exchange_manual_code_rls_and_fi
     fernet_key = Fernet.generate_key()
 
     stored_states: list[AuthCallbackState] = []
+    stored_devices: list[RegisteredDevice] = []
+    stored_bindings: list[AuthSessionDeviceBinding] = []
     rls_nonces: list[str] = []
+    applied_contexts: list[object] = []
     issued_kwargs: dict[str, object] = {}
 
     class _FakeDb:
@@ -458,6 +466,12 @@ def test_desktop_browser_auth_start_complete_and_exchange_manual_code_rls_and_fi
         def add(self, obj: object) -> None:
             if isinstance(obj, AuthCallbackState):
                 stored_states.append(obj)
+            elif isinstance(obj, RegisteredDevice):
+                if getattr(obj, "id", None) is None:
+                    obj.id = uuid4()
+                stored_devices.append(obj)
+            elif isinstance(obj, AuthSessionDeviceBinding):
+                stored_bindings.append(obj)
 
         async def get(self, model: type, pk: object) -> object:
             name = model.__name__
@@ -501,6 +515,7 @@ def test_desktop_browser_auth_start_complete_and_exchange_manual_code_rls_and_fi
     fake_db = _FakeDb()
 
     async def _fake_apply_ctx(db: object, ctx: object) -> None:
+        applied_contexts.append(ctx)
         nonce = getattr(ctx, "state_nonce", None)
         if nonce is not None:
             db.active_nonce = nonce  # type: ignore[attr-defined]
@@ -578,6 +593,7 @@ def test_desktop_browser_auth_start_complete_and_exchange_manual_code_rls_and_fi
         exchange_resp = client.post(
             "/desktop/auth/exchange",
             json={"manual_code": "654-321", "code_verifier": verifier},
+            headers={"User-Agent": "GRAF/2026.12.29.2 CFNetwork/1568 Darwin/24.2.0"},
         )
         assert exchange_resp.status_code == 200
         data = exchange_resp.json()
@@ -587,6 +603,15 @@ def test_desktop_browser_auth_start_complete_and_exchange_manual_code_rls_and_fi
         assert issued_kwargs["claims_fingerprint"] == fingerprint_identity(
             "yandex-sub-999", "yandex", workspace_id
         )
+        assert len(stored_devices) == 1
+        assert stored_devices[0].platform == "macos"
+        assert stored_devices[0].client_version == "2026.12.29.2"
+        assert issued_kwargs["device_id"] == stored_devices[0].id
+        assert len(stored_bindings) == 1
+        assert stored_bindings[0].registered_device_id == stored_devices[0].id
+        assert stored_bindings[0].device_state == "trusted"
+        assert isinstance(applied_contexts[-1], TenantDatabaseContext)
+        assert applied_contexts[-1].context_kind == "request"
         # RLS switched: manual_nonce -> exchange_code -> manual_nonce (for manual_state flush)
         assert len(rls_nonces) == 3
         assert rls_nonces[0] == rls_nonces[2]
@@ -598,6 +623,37 @@ def test_desktop_browser_auth_start_complete_and_exchange_manual_code_rls_and_fi
             json={"manual_code": "654321", "code_verifier": verifier},
         )
         assert replay.status_code == 400
+
+
+def test_desktop_exchange_device_metadata_recognizes_macos_and_windows_clients() -> None:
+    from twobrain_rec_server.cabinet.web_routes.desktop_auth import (
+        _desktop_exchange_device_metadata,
+    )
+
+    assert _desktop_exchange_device_metadata("GRAF/2026.12.29.2 CFNetwork/1568.300.101 Darwin/24.2.0") == (
+        "macos",
+        "2026.12.29.2",
+    )
+    assert _desktop_exchange_device_metadata("GRAF%20Dev/0.0.0-dev CFNetwork/1568 Darwin/24.2.0") == (
+        "macos",
+        "0.0.0-dev",
+    )
+    assert _desktop_exchange_device_metadata("GRAF/2026.12.29.3-rc.1 CFNetwork/1568 Darwin/24.2.0") == (
+        "macos",
+        "2026.12.29.3-rc.1",
+    )
+    assert _desktop_exchange_device_metadata(f"GRAF/1{'0' * 90}.0 CFNetwork/1568 Darwin/24.2.0") == (
+        "macos",
+        "unknown",
+    )
+    assert _desktop_exchange_device_metadata("GRAF/Feature200") == ("windows", "unknown")
+    assert _desktop_exchange_device_metadata(f"GRAF/1{'0' * 90}.0 Windows") == ("windows", "unknown")
+    assert _desktop_exchange_device_metadata("GRAFDesktop/2026.12.29.3") == ("macos", "2026.12.29.3")
+    assert _desktop_exchange_device_metadata("GRAFDesktop/2026.12.29.3 (Windows NT 10.0)") == (
+        "windows",
+        "2026.12.29.3",
+    )
+    assert _desktop_exchange_device_metadata("Mozilla/5.0") is None
 
 
 def test_web_quickstart_total_count_is_4_and_respects_unfiltered_meetings() -> None:

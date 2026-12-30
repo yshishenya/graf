@@ -1724,7 +1724,7 @@ html[data-theme="light"] .brand-wordmark__image--light {
   width: 100%;
 }
 .auth-methods { display: grid; gap: 10px; }
-.auth-methods, .auth-divider, .auth-form, .auth-secondary, .auth-alert, .auth-download, .auth-actions, .auth-benefits, .auth-code-actions, .desktop-browser-auth-wait, .desktop-auth-fallback {
+.auth-methods, .auth-divider, .auth-form, .auth-secondary, .auth-alert, .auth-download, .auth-actions, .auth-benefits, .auth-code-actions, .desktop-browser-auth-wait {
   width: var(--auth-content-width);
   justify-self: center;
 }
@@ -12448,6 +12448,10 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   padding-top: 12px;
   text-align: left;
 }
+.desktop-browser-auth-manual-disclosure.desktop-auth-fallback-disclosure {
+  width: var(--auth-content-width);
+  justify-self: center;
+}
 .desktop-browser-auth-manual-disclosure > summary {
   cursor: pointer;
   display: flex;
@@ -12472,7 +12476,8 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 .desktop-browser-auth-manual-disclosure[open] .desktop-browser-auth-manual-disclosure__chevron {
   transform: rotate(180deg);
 }
-.desktop-browser-auth-manual-disclosure[open] > .desktop-browser-auth-manual-form {
+.desktop-browser-auth-manual-disclosure[open] > .desktop-browser-auth-manual-form,
+.desktop-auth-fallback-disclosure[open] > .desktop-auth-fallback {
   margin-top: 12px;
   width: 100%;
 }
