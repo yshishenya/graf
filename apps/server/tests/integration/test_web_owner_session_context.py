@@ -3079,6 +3079,329 @@ def test_desktop_billing_handoff_sets_browser_session_once(client, tmp_path) -> 
     assert replay.headers["location"] == "/login?next=%2Fbilling&error=auth_handoff_invalid"
 
 
+def test_billing_handoff_session_blocks_account_escalation_and_preserves_provider_unlink(
+    client, tmp_path
+) -> None:
+    from twobrain_rec_server.auth.sessions import fingerprint_identity, issue_auth_session
+    from twobrain_rec_server.auth.workspace_onboarding import activate_workspace_session
+    from twobrain_rec_server.db.models import ExternalIdentity, Workspace
+
+    client.portal.call(_seed_owner_review_session, client)
+    key_file = tmp_path / "credential-encryption-key"
+    key_file.write_bytes(Fernet.generate_key())
+    client.app.state.settings.credential_encryption_key_file = key_file
+
+    second_workspace_id = uuid4()
+    identity_ids: list[UUID] = []
+    yandex_subject = f"handoff-yandex-{uuid4()}"
+
+    async def seed_identities_and_second_workspace() -> str:
+        async with client.app_state["sessionmaker"]() as db:
+            source = await db.scalar(
+                select(AuthSession).where(
+                    AuthSession.session_token_hash == hash_token(OWNER_REVIEW_TEST_TOKEN)
+                )
+            )
+            assert source is not None
+            source.provider = "yandex"
+            source.claims_fingerprint = fingerprint_identity(
+                yandex_subject, "yandex", WORKSPACE_ID
+            )
+            for provider, subject in (
+                ("yandex", yandex_subject),
+                ("vk", f"handoff-vk-{uuid4()}"),
+            ):
+                identity = ExternalIdentity(
+                    user_id=USER_ID,
+                    provider=provider,
+                    provider_subject=subject,
+                    email=None,
+                    is_verified=True,
+                    is_active=True,
+                )
+                db.add(identity)
+                await db.flush()
+                identity_ids.append(identity.id)
+            db.add(
+                Workspace(
+                    id=second_workspace_id,
+                    organization_id=ORG_ID,
+                    owner_user_id=None,
+                    kind="corporate",
+                    slug=f"handoff-corp-{second_workspace_id.hex[:12]}",
+                    name="Handoff corp",
+                )
+            )
+            db.add(
+                WorkspaceMembership(
+                    workspace_id=second_workspace_id,
+                    user_id=USER_ID,
+                    role="member",
+                    status="active",
+                )
+            )
+            await db.commit()
+            return "yandex"
+
+    source_provider = client.portal.call(seed_identities_and_second_workspace)
+    start = client.post(
+        "/api/v1/cabinet/billing/handoff",
+        headers={"X-Auth-Session": OWNER_REVIEW_TEST_TOKEN},
+    )
+    assert start.status_code == 200
+    state = start.json()["state"]
+    handoff = client.get(f"/billing/handoff?state={state}", follow_redirects=False)
+    assert handoff.status_code == 303
+    assert handoff.headers["location"] == "/billing"
+    handoff_token = handoff.cookies.get(AUTH_SESSION_COOKIE_NAME)
+    if not handoff_token:
+        match = re.search(
+            rf"{re.escape(AUTH_SESSION_COOKIE_NAME)}=([^;]+)",
+            handoff.headers["set-cookie"],
+        )
+        assert match is not None
+        handoff_token = match.group(1)
+    client.cookies.clear()
+    client.cookies.set(AUTH_SESSION_COOKIE_NAME, handoff_token)
+    assert client.get("/billing").status_code == 200
+
+    async def read_handoff_session() -> tuple[UUID, str]:
+        async with client.app_state["sessionmaker"]() as db:
+            row = await db.scalar(
+                select(AuthSession).where(AuthSession.session_token_hash == hash_token(handoff_token))
+            )
+            assert row is not None and row.provider == source_provider
+            device = await db.get(RegisteredDevice, row.device_id)
+            assert device is not None
+            assert device.device_public_id.startswith("login:billing_handoff:")
+            return row.id, device.device_public_id
+
+    handoff_session_id, _ = client.portal.call(read_handoff_session)
+    csrf_headers = {
+        "X-CSRF-Token": issue_csrf_token(
+            session_id=handoff_session_id,
+            secret=str(client.app.state.web_csrf_secret),
+        )
+    }
+
+    for path, expected, data in (
+        ("/settings/account/close", "account_close=reauth_required", {"confirm_close": "Закрыть аккаунт"}),
+        ("/settings/account/close/cancel", "account_close=reauth_required", None),
+        (f"/settings/account/providers/{identity_ids[0]}/unlink", "provider_unlink=reauth_required", None),
+        ("/settings/account/sessions/revoke-others", "session=reauth_required", {"confirm": "1"}),
+        ("/settings/account/devices/revoke-others", "device_revoke=reauth_required", None),
+        ("/settings/account/email-link/start", "provider_link=reauth_required", {"email": "attacker@example.test"}),
+        ("/settings/provider-links/vk/start", "provider_link=reauth_required", None),
+    ):
+        response = client.post(path, headers=csrf_headers, data=data, follow_redirects=False)
+        assert response.status_code == 303, path
+        assert response.headers["location"].endswith(expected), (path, response.headers["location"])
+
+    api_revoke = client.post(
+        f"/api/v1/auth/devices/{DEVICE_ID}/revoke",
+        headers={**csrf_headers, "X-Workspace-Id": str(WORKSPACE_ID)},
+        follow_redirects=False,
+    )
+    assert api_revoke.status_code == 403
+    assert api_revoke.json()["code"] == "reauth_required"
+
+    api_link = client.post(
+        f"/api/v1/auth/providers/vk/link/start?workspace_id={WORKSPACE_ID}",
+        headers=csrf_headers,
+        follow_redirects=False,
+    )
+    assert api_link.status_code in {401, 403}
+    assert api_link.json()["code"] == "provider_link_session_required"
+
+    # Switching workspaces must preserve the handoff marker and keep mutations blocked.
+    async def switch_handoff_workspace() -> tuple[UUID, str]:
+        async with client.app_state["sessionmaker"]() as db:
+            activated = await activate_workspace_session(
+                db,
+                organization_id=ORG_ID,
+                current_workspace_id=WORKSPACE_ID,
+                internal_workspace_id=client.app.state.settings.web_login_workspace_id,
+                user_id=USER_ID,
+                current_session_id=handoff_session_id,
+                target_workspace_id=second_workspace_id,
+            )
+            await db.commit()
+            row = await db.get(AuthSession, activated.issued_session.id)
+            assert row is not None
+            device = await db.get(RegisteredDevice, row.device_id)
+            assert device is not None
+            assert device.device_public_id.startswith("login:billing_handoff:")
+            return activated.issued_session.id, activated.issued_session.token
+
+    switched_id, switched_token = client.portal.call(switch_handoff_workspace)
+    client.cookies.set(AUTH_SESSION_COOKIE_NAME, switched_token)
+    switched_csrf = {
+        "X-CSRF-Token": issue_csrf_token(
+            session_id=switched_id,
+            secret=str(client.app.state.web_csrf_secret),
+        )
+    }
+    after_switch = client.post(
+        "/settings/account/close",
+        headers=switched_csrf,
+        data={"confirm_close": "Закрыть аккаунт"},
+        follow_redirects=False,
+    )
+    assert after_switch.status_code == 303
+    assert after_switch.headers["location"].endswith("account_close=reauth_required")
+
+    # Unlinking the underlying provider from a fresh interactive session still revokes the handoff session.
+    async def issue_interactive() -> tuple[UUID, str]:
+        async with client.app_state["sessionmaker"]() as db:
+            interactive = await issue_auth_session(
+                db,
+                user_id=USER_ID,
+                workspace_id=WORKSPACE_ID,
+                device_id=DEVICE_ID,
+                provider=source_provider,
+                claims_fingerprint=fingerprint_identity(
+                    yandex_subject, "yandex", WORKSPACE_ID
+                ),
+            )
+            db.add(
+                AuthSessionDeviceBinding(
+                    auth_session_id=interactive.id,
+                    registered_device_id=DEVICE_ID,
+                    device_state="trusted",
+                )
+            )
+            await db.commit()
+            return interactive.id, interactive.token
+
+    interactive_id, interactive_token = client.portal.call(issue_interactive)
+    client.cookies.set(AUTH_SESSION_COOKIE_NAME, interactive_token)
+    unlink = client.post(
+        f"/settings/account/providers/{identity_ids[0]}/unlink",
+        headers={
+            "X-CSRF-Token": issue_csrf_token(
+                session_id=interactive_id,
+                secret=str(client.app.state.web_csrf_secret),
+            )
+        },
+        follow_redirects=False,
+    )
+    assert unlink.status_code == 303
+
+    async def check_handoff_revoked() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            row = await db.get(AuthSession, switched_id)
+            assert row is not None and row.status == "revoked"
+
+    client.portal.call(check_handoff_revoked)
+
+
+def test_stale_session_requires_reauth_for_email_link_provider_links_and_api_device_revoke(
+    client,
+) -> None:
+    from twobrain_rec_server.db.models import ExternalIdentity, WorkspaceProviderLinkState
+
+    stale_session = client.portal.call(_seed_owner_review_session, client)
+    link_state_id = uuid4()
+    callback_state_id = uuid4()
+
+    async def age_and_seed() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            row = await db.get(AuthSession, stale_session.id)
+            assert row is not None
+            row.issued_at = datetime.now(UTC) - timedelta(minutes=20)
+            source = ExternalIdentity(
+                id=uuid4(),
+                user_id=USER_ID,
+                provider="yandex",
+                provider_subject="stale-check-yandex-subject",
+                email="stale-check@example.test",
+                is_verified=True,
+                is_active=True,
+            )
+            callback = AuthCallbackState(
+                id=callback_state_id,
+                provider="vk",
+                state_nonce=f"stale-confirm-{uuid4().hex}",
+                workspace_id=WORKSPACE_ID,
+                expected_state="stale-expected",
+                result="completed",
+                expires_at=datetime.now(UTC) + timedelta(minutes=10),
+            )
+            db.add_all([source, callback])
+            await db.flush()
+            db.add(
+                WorkspaceProviderLinkState(
+                    id=link_state_id,
+                    workspace_id=WORKSPACE_ID,
+                    initiating_user_id=USER_ID,
+                    initiating_auth_session_id=stale_session.id,
+                    source_provider_identity_id=source.id,
+                    callback_state_id=callback.id,
+                    candidate_provider="vk",
+                    candidate_identity_subject="vk-stale-candidate",
+                    status="callback_verified",
+                    expires_at=datetime.now(UTC) + timedelta(minutes=10),
+                )
+            )
+            await db.commit()
+
+    client.portal.call(age_and_seed)
+    csrf_headers = {
+        "X-CSRF-Token": issue_csrf_token(
+            session_id=stale_session.id,
+            secret=str(client.app.state.web_csrf_secret),
+        )
+    }
+
+    # Stale browser cookie session is blocked on both email-link stages.
+    client.cookies.set(AUTH_SESSION_COOKIE_NAME, OWNER_REVIEW_TEST_TOKEN)
+    for path, data in (
+        ("/settings/account/email-link/start", {"email": "attacker@example.test"}),
+        (
+            "/settings/account/email-link/verify",
+            {"email": "attacker@example.test", "code": "123456", "state": "unused"},
+        ),
+    ):
+        response = client.post(path, headers=csrf_headers, data=data, follow_redirects=False)
+        assert response.status_code == 303, path
+        assert response.headers["location"].endswith("provider_link=reauth_required"), (
+            path,
+            response.headers["location"],
+        )
+
+    # Stale cookie session is also blocked on direct provider-link APIs.
+    start_api = client.post(
+        f"/api/v1/auth/providers/vk/link/start?workspace_id={WORKSPACE_ID}",
+        headers=csrf_headers,
+        follow_redirects=False,
+    )
+    assert start_api.status_code == 403
+    assert start_api.json()["code"] == "reauth_required"
+
+    confirm_api = client.post(
+        f"/api/v1/auth/provider-links/{link_state_id}/confirm",
+        headers=csrf_headers,
+        follow_redirects=False,
+    )
+    assert confirm_api.status_code == 403
+    assert confirm_api.json()["code"] == "reauth_required"
+
+    # Non-cookie session transports (X-Auth-Session and Bearer) cannot bypass
+    # device-revocation freshness either.
+    client.cookies.clear()
+    for transport_headers in (
+        {"X-Auth-Session": OWNER_REVIEW_TEST_TOKEN},
+        {"Authorization": f"Bearer {OWNER_REVIEW_TEST_TOKEN}"},
+    ):
+        revoked = client.post(
+            f"/api/v1/auth/devices/{DEVICE_ID}/revoke",
+            headers={**transport_headers, "X-Workspace-Id": str(WORKSPACE_ID)},
+            follow_redirects=False,
+        )
+        assert revoked.status_code == 403, transport_headers
+        assert revoked.json()["code"] == "reauth_required"
+
+
 def test_meetings_page_rejects_invalid_owner_session_cookie(client) -> None:
     client.cookies.set(AUTH_SESSION_COOKIE_NAME, "unknown-session-token")
     response = client.get("/meetings")

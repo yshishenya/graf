@@ -23,6 +23,7 @@ from twobrain_rec_server.billing.operations import INITIAL_CHECKOUT_OBSERVATION_
 from twobrain_rec_server.billing.payment_methods import (
     extract_payment_method_label,
     extract_saved_bank_card,
+    load_billing_encryption_keyring,
     read_billing_encryption_key,
 )
 from twobrain_rec_server.billing.promotions import release_payment_promo
@@ -157,7 +158,9 @@ async def apply_confirmed_purchase(
             recurring_method_confirmed=saved_bank_card_confirmed(payload),
             saved_payment_method=extract_saved_bank_card(payload),
             payment_method_label=extract_payment_method_label(payload),
-            payment_method_key=read_billing_encryption_key(settings.credential_encryption_key_file),
+            payment_method_keyring=load_billing_encryption_keyring(
+                settings, key_reader=read_billing_encryption_key
+            ),
             receipt_registration=observation.receipt_registration if receipt_scope is not None else None,
             receipt_scope=receipt_scope,
             defer_referral_reward=defer_referral_reward,

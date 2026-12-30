@@ -12,8 +12,10 @@ from twobrain_rec_server.observability.redaction import redact_mapping
 
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 SHARE_TOKEN_PATH_RE = re.compile(
-    r"(/(?:api/v1/cabinet/(?:share|public-shares|share-invitations|summary-sharing/opt-out)|share|share-invitations|referral)/)[^/?]+"
+    r"(/(?:api/v1/cabinet/(?:share|public-shares|share-invitations|summary-sharing/opt-out)|share|share-invitations|r)/)[^/?]+"
 )
+REFERRAL_TOKEN_PATH_RE = re.compile(r"(/referral/)(?!skip(?:[/?]|$))[^/?]+")
+BILLING_HANDOFF_PATH_RE = re.compile(r"^/billing/handoff/?$")
 LOG_RECORD_BASE_FIELDS = frozenset(logging.makeLogRecord({}).__dict__)
 
 
@@ -24,11 +26,16 @@ def sanitize_request_id(value: str) -> str:
 
 def template_path(path: str) -> str:
     path = SHARE_TOKEN_PATH_RE.sub(r"\1{share_token}", path)
+    path = REFERRAL_TOKEN_PATH_RE.sub(r"\1{share_token}", path)
     return UUID_RE.sub("{uuid}", path)
 
 
 def is_share_token_path(path: str) -> bool:
-    return bool(SHARE_TOKEN_PATH_RE.search(path))
+    return bool(
+        SHARE_TOKEN_PATH_RE.search(path)
+        or REFERRAL_TOKEN_PATH_RE.search(path)
+        or BILLING_HANDOFF_PATH_RE.match(path)
+    )
 
 
 class JsonFormatter(logging.Formatter):
@@ -38,10 +45,12 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "event": record.getMessage(),
         }
-        for key, value in record.__dict__.items():
-            if key in LOG_RECORD_BASE_FIELDS or key.startswith("_"):
-                continue
-            payload[key] = redact_mapping(value) if isinstance(value, dict) else value
+        extras = {
+            key: value
+            for key, value in record.__dict__.items()
+            if key not in LOG_RECORD_BASE_FIELDS and not key.startswith("_")
+        }
+        payload.update(redact_mapping(extras))
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         return json.dumps(payload, sort_keys=True, default=str)

@@ -77,6 +77,21 @@ RLS_DIRECT_WORKSPACE_TABLES = {
     "playback_normalization_jobs",
     "playback_normalization_attempts",
     "playback_backfill_runs",
+    "account_merge_intents",
+    "account_merge_journals",
+    "meeting_comments",
+    "meeting_comment_mentions",
+    "meeting_comment_reactions",
+    "recording_origin_cancellations",
+    "published_meeting_summaries",
+    "summary_delivery_batches",
+    "summary_recipient_deliveries",
+    "summary_email_suppressions",
+    "summary_sharing_preferences",
+    "summary_auto_send_rules",
+    "summary_auto_send_exceptions",
+    "global_meeting_detection_candidates",
+    "global_meeting_detection_candidate_reporters",
 }
 
 RLS_INHERITED_WORKSPACE_TABLES = {
@@ -94,16 +109,14 @@ RLS_ORGANIZATION_TABLES = {
 RLS_OPERATOR_TABLES = {
     "prompt_optimization_runs",
     "prompt_optimization_call_ledger",
-    "billing_registry_imports",
-    "billing_registry_gaps",
-    "billing_reconciliation_observations",
-    "billing_receipt_identities",
-    "billing_receipt_observation_deltas",
-    "storage_notification_scan",
-    "storage_notification_states",
 }
 
 RLS_BILLING_TABLES = {
+    "billing_receipt_identities",
+    "billing_receipt_observation_deltas",
+    "billing_reconciliation_observations",
+    "billing_registry_imports",
+    "billing_registry_gaps",
     "billing_plan_versions",
     "promotion_campaigns",
     "promotion_redemptions",
@@ -118,12 +131,19 @@ RLS_BILLING_TABLES = {
     "usage_reservations",
     "usage_ledger_entries",
     "storage_reservations",
+    "storage_notification_states",
+    "storage_notification_scan",
     "time_credit_ledger_entries",
     "billing_audit_events",
     "billing_notification_deliveries",
     "billing_notification_preferences",
     "fair_use_reviews",
     "billing_webhook_events",
+    "billing_storage_price_versions",
+    "billing_storage_entitlement_grants",
+    "billing_purchase_quotes",
+    "billing_acceptance_budgets",
+    "billing_acceptance_reservations",
     "referral_links",
     "referral_attributions",
     "account_closure_requests",
@@ -137,6 +157,19 @@ RLS_AGENT_ACCESS_TABLES = {
     "agent_secrets",
 }
 
+# Migrations 0106 and 0108: F273 consent and activation control tables under Forced RLS.
+RLS_ANALYTICS_CONTROL_TABLES = {
+    "product_activation_milestones",
+    "public_analytics_choices",
+}
+
+# F273 local-access tables verified as non-RLS by restore_replay.check_local_access.
+RLS_EXPLICIT_UNRESTRICTED_TABLES = {
+    "anonymous_page_aggregate_buckets",
+    "client_acquisition_attributes",
+    "public_visit_attributions",
+}
+
 RLS_COVERED_TABLES = (
     RLS_DIRECT_WORKSPACE_TABLES
     | RLS_INHERITED_WORKSPACE_TABLES
@@ -144,6 +177,7 @@ RLS_COVERED_TABLES = (
     | RLS_OPERATOR_TABLES
     | RLS_BILLING_TABLES
     | RLS_AGENT_ACCESS_TABLES
+    | RLS_ANALYTICS_CONTROL_TABLES
 )
 
 RLS_ALLOWED_MAINTENANCE_OPERATIONS = {

@@ -1318,3 +1318,163 @@ def test_account_timezone_overrides_device_on_web_desktop_and_rejects_invalid_at
     client.cookies.set("graf_timezone", "UTC")
     response = client.get("/settings/account", headers=headers)
     assert '<meta name="graf-timezone" content="Asia/Kathmandu">' in response.text
+
+
+def test_stale_interactive_session_requires_reauth_for_destructive_actions(client) -> None:
+    from twobrain_rec_server.auth.sessions import record_session_activity
+    from twobrain_rec_server.auth.workspace_onboarding import activate_workspace_session
+
+    workspace_id, device_id = asyncio.run(_seed_personal_workspace(client))
+    token, session_id = asyncio.run(
+        _issue_web_session(client, user_id=USER_ID, workspace_id=workspace_id, device_id=device_id)
+    )
+    second_workspace_id = uuid4()
+    identity_ids: list[UUID] = []
+
+    async def seed_stale_and_second_workspace() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            db.add(
+                ExternalIdentity(
+                    user_id=USER_ID,
+                    provider="email",
+                    provider_subject="stale-owner@example.test",
+                    email="stale-owner@example.test",
+                    is_verified=True,
+                    is_active=True,
+                )
+            )
+            for provider in ("yandex", "vk"):
+                identity = ExternalIdentity(
+                    user_id=USER_ID,
+                    provider=provider,
+                    provider_subject=f"stale-{provider}-{uuid4()}",
+                    email=f"stale-{provider}@example.test",
+                    is_verified=True,
+                    is_active=True,
+                )
+                db.add(identity)
+                await db.flush()
+                identity_ids.append(identity.id)
+            db.add(
+                Workspace(
+                    id=second_workspace_id,
+                    organization_id=ORG_ID,
+                    owner_user_id=None,
+                    kind="corporate",
+                    slug=f"stale-corp-{second_workspace_id.hex[:12]}",
+                    name="Stale corp",
+                )
+            )
+            db.add(
+                WorkspaceMembership(
+                    workspace_id=second_workspace_id,
+                    user_id=USER_ID,
+                    role="member",
+                    status="active",
+                )
+            )
+            session = await db.get(AuthSession, session_id)
+            device = await db.get(RegisteredDevice, device_id)
+            assert session is not None and device is not None
+            session.claims_fingerprint = fingerprint_identity(
+                "stale-owner@example.test", "email", workspace_id
+            )
+            session.issued_at = datetime.now(UTC) - timedelta(minutes=20)
+            session.last_seen_at = datetime.now(UTC) - timedelta(hours=1)
+            await db.flush()
+            # Sliding activity renewal must not refresh issued_at.
+            await record_session_activity(db, session, device)
+            await db.commit()
+
+    asyncio.run(seed_stale_and_second_workspace())
+    headers = _bind_web_session(client, token=token, session_id=session_id)
+
+    for path, param, data in (
+        ("/settings/account/close", "account_close=reauth_required", {"confirm_close": "Закрыть аккаунт"}),
+        (f"/settings/account/providers/{identity_ids[0]}/unlink", "provider_unlink=reauth_required", None),
+        ("/settings/account/sessions/revoke-others", "session=reauth_required", {"confirm": "1"}),
+        ("/settings/account/devices/revoke-others", "device_revoke=reauth_required", None),
+    ):
+        response = client.post(path, headers=headers, data=data, follow_redirects=False)
+        assert response.status_code == 303, path
+        assert response.headers["location"].endswith(param), (path, response.headers["location"])
+
+    # Workspace switching must preserve original issued_at so staleness cannot be bypassed.
+    async def switch_workspace() -> tuple[str, UUID]:
+        async with client.app_state["sessionmaker"]() as db:
+            activated = await activate_workspace_session(
+                db,
+                organization_id=ORG_ID,
+                current_workspace_id=workspace_id,
+                internal_workspace_id=client.app.state.settings.web_login_workspace_id,
+                user_id=USER_ID,
+                current_session_id=session_id,
+                target_workspace_id=second_workspace_id,
+            )
+            await db.commit()
+            return activated.issued_session.token, activated.issued_session.id
+
+    switched_token, switched_id = asyncio.run(switch_workspace())
+    switched_headers = _bind_web_session(client, token=switched_token, session_id=switched_id)
+    after_switch = client.post(
+        "/settings/account/sessions/revoke-others",
+        headers=switched_headers,
+        data={"confirm": "1"},
+        follow_redirects=False,
+    )
+    assert after_switch.status_code == 303
+    assert after_switch.headers["location"].endswith("session=reauth_required")
+
+    # Switch back to the personal workspace; staleness must remain enforced for account close.
+    async def switch_back_personal() -> tuple[str, UUID]:
+        async with client.app_state["sessionmaker"]() as db:
+            activated = await activate_workspace_session(
+                db,
+                organization_id=ORG_ID,
+                current_workspace_id=second_workspace_id,
+                internal_workspace_id=client.app.state.settings.web_login_workspace_id,
+                user_id=USER_ID,
+                current_session_id=switched_id,
+                target_workspace_id=workspace_id,
+            )
+            await db.commit()
+            return activated.issued_session.token, activated.issued_session.id
+
+    personal_token, personal_session_id = asyncio.run(switch_back_personal())
+    personal_headers = _bind_web_session(
+        client, token=personal_token, session_id=personal_session_id
+    )
+    close_after_switch = client.post(
+        "/settings/account/close",
+        headers=personal_headers,
+        data={"confirm_close": "Закрыть аккаунт"},
+        follow_redirects=False,
+    )
+    assert close_after_switch.status_code == 303
+    assert close_after_switch.headers["location"].endswith("account_close=reauth_required")
+
+    # Canceling an already scheduled closure during the 7-day cooling window still works
+    # for a non-handoff browser cookie older than the step-up window.
+    async def seed_scheduled_closure() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            db.add(
+                AccountClosureRequest(
+                    workspace_id=workspace_id,
+                    requested_by_user_id=USER_ID,
+                    request_key=f"stale-close-{uuid4()}",
+                    state="scheduled",
+                    requested_at=datetime.now(UTC) - timedelta(hours=1),
+                    finalize_at=datetime.now(UTC) + timedelta(days=7),
+                    policy_version="account-close-v1",
+                )
+            )
+            await db.commit()
+
+    asyncio.run(seed_scheduled_closure())
+    canceled = client.post(
+        "/settings/account/close/cancel",
+        headers=personal_headers,
+        follow_redirects=False,
+    )
+    assert canceled.status_code == 303
+    assert canceled.headers["location"].endswith("account_close=canceled")

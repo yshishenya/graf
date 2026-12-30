@@ -784,3 +784,103 @@ def test_prepared_renewal_allows_early_payment_but_sent_or_unknown_still_block(
             assert operation.state == ("canceled" if safe_prepared else state)
             assert invoice.status == ("canceled" if safe_prepared else "pending")
     asyncio.run(existing_payment())
+
+
+def test_rotate_workspace_payment_methods_reencrypts_multi_version_and_audits(client, tmp_path):
+    from cryptography.fernet import Fernet
+
+    from twobrain_rec_server.billing.payment_methods import (
+        BillingEncryptionKeyring,
+        PaymentMethodEncryptionError,
+        rotate_workspace_payment_methods,
+    )
+    from twobrain_rec_server.db.models import BillingAuditEvent
+
+    _configure_billing(client, tmp_path)
+    workspace, _headers = _prepare_owner_session(client)
+    v1_key = Fernet.generate_key()
+    v2_key = Fernet.generate_key()
+    v3_key = Fernet.generate_key()
+    v1_ring = BillingEncryptionKeyring("billing-v1", {"billing-v1": v1_key})
+    v2_ring = BillingEncryptionKeyring("billing-v2", {"billing-v2": v2_key})
+    v3_full = BillingEncryptionKeyring(
+        "billing-v3",
+        {"billing-v1": v1_key, "billing-v2": v2_key, "billing-v3": v3_key},
+    )
+    v3_missing_v1 = BillingEncryptionKeyring(
+        "billing-v3",
+        {"billing-v2": v2_key, "billing-v3": v3_key},
+    )
+    id_v1, id_v2, id_revoked = uuid4(), uuid4(), uuid4()
+
+    async def exercise():
+        async with client.app_state["sessionmaker"]() as db:
+            db.add_all(
+                [
+                    BillingPaymentMethod(
+                        id=id_v1,
+                        workspace_id=workspace,
+                        owner_user_id=USER_ID,
+                        encrypted_provider_ref=v1_ring.seal("pm_v1_active").ciphertext,
+                        key_version="billing-v1",
+                        kind="bank_card",
+                        masked_label="•••• 1111",
+                        state="active",
+                        is_default=True,
+                    ),
+                    BillingPaymentMethod(
+                        id=id_v2,
+                        workspace_id=workspace,
+                        owner_user_id=USER_ID,
+                        encrypted_provider_ref=v2_ring.seal("pm_v2_active").ciphertext,
+                        key_version="billing-v2",
+                        kind="bank_card",
+                        masked_label="•••• 2222",
+                        state="active",
+                        is_default=False,
+                    ),
+                    BillingPaymentMethod(
+                        id=id_revoked,
+                        workspace_id=workspace,
+                        owner_user_id=USER_ID,
+                        encrypted_provider_ref=v1_ring.seal("pm_v1_revoked").ciphertext,
+                        key_version="billing-v1",
+                        kind="bank_card",
+                        masked_label="•••• 9999",
+                        state="revoked",
+                        is_default=False,
+                    ),
+                ]
+            )
+            await db.flush()
+            with pytest.raises(PaymentMethodEncryptionError, match="billing-v1"):
+                await rotate_workspace_payment_methods(
+                    db, workspace_id=workspace, keyring=v3_missing_v1
+                )
+            rotated = await rotate_workspace_payment_methods(
+                db, workspace_id=workspace, keyring=v3_full
+            )
+            assert rotated == 2
+            await db.commit()
+
+        async with client.app_state["sessionmaker"]() as db:
+            m1 = await db.get(BillingPaymentMethod, id_v1)
+            m2 = await db.get(BillingPaymentMethod, id_v2)
+            mr = await db.get(BillingPaymentMethod, id_revoked)
+            assert m1.key_version == "billing-v3"
+            assert m2.key_version == "billing-v3"
+            assert mr.key_version == "billing-v1"
+            assert v3_full.open(ciphertext=m1.encrypted_provider_ref, key_version=m1.key_version) == "pm_v1_active"
+            assert v3_full.open(ciphertext=m2.encrypted_provider_ref, key_version=m2.key_version) == "pm_v2_active"
+            audits = list(
+                await db.scalars(
+                    select(BillingAuditEvent).where(
+                        BillingAuditEvent.workspace_id == workspace,
+                        BillingAuditEvent.action == "payment_method.rotate_encryption_key",
+                    )
+                )
+            )
+            assert {a.target_ref for a in audits} == {str(id_v1), str(id_v2)}
+            assert all(a.target_kind == "billing_payment_method" for a in audits)
+
+    asyncio.run(exercise())

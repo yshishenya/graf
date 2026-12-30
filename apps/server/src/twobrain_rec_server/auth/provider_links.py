@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hmac
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
@@ -19,11 +19,16 @@ from twobrain_rec_server.auth.policy import (
     is_provider_enabled_in_policy,
     load_workspace_auth_policy,
 )
-from twobrain_rec_server.auth.sessions import fingerprint_identity
+from twobrain_rec_server.auth.sessions import (
+    fingerprint_identity,
+    is_billing_handoff_device,
+)
+from twobrain_rec_server.config import AUTH_SENSITIVE_REAUTH_TTL_SECONDS
 from twobrain_rec_server.db.models import (
     AuthCallbackState,
     AuthSession,
     ExternalIdentity,
+    RegisteredDevice,
     WorkspaceMembership,
     WorkspaceProviderLinkState,
 )
@@ -207,8 +212,14 @@ async def create_link_intent(
     workspace_id: UUID,
     provider: str,
     callback_state: AuthCallbackState,
+    now: datetime | None = None,
+    reauth_ttl_seconds: int = AUTH_SENSITIVE_REAUTH_TTL_SECONDS,
 ) -> WorkspaceProviderLinkState:
-    if not principal.auth_via_session or principal.session_id is None:
+    if (
+        not principal.auth_via_session
+        or principal.session_id is None
+        or getattr(principal, "session_via_billing_handoff", False)
+    ):
         raise ProviderLinkError("provider_link_session_required")
     if (
         workspace_id not in principal.workspace_ids
@@ -234,6 +245,14 @@ async def create_link_intent(
     )
     if session is None:
         raise ProviderLinkError("provider_link_session_required")
+    device = await db.get(RegisteredDevice, session.device_id) if session.device_id else None
+    if is_billing_handoff_device(device):
+        raise ProviderLinkError("provider_link_session_required")
+    issued_at = principal.session_issued_at or session.issued_at
+    if issued_at is None or (
+        _as_aware_utc(_now(now)) - _as_aware_utc(issued_at)
+    ) > timedelta(seconds=reauth_ttl_seconds):
+        raise ProviderLinkError("reauth_required")
     sources = list(
         (
             await db.scalars(
@@ -341,8 +360,13 @@ async def confirm_provider_link(
     principal: AuthenticatedPrincipal,
     link_state_id: UUID,
     now: datetime | None = None,
+    reauth_ttl_seconds: int = AUTH_SENSITIVE_REAUTH_TTL_SECONDS,
 ) -> ConfirmedProviderLink:
-    if not principal.auth_via_session or principal.session_id is None:
+    if (
+        not principal.auth_via_session
+        or principal.session_id is None
+        or getattr(principal, "session_via_billing_handoff", False)
+    ):
         raise ProviderLinkError("provider_link_session_required")
     if principal.session_workspace_id is None:
         raise ProviderLinkError("workspace_scope_denied")
@@ -380,6 +404,14 @@ async def confirm_provider_link(
         raise ProviderLinkError("workspace_scope_denied")
     if session is None:
         raise ProviderLinkError("provider_link_session_required")
+    device = await db.get(RegisteredDevice, session.device_id) if session.device_id else None
+    if is_billing_handoff_device(device):
+        raise ProviderLinkError("provider_link_session_required")
+    issued_at = principal.session_issued_at or session.issued_at
+    if issued_at is None or (
+        _as_aware_utc(_now(now)) - _as_aware_utc(issued_at)
+    ) > timedelta(seconds=reauth_ttl_seconds):
+        raise ProviderLinkError("reauth_required")
     if await expire_if_needed(link, now=now):
         await write_auth_audit_event(
             db,

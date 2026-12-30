@@ -4,8 +4,19 @@ import importlib.util
 from pathlib import Path
 from types import ModuleType
 
-from tests.fixtures.rls import RLS_COVERED_TABLES as TEST_RLS_COVERED_TABLES
-from twobrain_rec_server.db.rls_validation import RLS_COVERED_TABLES
+from tests.fixtures.rls import (
+    RLS_COVERED_TABLES as TEST_RLS_COVERED_TABLES,
+)
+from tests.fixtures.rls import (
+    RLS_EXPLICIT_UNRESTRICTED_TABLES as TEST_RLS_EXPLICIT_UNRESTRICTED_TABLES,
+)
+from twobrain_rec_server.db import models as _db_models  # noqa: F401
+from twobrain_rec_server.db.base import Base
+from twobrain_rec_server.db.rls_validation import (
+    RLS_COVERED_TABLES,
+    RLS_EXPLICIT_UNRESTRICTED_TABLES,
+)
+from twobrain_rec_server.product_analytics.restore_replay import UNRESTRICTED_TABLES
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 MIGRATION = (
@@ -107,6 +118,19 @@ RECONCILIATION_OBSERVATIONS_MIGRATION = (
 AGENT_ACCESS_MIGRATION = (
     REPO_ROOT / "apps/server/src/twobrain_rec_server/db/migrations/versions/0123_agent_access.py"
 )
+SUMMARY_SHARING_MIGRATION = (
+    REPO_ROOT / "apps/server/src/twobrain_rec_server/db/migrations/versions/0102_summary_sharing.py"
+)
+SUMMARY_AUTOSEND_MIGRATION = (
+    REPO_ROOT / "apps/server/src/twobrain_rec_server/db/migrations/versions/0103_summary_autosend.py"
+)
+ACTIVATION_MILESTONES_MIGRATION = (
+    REPO_ROOT
+    / "apps/server/src/twobrain_rec_server/db/migrations/versions/0106_activation_milestones.py"
+)
+PUBLIC_CONSENT_MIGRATION = (
+    REPO_ROOT / "apps/server/src/twobrain_rec_server/db/migrations/versions/0108_public_consent.py"
+)
 
 
 def _load_migration_module(path: Path, module_name: str) -> ModuleType:
@@ -125,6 +149,18 @@ def test_rls_validation_inventory_is_sorted_and_unique() -> None:
 
 def test_rls_validation_inventory_matches_test_fixture() -> None:
     assert set(RLS_COVERED_TABLES) == TEST_RLS_COVERED_TABLES
+    assert set(RLS_EXPLICIT_UNRESTRICTED_TABLES) == TEST_RLS_EXPLICIT_UNRESTRICTED_TABLES
+
+
+def test_every_application_table_is_classified_between_forced_rls_and_explicit_unrestricted() -> None:
+    assert set(RLS_EXPLICIT_UNRESTRICTED_TABLES) == set(UNRESTRICTED_TABLES)
+    assert set(RLS_COVERED_TABLES).isdisjoint(RLS_EXPLICIT_UNRESTRICTED_TABLES)
+    all_application_tables = set(Base.metadata.tables.keys()) | {"billing_receipt_observation_deltas"}
+    assert all_application_tables == (
+        set(RLS_COVERED_TABLES) | set(RLS_EXPLICIT_UNRESTRICTED_TABLES)
+    )
+    assert len(RLS_COVERED_TABLES) == 140
+    assert len(RLS_EXPLICIT_UNRESTRICTED_TABLES) == 3
 
 
 def test_rls_validation_inventory_matches_031_migration_policy_maps() -> None:
@@ -220,6 +256,18 @@ def test_rls_validation_inventory_matches_031_migration_policy_maps() -> None:
     agent_access_migration = _load_migration_module(
         AGENT_ACCESS_MIGRATION, "agent_access_migration"
     )
+    summary_sharing_migration = _load_migration_module(
+        SUMMARY_SHARING_MIGRATION, "summary_sharing_migration"
+    )
+    summary_autosend_migration = _load_migration_module(
+        SUMMARY_AUTOSEND_MIGRATION, "summary_autosend_migration"
+    )
+    activation_milestones_migration = _load_migration_module(
+        ACTIVATION_MILESTONES_MIGRATION, "activation_milestones_migration"
+    )
+    public_consent_migration = _load_migration_module(
+        PUBLIC_CONSENT_MIGRATION, "public_consent_migration"
+    )
     migration_tables = (
         set(migration.AUTH_PUBLIC_WORKSPACE_POLICIES)
         | set(agent_access_migration.TABLES)
@@ -255,6 +303,19 @@ def test_rls_validation_inventory_matches_031_migration_policy_maps() -> None:
             for filename in ("0110_billing_receipt_identities.py", "0111_receipt_observation_deltas.py")
         }
         | {"workspace_join_offers"}
+        | set(summary_sharing_migration.TABLES)
+        | set(summary_autosend_migration.TABLES)
+        | {activation_milestones_migration.TABLE, public_consent_migration.TABLE}
+        | {
+            "account_merge_intents",
+            "account_merge_journals",
+            "meeting_comments",
+            "meeting_comment_mentions",
+            "meeting_comment_reactions",
+            "recording_origin_cancellations",
+            "global_meeting_detection_candidates",
+            "global_meeting_detection_candidate_reporters",
+        }
         | {
             "billing_plan_versions",
             "promotion_campaigns",
@@ -276,6 +337,11 @@ def test_rls_validation_inventory_matches_031_migration_policy_maps() -> None:
             "billing_notification_preferences",
             "fair_use_reviews",
             "billing_webhook_events",
+            "billing_storage_price_versions",
+            "billing_storage_entitlement_grants",
+            "billing_purchase_quotes",
+            "billing_acceptance_budgets",
+            "billing_acceptance_reservations",
             "referral_links",
             "referral_attributions",
             "account_closure_requests",

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from twobrain_rec_server.db.models import account_closure, billing, billing_registry
 from twobrain_rec_server.db.models.billing import (
     BillingAuditEvent,
     BillingInvoice,
@@ -18,6 +19,7 @@ from twobrain_rec_server.db.models.billing import (
     UsageReservation,
     WorkspaceSubscription,
 )
+from twobrain_rec_server.db.rls_validation import RLS_BILLING_TABLES, RLS_COVERED_TABLES
 
 
 def test_all_billing_tables_are_in_tenant_policy_inventory() -> None:
@@ -110,3 +112,26 @@ def test_invitee_can_mark_referral_attributed_for_checkout() -> None:
     migration_0067 = Path(__file__).parents[2] / "src/twobrain_rec_server/db/migrations/versions/0067_referral_attributed_legacy_bound_rls.py"
     source_0067 = migration_0067.read_text(encoding="utf-8")
     assert "state in ('bound', 'registered')" in source_0067
+
+
+def test_every_billing_and_account_closure_model_is_in_forced_rls_inventory() -> None:
+    model_tables: set[str] = set()
+    for module in (billing, billing_registry, account_closure):
+        for obj in vars(module).values():
+            table_name = getattr(obj, "__tablename__", None)
+            if isinstance(table_name, str):
+                model_tables.add(table_name)
+
+    assert model_tables <= set(RLS_BILLING_TABLES)
+    assert model_tables <= set(RLS_COVERED_TABLES)
+
+    migrations_dir = Path(__file__).parents[2] / "src/twobrain_rec_server/db/migrations/versions"
+    migration_texts = [p.read_text(encoding="utf-8") for p in sorted(migrations_dir.glob("*.py"))]
+    for table_name in sorted(model_tables):
+        has_enable_and_force = any(
+            table_name in text
+            and "ENABLE ROW LEVEL SECURITY" in text.upper()
+            and "FORCE ROW LEVEL SECURITY" in text.upper()
+            for text in migration_texts
+        )
+        assert has_enable_and_force, f"missing ENABLE+FORCE RLS migration for {table_name}"

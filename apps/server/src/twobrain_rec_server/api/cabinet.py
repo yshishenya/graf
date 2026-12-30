@@ -229,7 +229,13 @@ async def create_desktop_billing_handoff(
             )
         )
         await db.commit()
-    return JSONResponse({"state": state_nonce})
+    return JSONResponse(
+        {"state": state_nonce},
+        headers={
+            "Cache-Control": "private, no-store",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 async def _send_internal_share_notification(

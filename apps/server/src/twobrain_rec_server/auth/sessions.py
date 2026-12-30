@@ -20,6 +20,14 @@ from twobrain_rec_server.db.models import (
 
 SESSION_TOKEN_TTL_SECONDS = AUTH_SESSION_TTL_SECONDS
 CALLBACK_STATE_TTL_SECONDS = 900
+DESKTOP_BILLING_HANDOFF_DEVICE_PREFIX = "login:billing_handoff"
+
+
+def is_billing_handoff_device(device: RegisteredDevice | None) -> bool:
+    return bool(
+        device is not None
+        and (device.device_public_id or "").startswith(f"{DESKTOP_BILLING_HANDOFF_DEVICE_PREFIX}:")
+    )
 
 
 def issue_session_token() -> str:
@@ -171,9 +179,11 @@ async def issue_auth_session(
     claims_fingerprint: str | None = None,
     ttl_seconds: int | None = None,
     now: datetime | None = None,
+    issued_at: datetime | None = None,
     expires_at: datetime | None = None,
 ) -> IssuedAuthSession:
     now = now or datetime.now(UTC)
+    resolved_issued_at = _as_aware_utc(issued_at) if issued_at is not None else now
     raw_token = issue_session_token()
     token_hash = hash_token(raw_token)
     session = AuthSession(
@@ -182,7 +192,7 @@ async def issue_auth_session(
         device_id=device_id,
         provider=provider,
         session_token_hash=token_hash,
-        issued_at=now,
+        issued_at=resolved_issued_at,
         last_seen_at=now,
         expires_at=expires_at or session_expiry(now, ttl_seconds=ttl_seconds),
         status="active",
@@ -220,11 +230,11 @@ def client_metadata(user_agent: str | None, *, browser_only: bool = False) -> tu
 async def create_login_device(
     db: AsyncSession, *, user_id: UUID, workspace_id: UUID,
     user_agent: str | None = None, metadata: tuple[str, str | None] | None = None,
-    browser_only: bool = False, now: datetime | None = None,
+    browser_only: bool = False, public_id_prefix: str = "login", now: datetime | None = None,
 ) -> RegisteredDevice:
     platform, version = metadata or client_metadata(user_agent, browser_only=browser_only)
     device = RegisteredDevice(
-        user_id=user_id, workspace_id=workspace_id, device_public_id=f'login:{uuid4()}',
+        user_id=user_id, workspace_id=workspace_id, device_public_id=f'{public_id_prefix}:{uuid4()}',
         platform=platform, client_version=version, status='active',
         registration_state='approved', trusted_by=user_id, last_seen_at=now or datetime.now(UTC),
     )

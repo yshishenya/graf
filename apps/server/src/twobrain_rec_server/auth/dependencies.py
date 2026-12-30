@@ -14,11 +14,14 @@ from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal, DeviceContext, TenantScope
 from twobrain_rec_server.auth.csrf import CSRF_FORM_FIELD_NAME, CSRF_HEADER_NAME, require_csrf_token
 from twobrain_rec_server.auth.sessions import (
+    _as_aware_utc,
     decode_session_token,
+    is_billing_handoff_device,
     is_session_token_valid,
     resolve_session_device,
 )
 from twobrain_rec_server.cabinet.user_time import apply_user_time_preference
+from twobrain_rec_server.config import AUTH_SENSITIVE_REAUTH_TTL_SECONDS
 from twobrain_rec_server.db.models import (
     AuthSession,
     AuthSessionDeviceBinding,
@@ -55,6 +58,43 @@ def is_web_cookie_session(request: Request) -> bool:
     return not any(
         (request.headers.get(header) or "").strip()
         for header in ("Authorization", "X-Auth-Session")
+    )
+
+
+def has_recent_auth_session(
+    request: Request,
+    principal: AuthenticatedPrincipal,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Require a fresh, non-billing-handoff authenticated session across any session transport."""
+    if not principal.auth_via_session:
+        return False
+    if getattr(principal, "session_via_billing_handoff", False):
+        return False
+    issued_at = getattr(principal, "session_issued_at", None)
+    if issued_at is None:
+        return False
+    app = request.scope.get("app")
+    settings = getattr(getattr(app, "state", None), "settings", None)
+    ttl_seconds = getattr(
+        settings,
+        "auth_sensitive_reauth_ttl_seconds",
+        AUTH_SENSITIVE_REAUTH_TTL_SECONDS,
+    )
+    current = _as_aware_utc(now or datetime.now(UTC))
+    return (current - _as_aware_utc(issued_at)) <= timedelta(seconds=ttl_seconds)
+
+
+def has_recent_interactive_web_session(
+    request: Request,
+    principal: AuthenticatedPrincipal,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Require a fresh, interactive browser cookie session (not a billing handoff)."""
+    return is_web_cookie_session(request) and has_recent_auth_session(
+        request, principal, now=now
     )
 
 
@@ -386,6 +426,8 @@ async def _principal_from_session_token(request: Request, token: str) -> Authent
             auth_via_session=True,
             session_workspace_id=session.workspace_id,
             session_device_id=device.id if device is not None else None,
+            session_issued_at=session.issued_at,
+            session_via_billing_handoff=is_billing_handoff_device(device),
         )
 
 

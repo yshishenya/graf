@@ -100,6 +100,24 @@ FORBIDDEN_FIELD_NAMES = (
     "audio_url",
     "private_text",
     "free_text",
+    "card_number",
+    "card_pan",
+    "pan",
+    "cvc",
+    "cvv",
+    "promo_code",
+    "referral_token",
+    "receipt_contact",
+    "receipt_email",
+    "payment_method_id",
+    "payment_method_ref",
+    "provider_payment_id",
+    "provider_refund_id",
+    "provider_receipt_id",
+    "webhook_secret",
+    "raw_webhook",
+    "email_body",
+    "support_email_body",
 )
 
 _FORBIDDEN_EXACT_KEYS = set(FORBIDDEN_FIELD_NAMES)
@@ -119,6 +137,18 @@ _FORBIDDEN_KEY_PARTS = (
     "calendar_text",
     "transcript",
     "raw_audio",
+    "promo_code",
+    "referral_token",
+    "receipt_contact",
+    "receipt_email",
+    "card_number",
+    "card_pan",
+    "payment_method_id",
+    "payment_method_ref",
+    "webhook_secret",
+    "raw_webhook",
+    "email_body",
+    "support_email_body",
 )
 SECURITY_CREDENTIAL_FIELD_NAMES = (
     "local_path",
@@ -155,6 +185,21 @@ SECURITY_CREDENTIAL_FIELD_NAMES = (
     "private_text",
     "free_text",
     "raw_payload",
+    "card_number",
+    "card_pan",
+    "pan",
+    "cvc",
+    "cvv",
+    "promo_code",
+    "referral_token",
+    "receipt_contact",
+    "receipt_email",
+    "payment_method_id",
+    "payment_method_ref",
+    "webhook_secret",
+    "raw_webhook",
+    "email_body",
+    "support_email_body",
 )
 _SECURITY_CREDENTIAL_EXACT_KEYS = set(SECURITY_CREDENTIAL_FIELD_NAMES)
 _SECURITY_CREDENTIAL_KEY_PARTS = (
@@ -173,6 +218,18 @@ _SECURITY_CREDENTIAL_KEY_PARTS = (
     "transcript",
     "raw_audio",
     "raw_payload",
+    "promo_code",
+    "referral_token",
+    "receipt_contact",
+    "receipt_email",
+    "card_number",
+    "card_pan",
+    "payment_method_id",
+    "payment_method_ref",
+    "webhook_secret",
+    "raw_webhook",
+    "email_body",
+    "support_email_body",
 )
 _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 # The loose phone shape of a generic payload value. It is a *candidate* shape,
@@ -196,7 +253,7 @@ _DATE_OR_TIME_RE = re.compile(
 # identifier) still can, exactly as before.
 MINIMUM_PHONE_DIGITS = 10
 _SECRET_WORD_RE = re.compile(
-    r"(access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|secret|password|passcode|signed[_-]?url)",
+    r"(access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|secret|password|passcode|signed[_-]?url|promo[_-]?code|referral[_-]?token|yookassa[_-]?secret|webhook[_-]?secret)",
     re.IGNORECASE,
 )
 _LOCAL_PATH_RE = re.compile(r"(^|[\s=:])(/Users/|/home/|[A-Za-z]:\\)")
@@ -498,7 +555,9 @@ def _is_forbidden_key(key: str) -> bool:
         return True
     if any(part in normalized for part in _FORBIDDEN_KEY_PARTS):
         return True
-    return normalized.endswith(("_token", "_secret", "_password", "_passcode", "_cookie"))
+    return normalized.endswith(
+        ("_token", "_secret", "_password", "_passcode", "_cookie", "_cvc", "_cvv", "_pan")
+    ) or normalized.startswith(("cvc_", "cvv_"))
 
 
 def _is_forbidden_value(value: str) -> bool:
@@ -522,7 +581,9 @@ def _is_security_credential_key(key: str) -> bool:
         return True
     if any(part in normalized for part in _SECURITY_CREDENTIAL_KEY_PARTS):
         return True
-    return normalized.endswith(("_token", "_secret", "_password", "_passcode", "_cookie"))
+    return normalized.endswith(
+        ("_token", "_secret", "_password", "_passcode", "_cookie", "_cvc", "_cvv", "_pan")
+    ) or normalized.startswith(("cvc_", "cvv_"))
 
 
 def _is_security_credential_value(value: str) -> bool:

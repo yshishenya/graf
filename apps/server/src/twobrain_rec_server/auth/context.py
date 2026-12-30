@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 
@@ -12,6 +13,8 @@ class AuthenticatedPrincipal:
     auth_via_session: bool = False
     session_workspace_id: UUID | None = None
     session_device_id: UUID | None = None
+    session_issued_at: datetime | None = None
+    session_via_billing_handoff: bool = False
 
 
 @dataclass(frozen=True, slots=True)

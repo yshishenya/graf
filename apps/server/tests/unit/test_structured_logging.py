@@ -9,6 +9,7 @@ from starlette.responses import Response
 from twobrain_rec_server.observability import logging as observability_logging
 from twobrain_rec_server.observability.logging import (
     JsonFormatter,
+    is_share_token_path,
     request_logging_middleware,
     template_path,
 )
@@ -99,3 +100,73 @@ def test_request_logging_middleware_never_captures_request_headers(monkeypatch) 
         payload = json.loads(JsonFormatter().format(record))
         assert "synthetic-query-marker" not in json.dumps(payload)
         assert all(marker not in json.dumps(payload) for marker in markers.values())
+
+
+def test_request_logging_middleware_redacts_short_referral_tokens_and_sets_privacy_headers(
+    monkeypatch,
+) -> None:
+    recorder = _RecordingLogger()
+    monkeypatch.setattr(
+        observability_logging,
+        "logging",
+        SimpleNamespace(getLogger=lambda _name: recorder),
+    )
+
+    for raw_path, expected_path in (
+        ("/r/synthetic-referral-secret-123", "/r/{share_token}"),
+        ("/referral/synthetic-referral-secret-123", "/referral/{share_token}"),
+    ):
+        recorder.records.clear()
+        request = Request(
+            {
+                "type": "http",
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "https",
+                "path": raw_path,
+                "raw_path": raw_path.encode(),
+                "query_string": b"",
+                "headers": [],
+                "client": ("testclient", 50000),
+                "server": ("testserver", 443),
+            }
+        )
+
+        async def call_next(_: Request) -> Response:
+            return Response(status_code=410)
+
+        response = asyncio.run(request_logging_middleware(request, call_next))
+
+        assert response.headers["Cache-Control"] == "private, no-store"
+        assert response.headers["Pragma"] == "no-cache"
+        assert response.headers["Referrer-Policy"] == "no-referrer"
+        assert response.headers["X-Robots-Tag"] == "noindex, nofollow, noarchive"
+        for record in recorder.records:
+            payload = json.loads(JsonFormatter().format(record))
+            assert payload["path"] == expected_path
+            assert "synthetic-referral-secret-123" not in json.dumps(payload)
+
+    assert template_path("/referral/skip") == "/referral/skip"
+    assert is_share_token_path("/referral/skip") is False
+
+
+def test_json_formatter_redacts_top_level_extra_secret_fields() -> None:
+    record = logging.makeLogRecord(
+        {
+            "name": "twobrain_rec.test",
+            "levelno": logging.INFO,
+            "levelname": "INFO",
+            "msg": "synthetic.event",
+            "authorization": "Bearer synthetic-secret",
+            "promo_code": "SECRET50",
+            "receipt_contact": "user@example.test",
+            "status_code": 200,
+        }
+    )
+
+    payload = json.loads(JsonFormatter().format(record))
+
+    assert payload["authorization"] == "[REDACTED]"
+    assert payload["promo_code"] == "[REDACTED]"
+    assert payload["receipt_contact"] == "[REDACTED]"
+    assert payload["status_code"] == 200

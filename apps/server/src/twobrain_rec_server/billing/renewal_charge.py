@@ -39,8 +39,8 @@ from twobrain_rec_server.billing.operations import (
     require_billing_enabled,
 )
 from twobrain_rec_server.billing.payment_methods import (
-    open_provider_reference,
-    read_billing_encryption_key,
+    PaymentMethodEncryptionError,
+    load_billing_encryption_keyring,
 )
 from twobrain_rec_server.billing.provider_events import validate_provider_identifier
 from twobrain_rec_server.billing.purchases import (
@@ -1272,13 +1272,41 @@ async def charge_renewal_operation(
             )
             await db.commit()
             return RenewalChargeResult(operation_id, operation.state)
-        key = read_billing_encryption_key(settings.credential_encryption_key_file)
-        if key is None or method.key_version != "billing-v1":
+        keyring = load_billing_encryption_keyring(settings)
+        if keyring is None:
             raise ValueError("saved payment method is unavailable")
-        provider_ref = open_provider_reference(
-            method.encrypted_provider_ref,
-            key,
-        )
+        try:
+            provider_ref = keyring.open(
+                ciphertext=method.encrypted_provider_ref,
+                key_version=method.key_version,
+            )
+        except PaymentMethodEncryptionError as exc:
+            raise ValueError("saved payment method is unavailable") from exc
+        if method.key_version != keyring.current_version:
+            previous_version = method.key_version
+            rotated = keyring.rotate(
+                ciphertext=method.encrypted_provider_ref,
+                key_version=previous_version,
+            )
+            method.encrypted_provider_ref = rotated.ciphertext
+            method.key_version = rotated.key_version
+            db.add(
+                BillingAuditEvent(
+                    workspace_id=workspace_id,
+                    actor_user_id=None,
+                    action="payment_method.rotate_encryption_key",
+                    target_kind="billing_payment_method",
+                    target_ref=str(method.id),
+                    outcome="rotated",
+                    reason_code="key_version_rotated",
+                    metadata_json=metadata_only(
+                        {
+                            "from_key_version": previous_version,
+                            "to_key_version": rotated.key_version,
+                        }
+                    ),
+                )
+            )
         if (
             invoice.amount_minor < max(100, settings.billing_provider_floor_minor)
             or invoice.currency != "RUB"

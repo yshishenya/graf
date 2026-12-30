@@ -15,6 +15,7 @@ from twobrain_rec_server.api.auth import (
 )
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
+from twobrain_rec_server.auth.dependencies import has_recent_interactive_web_session
 from twobrain_rec_server.auth.policy import read_auth_providers
 from twobrain_rec_server.auth.provider_links import (
     ProviderLinkError,
@@ -82,7 +83,7 @@ def _provider_link_result(code: str) -> str:
         return "provider_link_expired"
     if code in {"provider_link_reused", "callback_state_reused"}:
         return "provider_link_reused"
-    if code == "provider_link_session_required":
+    if code in {"provider_link_session_required", "reauth_required"}:
         return "reauth_required"
     if code in {
         "provider_link_not_found",
@@ -116,9 +117,13 @@ def _is_embedded(request: Request) -> bool:
     return request.url.path.startswith("/desktop/")
 
 
-def _require_link_session(principal: AuthenticatedPrincipal, tenant_scope: TenantScope) -> None:
+def _require_link_session(
+    request: Request,
+    principal: AuthenticatedPrincipal,
+    tenant_scope: TenantScope,
+) -> None:
     if (
-        not principal.auth_via_session
+        not has_recent_interactive_web_session(request, principal)
         or principal.session_id is None
         or principal.session_workspace_id != tenant_scope.workspace_id
     ):
@@ -198,7 +203,7 @@ async def start_provider_link_from_settings(
     if db is None:
         return _account_settings_redirect(request, result="provider_link_unavailable")
     try:
-        _require_link_session(principal, tenant_scope)
+        _require_link_session(request, principal, tenant_scope)
     except ProblemDetail:
         return _account_settings_redirect(request, result="reauth_required")
     normalized_provider = provider.lower()
@@ -312,7 +317,7 @@ async def confirm_provider_link_from_settings(
     if db is None:
         return _account_settings_redirect(request, result="provider_link_unavailable")
     try:
-        _require_link_session(principal, tenant_scope)
+        _require_link_session(request, principal, tenant_scope)
     except ProblemDetail:
         return _account_settings_redirect(request, result="reauth_required")
     try:

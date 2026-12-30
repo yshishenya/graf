@@ -889,8 +889,8 @@ async def test_charge_rejects_stale_billing_actor_before_decrypt_or_provider(
     )
     provider = FakeProvider({"id": "must-not-be-called"})
     monkeypatch.setattr(
-        "twobrain_rec_server.billing.renewal_charge.read_billing_encryption_key",
-        lambda _path: (_ for _ in ()).throw(AssertionError("must reject before decrypt")),
+        "twobrain_rec_server.billing.renewal_charge.load_billing_encryption_keyring",
+        lambda _settings: (_ for _ in ()).throw(AssertionError("must reject before decrypt")),
     )
     monkeypatch.setattr(
         "twobrain_rec_server.billing.renewal_charge.YooKassaClient",
@@ -921,8 +921,8 @@ async def test_charge_rejects_boolean_authority_version_before_decrypt_or_provid
     operation.request_snapshot["recurring_authority_version"] = True
     provider = FakeProvider({"id": "must-not-be-called"})
     monkeypatch.setattr(
-        "twobrain_rec_server.billing.renewal_charge.read_billing_encryption_key",
-        lambda _path: (_ for _ in ()).throw(AssertionError("must reject before decrypt")),
+        "twobrain_rec_server.billing.renewal_charge.load_billing_encryption_keyring",
+        lambda _settings: (_ for _ in ()).throw(AssertionError("must reject before decrypt")),
     )
     monkeypatch.setattr(
         "twobrain_rec_server.billing.renewal_charge.YooKassaClient",
