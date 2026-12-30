@@ -33,8 +33,6 @@ GOVERNANCE_TEST_PREFIXES = (
     "harness/",
     "tests/governance/",
     "docs/deployments/",
-    ".specify/",
-    ".agents/skills/",
     "specs/249-notification-control-design/",
     "specs/269-dev-storage-hygiene/",
     ".github/",
@@ -44,6 +42,7 @@ GOVERNANCE_TEST_PREFIXES = (
 GOVERNANCE_TEST_FILES = frozenset({
     "infra/docker-compose.yml",
     "AGENTS.md",
+    "docs/agent-guidance/constitution.md",
     "Makefile",
     "pyproject.toml",
 })

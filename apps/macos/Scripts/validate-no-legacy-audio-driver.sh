@@ -62,11 +62,11 @@ fi
 active_docs_pattern='apps/macos/AudioDriver|make -C apps/macos/AudioDriver|GRAF_INCLUDE_DRIVER_COMPONENT|TWO_BRAIN_REC_INCLUDE_DRIVER_COMPONENT|GrafProof\.driver|2brainRecProof\.driver|PassthroughRouteEngine|Driver controls are parked|Driver diagnostics may still be displayed|virtual audio driver|virtual-driver routing'
 if matches=$(rg -n "$active_docs_pattern" \
   "$REPO_ROOT/AGENTS.md" \
-  "$REPO_ROOT/.specify/memory/constitution.md" \
+  "$REPO_ROOT/docs/agent-guidance/constitution.md" \
   "$MACOS_DIR/README.md" \
   "$REPO_ROOT/docs/current-product-status.md" \
   "$REPO_ROOT/docs/prd-voice-layer-final.md" \
-  "$REPO_ROOT/docs/agent-guidance/spec-kit-flow.md" \
+  "$REPO_ROOT/docs/agent-guidance/development-flow.md" \
   "$REPO_ROOT/docs/agent-guidance/product-gates.md" \
   "$REPO_ROOT/docs/adr/001-local-trust-shell-and-server-dashboard.md" \
   "$REPO_ROOT/qa/macos" 2>/dev/null); then

@@ -28,7 +28,7 @@ classify_path() {
     infra/docker-compose.yml|infra/server/*|infra/dev/*|infra/release/*|infra/scripts/*.sh|infra/scripts/*.py|\
     harness/*|tests/governance/*|changes/unreleased/*|\
     docs/deployments/*|\
-    scripts/*|.specify/*|.github/workflows/*|.github/actions/*|\
+    scripts/*|.github/workflows/*|.github/actions/*|\
     Dockerfile*|docker-compose*|Makefile|pyproject.toml|.gitattributes)
       echo infra
       ;;
@@ -172,7 +172,7 @@ active = [
     root / "AGENTS.md",
     root / ".github/pull_request_template.md",
     root / "docs/agent-guidance/release-and-validation.md",
-    root / "docs/agent-guidance/spec-kit-flow.md",
+    root / "docs/agent-guidance/development-flow.md",
     root / "infra/scripts/README.md",
 ]
 active.extend(path for path in (root / "README.md", root / "CONTRIBUTING.md") if path.is_file())
@@ -762,7 +762,6 @@ PY
 
   process_preflight=(python3 scripts/check-development-process.py)
   run_step "Development process preflight" "${process_preflight[@]}" || return $?
-  run_step "Spec Kit governance" python3 scripts/check_spec_kit_governance.py || return $?
 
   if [[ "$effective_mode" == "full" || "$has_server" -eq 1 ]]; then
     run_step "server lint" bash -c "cd apps/server && PYTHONPATH=src uv run --extra dev ruff check ." || return $?

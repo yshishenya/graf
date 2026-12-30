@@ -756,23 +756,8 @@ def operation_adopt_state(args: argparse.Namespace) -> Dict[str, Any]:
 
 
 def _active_feature_id() -> str:
-    """Resolve the feature identity from the explicit per-worktree pointer."""
-    pointer = _repo_root() / ".specify" / "feature.json"
-    if not pointer.exists():
-        raise HarnessError(
-            "feature id is required: pass --feature-id or GRAF_FEATURE_ID; "
-            "no .specify/feature.json active pointer exists"
-        )
-    try:
-        payload = json.loads(pointer.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HarnessError(f"cannot read active feature pointer {pointer}: {exc}") from exc
-    if not isinstance(payload, dict):
-        raise HarnessError("active feature pointer must be a JSON object")
-    feature_id = str(payload.get("feature_id", "")).strip()
-    if not re.fullmatch(r"\d{3,}", feature_id) or int(feature_id) == 0:
-        raise HarnessError("active feature pointer has no valid non-zero feature_id")
-    return feature_id
+    """Default feature label for local GRAF Dev builds when not passed explicitly."""
+    return "scoped"
 
 
 def _dev_app_destination() -> Path:

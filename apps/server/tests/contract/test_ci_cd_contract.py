@@ -660,7 +660,7 @@ def test_server_static_checks_precede_tests_and_fail_fast(mode: str, fail_stage:
         (".github/pull_request_template.md", "governance"),
         ("docs/deployments/2brain-rec/release-v1.md", "infra"),
         ("infra/scripts/ci-local.sh", "infra"),
-        (".specify/extensions.yml", "infra"),
+        ("scripts/ship.py", "infra"),
         ("unknown/surface.bin", "unknown"),
     ],
 )
@@ -1051,7 +1051,6 @@ def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
     for command in (
         "PYTHONPATH=src uv run --extra dev ruff check .",
         "python3 -m compileall -q apps/server/src apps/server/tests apps/server/scripts",
-        "python3 scripts/check_spec_kit_governance.py",
         "pytest -q -n 4 tests/governance",
         "from dev_harness.validators import self_test",
         "sh apps/macos/Scripts/validate-no-legacy-audio-driver.sh",

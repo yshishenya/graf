@@ -96,20 +96,18 @@ def test_ci_governance_scope_isolates_areas_and_falls_back() -> None:
     ):
         assert expected in cd_targets
 
-    meta_targets = mod.resolve_governance_targets(["scripts/validate-pr-checks.py"], ROOT)
+    meta_targets = mod.resolve_governance_targets(["scripts/pr_git_history.py"], ROOT)
     for expected in (
         "tests/governance/test_ci_guard.py",
         "tests/governance/test_validator_safety.py",
         "tests/governance/test_governance_workflow.py",
-        "tests/governance/test_release_candidate.py",
-        "tests/governance/test_release_train.py",
     ):
         assert expected in meta_targets
 
     for full_path in (
         "scripts/ci-pr-scope.py",
         ".github/workflows/governance-fast.yml",
-        ".specify/memory/constitution.md",
+        "docs/agent-guidance/constitution.md",
         "tests/governance/shared_helper.py",
     ):
         assert mod.resolve_governance_targets([full_path], ROOT) == ["tests/governance"], full_path

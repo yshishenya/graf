@@ -11,7 +11,6 @@ ALL_GOVERNANCE = ["tests/governance"]
 
 SHARED_OR_GLOBAL_FILES = frozenset({
     ".github/workflows/governance-fast.yml",
-    ".github/pr-check-policy.json",
     "scripts/ci-pr-scope.py",
     "scripts/ci_governance_scope.py",
     "scripts/run-governance-shard.py",
@@ -22,9 +21,9 @@ SHARED_OR_GLOBAL_FILES = frozenset({
     "scripts/validate-governance-workflow.py",
     "scripts/ci-event-identity.py",
     "scripts/check-development-process.py",
-    "scripts/check_spec_kit_governance.py",
     "infra/scripts/ci-local.sh",
     "AGENTS.md",
+    "docs/agent-guidance/constitution.md",
     "Makefile",
     "pyproject.toml",
     "infra/docker-compose.yml",
@@ -97,19 +96,14 @@ AREA_PATTERNS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         (
             "scripts/pr_git_history",
-            "scripts/validate-pr-",
-            "scripts/validate-issue-",
             "scripts/verify-merge-group-mapping",
         ),
         (
             "test_pr_*.py",
-            "test_issue_canon_ids.py",
             "test_merge_group_mapping.py",
             "test_ci_guard.py",
             "test_validator_safety.py",
             "test_governance_workflow.py",
-            "test_release_candidate.py",
-            "test_release_train.py",
             "test_ci_pipeline_optimizations.py",
         ),
     ),
@@ -138,7 +132,7 @@ def resolve_governance_targets(paths: list[str], root: Path) -> list[str]:
             return list(ALL_GOVERNANCE)
         if _is_non_governance_path(path):
             continue
-        if path in SHARED_OR_GLOBAL_FILES or path.startswith(("tests/governance/fixtures/", ".specify/", ".agents/")):
+        if path in SHARED_OR_GLOBAL_FILES or path.startswith("tests/governance/fixtures/"):
             return list(ALL_GOVERNANCE)
         if path.startswith("tests/governance/") and path.endswith(".py"):
             name = Path(path).name
