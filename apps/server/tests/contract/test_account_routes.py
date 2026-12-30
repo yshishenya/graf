@@ -542,7 +542,11 @@ async def test_email_link_verify_prepares_response_then_commits_once(monkeypatch
 
     response = await settings_routes._verify_email_link(
         _EmailLinkRequest(),
-        principal=SimpleNamespace(auth_via_session=True, session_id=UUID(int=1)),
+        principal=SimpleNamespace(
+            auth_via_session=True,
+            session_id=UUID(int=1),
+            session_issued_at=datetime.now(UTC),
+        ),
         tenant_scope=SimpleNamespace(workspace_id=UUID(int=1)),
         db=db,
         embedded=True,
@@ -571,7 +575,11 @@ async def test_email_link_verify_rolls_back_when_response_preparation_fails(monk
     with pytest.raises(RuntimeError, match="synthetic response failure"):
         await settings_routes._verify_email_link(
             _EmailLinkRequest(),
-            principal=SimpleNamespace(auth_via_session=True, session_id=UUID(int=1)),
+            principal=SimpleNamespace(
+            auth_via_session=True,
+            session_id=UUID(int=1),
+            session_issued_at=datetime.now(UTC),
+        ),
             tenant_scope=SimpleNamespace(workspace_id=UUID(int=1)),
             db=db,
             embedded=True,
