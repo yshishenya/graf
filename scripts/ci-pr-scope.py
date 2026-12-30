@@ -73,7 +73,7 @@ def _has_unsafe_path_syntax(path: str) -> bool:
 
 def _is_shared_independent(path: str) -> bool:
     if (path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "CHANGELOG.md", ".gitattributes"}
-            or (path.startswith(("docs/", "specs/")) and path.endswith(".md"))
+            or (path.startswith(("docs/", "specs/", "changes/")) and path.endswith(".md"))
             or re.fullmatch(r"changes/(?:unreleased|releases/v[^/]+)/F\d+\.yaml", path)):
         return True
     # Explicit independent server surfaces only; API, shared models/migrations,

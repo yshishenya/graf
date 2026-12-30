@@ -234,6 +234,12 @@ def test_notes_cover_what_a_release_must_say():
     assert SHA in notes and 'https://example.invalid/run' in notes
     assert 'compare/v2026.12.10.8...v2026.12.11.1' in notes and 'issues/8272' in notes
     assert 'Служебный выпуск' in SHIP.render_notes('v1', SHA, 'v0', [], 'u', 'owner/repo')
+    commit_notes = SHIP.render_notes(
+        'v2026.12.30.5', SHA, 'v2026.12.30.4', [], 'https://example.invalid/run', 'owner/repo', False,
+        ['[scoped] Пример изменения (#1)'],
+    )
+    assert '- [scoped] Пример изменения (#1)' in commit_notes
+    assert 'Служебный выпуск' not in commit_notes
 
 
 def test_decision_binds_commit_key_and_evidence_bytes_and_is_written_once(monkeypatch, tmp_path):

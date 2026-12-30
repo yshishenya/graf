@@ -1,23 +1,7 @@
-# Changelog fragments
+# Фрагменты журнала изменений
 
-Feature agents write one file per Feature ID under this directory, for example
-`F216.yaml`. The root `CHANGELOG.md` is assembled only by the release operator
-when a release candidate is frozen.
+Для обычных `scoped`-PR создавать здесь отдельные файлы не нужно: заметки GitHub Release (`scripts/ship.py` и `scripts/publish_manual_release.py`) автоматически включают заголовки коммитов и PR из истории Git (и фрагменты `F<id>.yaml`, если они есть).
 
-Required fields:
+Корневой `CHANGELOG.md` в обычных PR вручную не редактируется — команда `scripts/ship_changelog.py --apply` пополняет его только по архивным фрагментам `F<id>.yaml`, а выпуски без `F<id>.yaml` описываются в GitHub Releases. Формат `F<id>.yaml` сохранён для совместимости с архивом `changes/releases/` и `scripts/ship_changelog.py`.
 
-```yaml
-schema_version: 1
-feature_id: 216
-category: Changed
-summary: "Русское описание пользовательского или операционного результата"
-issue: 6090
-tasks: [T001]
-compatibility: "Изменения совместимости или `нет`"
-known_limitations: ["Ограничение, если есть"]
-release_notes: "Русские заметки для release train"
-```
-
-Fragments must contain metadata only: no secrets, credentials, raw audio,
-transcript text, signed URLs, private meeting data or machine-specific absolute
-paths. A fragment is owned by its feature; duplicate Feature IDs are invalid.
+В любые записи здесь запрещено добавлять секреты, ключи, пароли, токены, подписанные URL, сырое аудио, расшифровки, приватные данные встреч и локальные абсолютные пути.

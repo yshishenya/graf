@@ -78,6 +78,7 @@ def test_native_scope_fails_conservatively_for_shared_and_unknown_paths():
                  "docs/fake.md\napps/macos/source.swift"):
         assert scope.native_required([path]), path
     for path in ("docs/release.md", "specs/211-example/tasks.md", "changes/unreleased/F211.yaml",
+                 "changes/unreleased/README.md",
                  "apps/server/tests/unit/test_billing.py", "apps/server/tests/integration/test_web_owner_session_context.py",
                  "apps/server/src/twobrain_rec_server/billing/usage.py",
                  "apps/server/src/twobrain_rec_server/public/web.py",
