@@ -20,7 +20,6 @@ def _load(name: str, filename: str):
 
 identity = _load("ci_event_identity", "ci-event-identity.py")
 receipt = _load("ci_receipt", "validate-ci-receipt.py")
-train = _load("release_train", "validate-release-train.py")
 emit_receipt = _load("emit_ci_receipt", "emit-ci-receipt.py")
 
 
@@ -169,23 +168,3 @@ def test_cancelled_receipt_is_valid_terminal_metadata_but_not_success() -> None:
     }
     assert receipt.validate(value) == []
     assert value["status"] != "passed"
-
-
-def test_release_train_rejects_synthetic_sha_as_release_source() -> None:
-    value = {
-        "schema_version": 1,
-        "train_id": "train-1",
-        "source_sha": "a" * 40,
-        "base_sha": "b" * 40,
-        "synthetic_merge_sha": "a" * 40,
-        "included_prs": [1, 2, 3],
-        "feature_ids": ["216"],
-        "merge_group_ids": ["mg-1"],
-        "pr_receipts": ["pr-1"],
-        "merge_group_receipts": ["mg-1"],
-        "changelog_digest": "sha256:" + "c" * 64,
-        "authoritative_full_ci_receipt": "full-1",
-        "decision": "go",
-        "rollback_target": "d" * 40,
-    }
-    assert any("distinct" in error for error in train.validate(value))

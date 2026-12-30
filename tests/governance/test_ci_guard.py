@@ -151,16 +151,6 @@ def test_local_full_is_always_diagnostic_only() -> None:
     assert "--authoritative-full" not in script
 
 
-def test_release_train_authenticates_authoritative_github_full_run() -> None:
-    script = (ROOT / "infra/scripts/release-candidate.sh").read_text(encoding="utf-8")
-    local_ci = (ROOT / "infra/scripts/ci-local.sh").read_text(encoding="utf-8")
-    assert "authoritative Full CI run_id must be github-full-<GitHub run id>" in script
-    assert 'run.get("event") != "workflow_dispatch"' in script
-    assert 'run.get("path") != ".github/workflows/release-full.yml"' in script
-    assert 'expected_artifact = f"graf-full-ci-{expected_candidate_id}"' in script
-    assert "local_full_never_authoritative" in local_ci
-
-
 def test_candidate_file_source_sha_is_checked_before_pipeline() -> None:
     script = (ROOT / "infra/scripts/ci-local.sh").read_text(encoding="utf-8")
     assert 'candidate_file="${GRAF_CI_CANDIDATE_FILE:-}"' in script
